@@ -1,0 +1,6 @@
+{
+  "name": "Bikay",
+  "description": "Verified local classifieds marketplace for buying and selling pre-owned goods with real-time chat, escrow protection, geolocation filters, and multi-currency support.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

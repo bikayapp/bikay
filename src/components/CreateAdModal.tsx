@@ -1,0 +1,1455 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowUpRight,
+  Calendar,
+  CheckCircle2,
+  Clock,
+  Film,
+  LifeBuoy,
+  Loader2,
+  MapPin,
+  Megaphone,
+  Monitor,
+  Smartphone,
+  Sparkles,
+  Tag,
+  Upload,
+  X,
+} from 'lucide-react';
+import { doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import { db, OperationType } from '../lib/firebase';
+import { compressAndUploadImage, uploadMediaFile } from '../lib/imageUploader';
+import { recordSupportBreadcrumb } from '../lib/supportDiagnostics';
+import { PRESET_LISTING_IMAGES } from '../data/catalogSeed';
+import { useBikay } from '../context/BikayContext';
+import {
+  AD_FORMAT_OPTIONS,
+  AD_STANDARD_SIZES,
+  type AdAnimationStyle,
+  type AdBudgetTier,
+  type AdFormat,
+  type AdPlacement,
+  type AdStandardSize,
+  type AdStatus,
+  type AdVerticalScope,
+  type Advertisement,
+  type Listing,
+} from '../types/marketplace';
+
+interface CreateAdModalProps {
+  onClose: () => void;
+  prefillListing?: Listing | null;
+  editingAd?: Advertisement | null;
+  duplicateFromAd?: Advertisement | null;
+}
+
+const BUDGET_PACKAGES: {
+  id: AdBudgetTier;
+  label: string;
+  reach: string;
+  suggestedDailyUsd: number;
+  placement: AdPlacement;
+  priority: number;
+}[] = [
+  {
+    id: 'starter_boost',
+    label: 'Starter Boost',
+    reach: '~1,500 local buyer views',
+    suggestedDailyUsd: 5,
+    placement: 'detail_banner',
+    priority: 65,
+  },
+  {
+    id: 'city_spotlight',
+    label: 'City Spotlight',
+    reach: '~5,000 category feed views',
+    suggestedDailyUsd: 15,
+    placement: 'feed_spotlight',
+    priority: 82,
+  },
+  {
+    id: 'national_banner',
+    label: 'National Hero / Takeover',
+    reach: '~25,000+ impressions & overlays',
+    suggestedDailyUsd: 45,
+    placement: 'top_banner',
+    priority: 95,
+  },
+];
+
+const ANIMATION_STYLES: { id: AdAnimationStyle; label: string }[] = [
+  { id: 'pulse_glow', label: 'Pulse Glow' },
+  { id: 'gradient_wave', label: 'Gradient Wave' },
+  { id: 'spotlight_zoom', label: 'Spotlight Zoom' },
+  { id: 'slide_marquee', label: 'Slide Motion' },
+  { id: 'neon_border', label: 'Accent Border Glow' },
+];
+
+const ACCENT_COLORS = ['#0D4A47', '#FF5A36', '#1E3A8A', '#6D28D9', '#B45309'];
+const CTA_PRESETS = ['Shop Now', 'View Listing', 'Order COD', 'Book Viewing', 'Message Seller', 'Claim Offer'];
+
+interface CampaignTemplate {
+  id: string;
+  label: string;
+  adFormat: AdFormat;
+  placement: AdPlacement;
+  targetVertical: AdVerticalScope;
+  titlePrefix: string;
+  tagline: string;
+  ctaLabel: string;
+  promoBadge: string;
+  highlights: string[];
+  accentColor: string;
+}
+
+const CAMPAIGN_TEMPLATES: CampaignTemplate[] = [
+  {
+    id: 'flash_deal',
+    label: 'Flash Sale Offer',
+    adFormat: 'picture',
+    placement: 'top_banner',
+    targetVertical: 'all',
+    titlePrefix: 'Limited-Time Clearance: Save Up to 25%',
+    tagline: 'Verified local stock ready for same-day pickup or Escrow-protected Cash on Delivery.',
+    ctaLabel: 'Claim Offer',
+    promoBadge: 'SAVE25',
+    highlights: ['Same-Day Local Handover', 'Bikay Escrow Protected', 'Limited Quantity'],
+    accentColor: '#FF5A36',
+  },
+  {
+    id: 'verified_store',
+    label: 'Storefront Launch',
+    adFormat: 'product_ad',
+    placement: 'feed_spotlight',
+    targetVertical: 'products',
+    titlePrefix: 'Shop Our Verified Store with Cash on Delivery',
+    tagline: 'Direct store pricing with warranty, multi-item checkout, and tracked city delivery.',
+    ctaLabel: 'Shop Store',
+    promoBadge: 'FREE COD',
+    highlights: ['Official COD Storefront', 'Buyer Escrow Protection', 'Fast City Dispatch'],
+    accentColor: '#0D4A47',
+  },
+  {
+    id: 'video_showcase',
+    label: 'Video Walkaround',
+    adFormat: 'video',
+    placement: 'feed_spotlight',
+    targetVertical: 'all',
+    titlePrefix: 'Watch Full Live Condition Walkaround Video',
+    tagline: 'Inspect real product details before booking delivery or safe-zone meetup.',
+    ctaLabel: 'Watch & Buy',
+    promoBadge: 'VERIFIED VIDEO',
+    highlights: ['HD Video Walkthrough', 'Honest Inspection', 'Direct Seller Chat'],
+    accentColor: '#1E3A8A',
+  },
+  {
+    id: 'real_estate',
+    label: 'Property Open House',
+    adFormat: 'classified_ad',
+    placement: 'feed_spotlight',
+    targetVertical: 'real_estate',
+    titlePrefix: 'Prime Move-In Ready Property — Schedule Viewing',
+    tagline: 'Exact map pin, verified floor specs, and direct owner walkthrough appointments.',
+    ctaLabel: 'Book Viewing',
+    promoBadge: 'ZERO BROKER FEE',
+    highlights: ['Exact Map Location', 'Verified Ownership', 'Flexible Inspection Times'],
+    accentColor: '#0D4A47',
+  },
+  {
+    id: 'auto_deal',
+    label: 'Auto Showroom',
+    adFormat: 'animation',
+    placement: 'top_banner',
+    targetVertical: 'auto',
+    titlePrefix: 'Inspected Showroom Vehicle — Ready for Test Drive',
+    tagline: 'Complete service history, transparent pricing, and secure escrow handover.',
+    ctaLabel: 'Inspect Vehicle',
+    promoBadge: 'CERTIFIED AUTO',
+    highlights: ['Full Service Records', 'Test Drive Available', 'Escrow Handover'],
+    accentColor: '#B45309',
+  },
+];
+
+function msToDateInput(ms?: number): string {
+  if (!ms || !Number.isFinite(ms)) return '';
+  const d = new Date(ms);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function dateInputToMs(val: string, endOfDay = false): number | undefined {
+  const trimmed = val.trim();
+  if (!trimmed) return undefined;
+  const iso = endOfDay ? `${trimmed}T23:59:59` : `${trimmed}T00:00:00`;
+  const parsed = new Date(iso).getTime();
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+/**
+ * Multi-Format Sponsored Advertisement & Listing Boost Campaign Studio:
+ * Supports 1-click templates, listing auto-sync, banner & video uploads, promo codes,
+ * city/vertical targeting, start/end campaign scheduling, and a real-time multi-device preview.
+ */
+export const CreateAdModal: React.FC<CreateAdModalProps> = ({
+  onClose,
+  prefillListing,
+  editingAd,
+  duplicateFromAd,
+}) => {
+  const {
+    user,
+    userPublic,
+    isAdmin,
+    homeCountry,
+    myListings,
+    adSpaces,
+    openAuthModal,
+    openSupportCenter,
+    isFeatureEnabled,
+    showToast,
+  } = useBikay();
+
+  const selfServeAdsEnabled = isFeatureEnabled('self_serve_ad_campaigns');
+  const videoMediaEnabled = isFeatureEnabled('video_media_uploads');
+  const realEstateEnabled = isFeatureEnabled('real_estate_hub');
+  const autoEnabled = isFeatureEnabled('auto_vehicles_hub');
+  const supportEnabled = isFeatureEnabled('support_help_center');
+  const canSubmitCampaign = selfServeAdsEnabled || isAdmin;
+
+  const seedSource = editingAd || duplicateFromAd || null;
+
+  const [sponsorName, setSponsorName] = useState(
+    seedSource?.sponsorName || userPublic?.storeName || userPublic?.displayName || user?.displayName || ''
+  );
+  const [title, setTitle] = useState(
+    editingAd
+      ? editingAd.title
+      : duplicateFromAd
+      ? `${duplicateFromAd.title.slice(0, 92)} (Copy)`
+      : prefillListing
+      ? `Featured: ${prefillListing.title.slice(0, 88)}`
+      : ''
+  );
+  const [tagline, setTagline] = useState(
+    seedSource?.tagline ||
+      (prefillListing
+        ? `${prefillListing.category} in ${prefillListing.city}, ${prefillListing.state} — Verified local handover & Bikay Escrow protection.`
+        : '')
+  );
+  const [ctaLabel, setCtaLabel] = useState(
+    seedSource?.ctaLabel || (prefillListing ? 'View Listing' : 'Explore Now')
+  );
+  const [budgetTier, setBudgetTier] = useState<AdBudgetTier>(
+    seedSource?.budgetTier || 'city_spotlight'
+  );
+  const [dailyBudgetUsd, setDailyBudgetUsd] = useState<string>(
+    typeof seedSource?.dailyBudgetUsd === 'number' ? String(seedSource.dailyBudgetUsd) : '15'
+  );
+  const [adFormat, setAdFormat] = useState<AdFormat>(
+    seedSource?.adFormat ||
+      (prefillListing?.listingMode === 'store_product'
+        ? 'product_ad'
+        : prefillListing
+        ? 'classified_ad'
+        : 'picture')
+  );
+  const [adSize, setAdSize] = useState<AdStandardSize>(seedSource?.adSize || 'responsive');
+  const [spaceId, setSpaceId] = useState<string>(seedSource?.spaceId || '');
+  const [placement, setPlacement] = useState<AdPlacement>(
+    seedSource?.placement || 'feed_spotlight'
+  );
+  const [targetVertical, setTargetVertical] = useState<AdVerticalScope>(
+    seedSource?.targetVertical || prefillListing?.vertical || 'all'
+  );
+  const [countryCode, setCountryCode] = useState<string>(
+    seedSource?.countryCode || homeCountry.code
+  );
+  const [targetCity, setTargetCity] = useState<string>(
+    seedSource?.targetCity || prefillListing?.city || userPublic?.city || ''
+  );
+  const [linkedListingId, setLinkedListingId] = useState<string>(
+    seedSource?.linkedListingId || prefillListing?.id || ''
+  );
+  const [targetUrl, setTargetUrl] = useState<string>(seedSource?.targetUrl || '');
+  const [imageUrl, setImageUrl] = useState<string>(
+    seedSource?.imageUrl || prefillListing?.imageUrls[0] || ''
+  );
+  const [videoUrl, setVideoUrl] = useState<string>(
+    seedSource?.videoUrl || prefillListing?.videoUrl || ''
+  );
+  const [animationStyle, setAnimationStyle] = useState<AdAnimationStyle>(
+    seedSource?.animationStyle || 'pulse_glow'
+  );
+  const [highlightsText, setHighlightsText] = useState<string>(
+    seedSource?.textHighlights?.join('\n') || ''
+  );
+  const [promoBadge, setPromoBadge] = useState<string>(seedSource?.promoBadge || '');
+  const [accentColor, setAccentColor] = useState<string>(seedSource?.accentColor || '#0D4A47');
+  const [skipAfterSec, setSkipAfterSec] = useState<number>(seedSource?.skipAfterSec ?? 5);
+  const [locationLabel, setLocationLabel] = useState<string>(
+    seedSource?.locationLabel ||
+      (prefillListing
+        ? `${prefillListing.city}, ${prefillListing.state}`
+        : userPublic?.city
+        ? `${userPublic.city}, ${homeCountry.name}`
+        : `${homeCountry.name} Market`)
+  );
+  const [startDate, setStartDate] = useState<string>(
+    editingAd ? msToDateInput(editingAd.startsAtMs) : ''
+  );
+  const [endDate, setEndDate] = useState<string>(
+    editingAd ? msToDateInput(editingAd.endsAtMs) : ''
+  );
+  const [status, setStatus] = useState<AdStatus>(
+    editingAd?.status || (isAdmin ? 'active' : 'pending_review')
+  );
+  const [previewViewport, setPreviewViewport] = useState<'desktop' | 'mobile'>('desktop');
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [uploadingVideo, setUploadingVideo] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!seedSource && !sponsorName && (userPublic?.displayName || user?.displayName)) {
+      setSponsorName(
+        (userPublic?.storeName || userPublic?.displayName || user?.displayName || '').slice(0, 80)
+      );
+    }
+  }, [seedSource, sponsorName, userPublic?.storeName, userPublic?.displayName, user?.displayName]);
+
+  const parsedHighlights = useMemo(
+    () =>
+      highlightsText
+        .split(/[\n,]/)
+        .map((s) => s.trim().slice(0, 80))
+        .filter(Boolean)
+        .slice(0, 5),
+    [highlightsText]
+  );
+
+  const isOverlayPlacement =
+    placement === 'popup_modal' ||
+    placement === 'full_page_interstitial' ||
+    adSize === 'popup_card' ||
+    adSize === 'full_page_interstitial';
+
+  const applyTemplate = (tpl: CampaignTemplate) => {
+    setAdFormat(tpl.adFormat);
+    setPlacement(tpl.placement);
+    setTargetVertical(tpl.targetVertical);
+    setTitle(tpl.titlePrefix);
+    setTagline(tpl.tagline);
+    setCtaLabel(tpl.ctaLabel);
+    setPromoBadge(tpl.promoBadge);
+    setHighlightsText(tpl.highlights.join('\n'));
+    setAccentColor(tpl.accentColor);
+    showToast(`Applied "${tpl.label}" template`);
+  };
+
+  const syncFromListing = (listingId: string) => {
+    const found = myListings.find((l) => l.id === listingId);
+    if (!found) return;
+    setTargetVertical(found.vertical);
+    setTargetCity(found.city);
+    setLocationLabel(`${found.city}, ${found.state}`);
+    if (!title.trim() || title.startsWith('Featured:')) {
+      setTitle(`Featured: ${found.title.slice(0, 88)}`);
+    }
+    if (!tagline.trim()) {
+      setTagline(
+        `${found.category} in ${found.city}, ${found.state} — Verified local handover & Bikay Escrow protection.`.slice(
+          0,
+          220
+        )
+      );
+    }
+    if (!imageUrl.trim() && found.imageUrls[0]) {
+      setImageUrl(found.imageUrls[0]);
+    }
+    if (!videoUrl.trim() && found.videoUrl) {
+      setVideoUrl(found.videoUrl);
+    }
+    if (!seedSource) {
+      setAdFormat(found.listingMode === 'store_product' ? 'product_ad' : 'classified_ad');
+      setCtaLabel(found.codAvailable ? 'Order COD' : 'View Listing');
+    }
+  };
+
+  const handleSelectSpace = (nextSpaceId: string) => {
+    setSpaceId(nextSpaceId);
+    const chosen = adSpaces.find((s) => s.id === nextSpaceId);
+    if (chosen) {
+      setPlacement(chosen.placement);
+      setAdSize(chosen.adSize);
+      if (chosen.skipAfterSec > 0) {
+        setSkipAfterSec(chosen.skipAfterSec);
+      }
+      if (chosen.allowedFormats.length > 0 && !chosen.allowedFormats.includes(adFormat)) {
+        setAdFormat(chosen.allowedFormats[0]);
+      }
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+
+    if (!user || !user.emailVerified) {
+      openAuthModal('login');
+      return;
+    }
+
+    if (uploadingImage || uploadingVideo) {
+      setFormError('Please wait for your banner image or video upload to finish first.');
+      return;
+    }
+
+    if (!canSubmitCampaign) {
+      setFormError('Self-serve ad campaigns are currently paused in your country.');
+      return;
+    }
+
+    const cleanSponsor = sponsorName.trim().slice(0, 80);
+    const cleanTitle = title.trim().slice(0, 100);
+    const cleanTagline = tagline.trim().slice(0, 220);
+    const rawCta = ctaLabel.trim().slice(0, 32);
+    const cleanCta = rawCta.length >= 2 ? rawCta : 'Explore';
+
+    if (cleanSponsor.length < 1 || cleanTitle.length < 3 || cleanTagline.length < 5) {
+      const msg = 'Enter sponsor name, headline (3+ chars), and description (5+ chars).';
+      setFormError(msg);
+      showToast(msg);
+      return;
+    }
+
+    const startsAtMs = dateInputToMs(startDate, false);
+    const endsAtMs = dateInputToMs(endDate, true);
+    if (startsAtMs && endsAtMs && endsAtMs < startsAtMs) {
+      const msg = 'Campaign end date must be on or after the start date.';
+      setFormError(msg);
+      showToast(msg);
+      return;
+    }
+
+    const parsedDailyBudget = Number(dailyBudgetUsd);
+    const safeDailyBudget =
+      Number.isFinite(parsedDailyBudget) && parsedDailyBudget >= 0
+        ? Math.min(100000, Math.round(parsedDailyBudget * 100) / 100)
+        : undefined;
+
+    const adId = editingAd?.id || `ad_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const selectedPkg = BUDGET_PACKAGES.find((p) => p.id === budgetTier) || BUDGET_PACKAGES[1];
+    const resolvedStatus: AdStatus = isAdmin
+      ? status
+      : editingAd?.status === 'active'
+      ? 'active'
+      : 'pending_review';
+    const resolvedCountry = isAdmin ? countryCode : homeCountry.code;
+
+    setSubmitting(true);
+    try {
+      const payload: Record<string, unknown> = {
+        sponsorName: cleanSponsor,
+        title: cleanTitle,
+        tagline: cleanTagline,
+        ctaLabel: cleanCta,
+        adFormat,
+        adSize,
+        animationStyle,
+        textHighlights: parsedHighlights,
+        accentColor,
+        skipAfterSec: isOverlayPlacement
+          ? Math.max(0, Math.min(30, Number(skipAfterSec) || 0))
+          : 0,
+        placement,
+        targetVertical,
+        status: resolvedStatus,
+        updatedAt: serverTimestamp(),
+      };
+
+      if (targetUrl.trim()) payload.targetUrl = targetUrl.trim().slice(0, 300);
+      if (linkedListingId.trim()) payload.linkedListingId = linkedListingId.trim().slice(0, 128);
+      if (imageUrl.trim()) payload.imageUrl = imageUrl.trim().slice(0, 500);
+      if (videoUrl.trim()) payload.videoUrl = videoUrl.trim().slice(0, 500);
+      if (spaceId.trim()) payload.spaceId = spaceId.trim().slice(0, 128);
+      if (locationLabel.trim()) payload.locationLabel = locationLabel.trim().slice(0, 80);
+      if (promoBadge.trim()) payload.promoBadge = promoBadge.trim().slice(0, 36);
+      if (targetCity.trim()) payload.targetCity = targetCity.trim().slice(0, 80);
+      if (typeof startsAtMs === 'number') payload.startsAtMs = startsAtMs;
+      if (typeof endsAtMs === 'number') payload.endsAtMs = endsAtMs;
+      if (typeof safeDailyBudget === 'number') payload.dailyBudgetUsd = safeDailyBudget;
+
+      if (editingAd) {
+        if (isAdmin) {
+          payload.countryCode = resolvedCountry;
+          payload.priority = selectedPkg.priority;
+          payload.budgetTier = budgetTier;
+        }
+        await updateDoc(doc(db, 'advertisements', adId), payload);
+        showToast(
+          !isAdmin && editingAd.status === 'rejected'
+            ? 'Campaign updated and resubmitted for review!'
+            : 'Advertisement campaign updated'
+        );
+      } else {
+        await setDoc(doc(db, 'advertisements', adId), {
+          ...payload,
+          id: adId,
+          ownerId: user.uid,
+          countryCode: resolvedCountry,
+          priority: selectedPkg.priority,
+          budgetTier,
+          createdAt: serverTimestamp(),
+        });
+        showToast(
+          isAdmin
+            ? 'Sponsored campaign published live!'
+            : duplicateFromAd
+            ? 'Duplicated campaign submitted for Admin review!'
+            : 'Ad boost submitted for Admin review!'
+        );
+      }
+      onClose();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to save advertisement campaign';
+      recordSupportBreadcrumb('ad_campaign_submit', msg);
+      console.error('Ad campaign error:', {
+        operation: editingAd ? OperationType.UPDATE : OperationType.CREATE,
+        path: `advertisements/${adId}`,
+        error: msg,
+      });
+      setFormError(msg);
+      showToast('Could not submit ad campaign — check the form notice above.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Create or edit multi-format advertisement"
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-sm sm:items-center sm:p-4"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="max-h-[94dvh] w-full max-w-3xl overflow-y-auto rounded-t-3xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121C1B]"
+      >
+        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#121C1B]/95 backdrop-blur-md px-5 py-4">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Back"
+              className="inline-flex h-9 items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 px-2.5 text-xs font-semibold sm:hidden cursor-pointer shrink-0"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              Back
+            </button>
+            <Megaphone className="h-5 w-5 text-[#FF5A36] shrink-0" />
+            <div className="min-w-0">
+              <h2 className="truncate font-display text-lg font-bold text-slate-900 dark:text-white">
+                {editingAd
+                  ? 'Edit Ad Campaign'
+                  : duplicateFromAd
+                  ? 'Duplicate Ad Campaign'
+                  : 'Sponsored Ad & Campaign Studio'}
+              </h2>
+              <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                {isAdmin
+                  ? 'Admin Ad Studio · Picture, Video, Animation, Text, Store, Popup & Skip Ads'
+                  : `Target buyers by city & category across ${homeCountry.name}`}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close ad builder"
+            className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <form onSubmit={(e) => void handleSubmit(e)} className="p-5 sm:p-6 space-y-5">
+          {(!user || !user.emailVerified) && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-3.5 text-xs text-amber-900 dark:text-amber-200">
+              <span>
+                {user
+                  ? 'Verify your email address first to publish sponsored ad campaigns.'
+                  : 'Sign in or register a free account to launch & track sponsored ad campaigns.'}
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => openAuthModal('login')}
+                  className="min-h-[36px] rounded-lg bg-[#0D4A47] px-3 py-1.5 font-semibold text-white hover:bg-[#093836] cursor-pointer"
+                >
+                  Sign In
+                </button>
+                {!user && (
+                  <button
+                    type="button"
+                    onClick={() => openAuthModal('register')}
+                    className="min-h-[36px] rounded-lg border border-amber-400/70 bg-white/80 dark:bg-slate-900/60 px-3 py-1.5 font-semibold text-amber-900 dark:text-amber-100 hover:bg-white cursor-pointer"
+                  >
+                    Register Free
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {editingAd?.moderationNote && (
+            <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-3.5 text-xs text-amber-900 dark:text-amber-200 space-y-1">
+              <p className="font-bold">Admin Moderation Feedback</p>
+              <p>{editingAd.moderationNote}</p>
+            </div>
+          )}
+
+          {!canSubmitCampaign && (
+            <div className="flex items-center gap-2 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-3.5 text-xs text-amber-900 dark:text-amber-200">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>
+                Self-serve ad campaign creation is currently paused in {homeCountry.name}. Super Admins can re-enable it under Country ON/OFF Switches.
+              </span>
+            </div>
+          )}
+
+          {formError && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 p-3 text-xs text-rose-700 dark:text-rose-300">
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{formError}</span>
+              </div>
+              {supportEnabled && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    openSupportCenter({
+                      initialTab: 'contact',
+                      initialCategory: 'seller_store',
+                      prefillSubject: 'Sponsored Ad Studio error',
+                      prefillDescription: `I ran into this error while creating an ad campaign:\n${formError}`,
+                      pageContext: 'ad_studio',
+                    })
+                  }
+                  className="inline-flex items-center gap-1 font-semibold underline underline-offset-2 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <LifeBuoy className="h-3.5 w-3.5" />
+                  Get Ad Help
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* 1-Click Quick Templates */}
+          {!editingAd && (
+            <div className="space-y-2">
+              <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                Quick-Start Campaign Templates
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {CAMPAIGN_TEMPLATES.filter((tpl) => {
+                  if (!isAdmin) {
+                    if (tpl.adFormat === 'video' && !videoMediaEnabled) return false;
+                    if (tpl.targetVertical === 'real_estate' && !realEstateEnabled) return false;
+                    if (tpl.targetVertical === 'auto' && !autoEnabled) return false;
+                  }
+                  return true;
+                }).map((tpl) => (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    onClick={() => applyTemplate(tpl)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-[#F8F9F8] dark:bg-[#0B1211] px-2.5 py-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:border-[#0D4A47] dark:hover:border-emerald-400 cursor-pointer whitespace-nowrap"
+                  >
+                    <Sparkles className="h-3 w-3 text-[#FF5A36]" />
+                    {tpl.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* 1. Creative Format Selector */}
+          <div className="space-y-2">
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+              1. Ad Creative Format
+            </label>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {AD_FORMAT_OPTIONS.filter(
+                (opt) => opt.id !== 'video' || videoMediaEnabled || isAdmin || adFormat === 'video'
+              ).map((opt) => {
+                const active = adFormat === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setAdFormat(opt.id)}
+                    className={`rounded-xl border p-2.5 text-left transition-colors cursor-pointer ${
+                      active
+                        ? 'border-[#0D4A47] bg-[#0D4A47]/10 dark:border-emerald-400 dark:bg-emerald-950/40'
+                        : 'border-slate-200 dark:border-slate-700 hover:border-slate-300'
+                    }`}
+                  >
+                    <p className="text-xs font-bold text-slate-900 dark:text-white">{opt.label}</p>
+                    <p className="mt-0.5 line-clamp-2 text-[10px] text-slate-500 dark:text-slate-400">
+                      {opt.description}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 2. Target Ad Space & Standard Size */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                Active Ad Space (Optional)
+              </label>
+              <select
+                value={spaceId}
+                onChange={(e) => handleSelectSpace(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-[#F8F9F8] dark:bg-[#0B1211] px-3 py-2 text-xs font-medium"
+              >
+                <option value="">Auto-Match by Placement</option>
+                {adSpaces
+                  .filter((sp) => sp.active)
+                  .map((sp) => (
+                    <option key={sp.id} value={sp.id}>
+                      {sp.name} ({sp.adSize})
+                    </option>
+                  ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                Standard Size (IAB / Mobile)
+              </label>
+              <select
+                value={adSize}
+                onChange={(e) => {
+                  const sz = e.target.value as AdStandardSize;
+                  setAdSize(sz);
+                  if (sz === 'popup_card') setPlacement('popup_modal');
+                  else if (sz === 'full_page_interstitial') setPlacement('full_page_interstitial');
+                }}
+                className="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-[#F8F9F8] dark:bg-[#0B1211] px-3 py-2 text-xs font-medium"
+              >
+                {AD_STANDARD_SIZES.map((sz) => (
+                  <option key={sz.id} value={sz.id}>
+                    {sz.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                Placement Type
+              </label>
+              <select
+                value={placement}
+                onChange={(e) => setPlacement(e.target.value as AdPlacement)}
+                className="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-[#F8F9F8] dark:bg-[#0B1211] px-3 py-2 text-xs font-medium"
+              >
+                <option value="top_banner">Hero Top Banner</option>
+                <option value="feed_spotlight">Feed Spotlight</option>
+                <option value="in_feed_native">In-Feed Native Card</option>
+                <option value="detail_banner">Detail Page Banner</option>
+                <option value="detail_sidebar">Detail Page Sidebar</option>
+                <option value="footer_banner">Page Bottom Banner</option>
+                <option value="popup_modal">Popup Overlay Card</option>
+                <option value="full_page_interstitial">Full-Page Skip Interstitial</option>
+                <option value="custom_slot">Custom Page Ad Space</option>
+              </select>
+            </div>
+          </div>
+
+          {/* 3. Package Tier & Daily Budget */}
+          <div className="space-y-2">
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+              2. Reach Package &amp; Daily Budget
+            </label>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+              {BUDGET_PACKAGES.map((pkg) => {
+                const active = budgetTier === pkg.id;
+                const disabled = Boolean(editingAd && !isAdmin);
+                return (
+                  <button
+                    key={pkg.id}
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => {
+                      setBudgetTier(pkg.id);
+                      setDailyBudgetUsd(String(pkg.suggestedDailyUsd));
+                    }}
+                    className={`rounded-xl border p-3 text-left transition-colors ${
+                      disabled ? 'opacity-65 cursor-not-allowed' : 'cursor-pointer'
+                    } ${
+                      active
+                        ? 'border-[#0D4A47] bg-[#0D4A47]/10 dark:border-emerald-400 dark:bg-emerald-950/40'
+                        : 'border-slate-200 dark:border-slate-700 hover:border-slate-300'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-bold text-slate-900 dark:text-white">{pkg.label}</p>
+                      <span className="font-mono-tabular text-[11px] font-semibold text-[#0D4A47] dark:text-emerald-300">
+                        ~${pkg.suggestedDailyUsd}/day
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      {pkg.reach}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Linked Listing & Destination */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  Link Existing Bikay Listing (Optional)
+                </label>
+                {linkedListingId && (
+                  <button
+                    type="button"
+                    onClick={() => syncFromListing(linkedListingId)}
+                    className="text-[11px] font-semibold text-[#0D4A47] dark:text-emerald-300 hover:underline cursor-pointer"
+                  >
+                    Sync Copy &amp; Media
+                  </button>
+                )}
+              </div>
+              <select
+                value={linkedListingId}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  setLinkedListingId(id);
+                  if (id) syncFromListing(id);
+                }}
+                className="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-[#F8F9F8] dark:bg-[#0B1211] px-3 py-2 text-xs"
+              >
+                <option value="">None (Use External URL or Storefront)</option>
+                {myListings.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.title.slice(0, 48)}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                External Destination URL (Optional)
+              </label>
+              <input
+                type="url"
+                maxLength={300}
+                value={targetUrl}
+                onChange={(e) => setTargetUrl(e.target.value)}
+                placeholder="https://example.com/offer"
+                className="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-[#F8F9F8] dark:bg-[#0B1211] px-3 py-2 text-xs"
+              />
+            </div>
+          </div>
+
+          {/* Core Copy Inputs */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                Sponsor / Storefront Name
+              </label>
+              <input
+                type="text"
+                required
+                maxLength={80}
+                value={sponsorName}
+                onChange={(e) => setSponsorName(e.target.value)}
+                placeholder="e.g. Verified Tech Hub"
+                className="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-[#F8F9F8] dark:bg-[#0B1211] px-3.5 py-2 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                Offer / Coupon Badge (Optional)
+              </label>
+              <div className="relative mt-1">
+                <Tag className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+                <input
+                  type="text"
+                  maxLength={36}
+                  value={promoBadge}
+                  onChange={(e) => setPromoBadge(e.target.value)}
+                  placeholder="e.g. SAVE20 or FREE COD"
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-[#F8F9F8] dark:bg-[#0B1211] pl-8 pr-3.5 py-2 text-sm"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                Sponsored Headline
+              </label>
+              <span className="font-mono-tabular text-[10px] text-slate-400">
+                {title.length}/100
+              </span>
+            </div>
+            <input
+              type="text"
+              required
+              minLength={3}
+              maxLength={100}
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="Attention-grabbing ad headline (3–100 chars)"
+              className="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-[#F8F9F8] dark:bg-[#0B1211] px-3.5 py-2 text-sm"
+            />
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                Promotional Copy / Offer Details
+              </label>
+              <span className="font-mono-tabular text-[10px] text-slate-400">
+                {tagline.length}/220
+              </span>
+            </div>
+            <textarea
+              rows={2}
+              required
+              minLength={5}
+              maxLength={220}
+              value={tagline}
+              onChange={(e) => setTagline(e.target.value)}
+              placeholder="Highlight key specs, limited offer, or escrow/COD protection..."
+              className="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-[#F8F9F8] dark:bg-[#0B1211] px-3.5 py-2 text-sm"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+              CTA Button Label (2–32 chars)
+            </label>
+            <input
+              type="text"
+              required
+              minLength={2}
+              maxLength={32}
+              value={ctaLabel}
+              onChange={(e) => setCtaLabel(e.target.value)}
+              placeholder="View Listing"
+              className="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-[#F8F9F8] dark:bg-[#0B1211] px-3.5 py-2 text-sm"
+            />
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {CTA_PRESETS.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setCtaLabel(preset)}
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium cursor-pointer ${
+                    ctaLabel === preset
+                      ? 'border-[#0D4A47] bg-[#0D4A47] text-white'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-[#0D4A47]'
+                  }`}
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Conditional Format Fields: Video Upload, Animation, Highlights, Skip Countdown, Accent Color */}
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8F9F8] dark:bg-[#0B1211] p-4 space-y-4">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {(videoMediaEnabled || isAdmin) && (adFormat === 'video' || videoUrl) && (
+                <div className="sm:col-span-2 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      <Film className="h-3.5 w-3.5 text-[#FF5A36]" />
+                      Video Media (Upload MP4/WebM ≤ 6 MB or Paste URL)
+                    </label>
+                    <label
+                      className={`inline-flex items-center gap-1.5 rounded-xl bg-[#0D4A47] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#093836] cursor-pointer ${
+                        uploadingVideo ? 'opacity-60 pointer-events-none' : ''
+                      }`}
+                    >
+                      {uploadingVideo ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Upload className="h-3.5 w-3.5" />
+                      )}
+                      {uploadingVideo ? 'Uploading Video...' : 'Upload Video'}
+                      <input
+                        type="file"
+                        accept="video/mp4,video/webm"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          if (!file) return;
+                          setUploadingVideo(true);
+                          try {
+                            const result = await uploadMediaFile(file, 'video');
+                            setVideoUrl(result.url);
+                            showToast('Promo video uploaded');
+                          } catch (err) {
+                            const msg = err instanceof Error ? err.message : 'Video upload failed';
+                            recordSupportBreadcrumb('ad_video_upload', msg);
+                            setFormError(msg);
+                            showToast(msg);
+                          } finally {
+                            setUploadingVideo(false);
+                          }
+                        }}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                  <input
+                    type="text"
+                    maxLength={500}
+                    value={videoUrl}
+                    onChange={(e) => setVideoUrl(e.target.value)}
+                    placeholder="/uploads/... or https://example.com/promo.mp4"
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3.5 py-2 text-xs"
+                  />
+                </div>
+              )}
+
+              {(adFormat === 'animation' || adFormat === 'future_interactive') && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    Motion / Animation Effect
+                  </label>
+                  <select
+                    value={animationStyle}
+                    onChange={(e) => setAnimationStyle(e.target.value as AdAnimationStyle)}
+                    className="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-2 text-xs"
+                  >
+                    {ANIMATION_STYLES.map((st) => (
+                      <option key={st.id} value={st.id}>
+                        {st.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {isOverlayPlacement && (
+                <div>
+                  <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    <Clock className="h-3.5 w-3.5 text-[#FF5A36]" />
+                    Skip Countdown Timer ({skipAfterSec}s)
+                  </label>
+                  <input
+                    type="range"
+                    min={0}
+                    max={15}
+                    value={skipAfterSec}
+                    onChange={(e) => setSkipAfterSec(Number(e.target.value))}
+                    className="mt-2 h-1.5 w-full cursor-pointer accent-[#FF5A36]"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  Target City / Neighborhood (Optional)
+                </label>
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={targetCity}
+                  onChange={(e) => setTargetCity(e.target.value)}
+                  placeholder="e.g. Mumbai, London, Austin"
+                  className="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-2 text-xs"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  Brand Accent Color
+                </label>
+                <div className="mt-1.5 flex items-center gap-2">
+                  {ACCENT_COLORS.map((hex) => (
+                    <button
+                      key={hex}
+                      type="button"
+                      onClick={() => setAccentColor(hex)}
+                      aria-label={`Select accent color ${hex}`}
+                      style={{ backgroundColor: hex }}
+                      className={`h-7 w-7 rounded-lg cursor-pointer transition-transform ${
+                        accentColor === hex
+                          ? 'ring-2 ring-slate-900 dark:ring-white scale-110'
+                          : 'opacity-80 hover:opacity-100'
+                      }`}
+                    />
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                Key Bullet Highlights (1 per line, up to 5)
+              </label>
+              <textarea
+                rows={2}
+                value={highlightsText}
+                onChange={(e) => setHighlightsText(e.target.value)}
+                placeholder={'Same-day Cash on Delivery\nVerified Seller Warranty\nEscrow Buyer Protection'}
+                className="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-2 text-xs"
+              />
+            </div>
+          </div>
+
+          {/* Schedule, Targeting & Budget */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                Vertical Audience
+              </label>
+              <select
+                value={targetVertical}
+                onChange={(e) => setTargetVertical(e.target.value as AdVerticalScope)}
+                className="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-[#F8F9F8] dark:bg-[#0B1211] px-3 py-2 text-xs font-medium"
+              >
+                <option value="all">All Verticals</option>
+                <option value="products">Products &amp; Goods</option>
+                {(realEstateEnabled || isAdmin) && <option value="real_estate">Real Estate</option>}
+                {(autoEnabled || isAdmin) && <option value="auto">Auto &amp; Vehicles</option>}
+              </select>
+            </div>
+
+            <div>
+              <label className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                <Calendar className="h-3 w-3 text-[#0D4A47]" />
+                Start Date (Opt)
+              </label>
+              <input
+                type="date"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-[#F8F9F8] dark:bg-[#0B1211] px-2.5 py-2 text-xs font-mono-tabular"
+              />
+            </div>
+
+            <div>
+              <label className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                <Calendar className="h-3 w-3 text-[#FF5A36]" />
+                End Date (Opt)
+              </label>
+              <input
+                type="date"
+                value={endDate}
+                onChange={(e) => setEndDate(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-[#F8F9F8] dark:bg-[#0B1211] px-2.5 py-2 text-xs font-mono-tabular"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                Daily Budget (USD)
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={100000}
+                step="1"
+                value={dailyBudgetUsd}
+                onChange={(e) => setDailyBudgetUsd(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-[#F8F9F8] dark:bg-[#0B1211] px-3 py-2 text-xs font-mono-tabular"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                Display Location Label
+              </label>
+              <input
+                type="text"
+                maxLength={80}
+                value={locationLabel}
+                onChange={(e) => setLocationLabel(e.target.value)}
+                placeholder={`e.g. ${homeCountry.name} · Citywide`}
+                className="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-[#F8F9F8] dark:bg-[#0B1211] px-3 py-2 text-xs"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                {isAdmin ? 'Market & Campaign Status' : 'Home Country Market'}
+              </label>
+              {isAdmin ? (
+                <div className="mt-1 flex gap-2">
+                  <select
+                    value={countryCode}
+                    onChange={(e) => setCountryCode(e.target.value)}
+                    aria-label="Country targeting"
+                    className="w-1/2 rounded-xl border border-slate-300 dark:border-slate-700 bg-[#F8F9F8] dark:bg-[#0B1211] px-3 py-2 text-xs font-mono-tabular"
+                  >
+                    <option value={homeCountry.code}>
+                      {homeCountry.name} ({homeCountry.code})
+                    </option>
+                    <option value="GLOBAL">GLOBAL (All Markets)</option>
+                  </select>
+                  <select
+                    value={status}
+                    onChange={(e) => setStatus(e.target.value as AdStatus)}
+                    aria-label="Campaign status"
+                    className="w-1/2 rounded-xl border border-slate-300 dark:border-slate-700 bg-[#F8F9F8] dark:bg-[#0B1211] px-3 py-2 text-xs"
+                  >
+                    <option value="active">Active Live</option>
+                    <option value="pending_review">Pending Review</option>
+                    <option value="paused">Paused</option>
+                    <option value="rejected">Rejected</option>
+                    <option value="ended">Ended</option>
+                  </select>
+                </div>
+              ) : (
+                <input
+                  type="text"
+                  readOnly
+                  value={`${homeCountry.name} (${homeCountry.code})`}
+                  className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900 px-3 py-2 text-xs text-slate-600 dark:text-slate-300"
+                />
+              )}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                Banner Image / Video Poster Upload, URL, or Quick Preset (Optional)
+              </label>
+              <label
+                className={`inline-flex items-center gap-1.5 rounded-xl bg-[#0D4A47] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#093836] cursor-pointer ${
+                  uploadingImage ? 'opacity-60 pointer-events-none' : ''
+                }`}
+              >
+                {uploadingImage ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Upload className="h-3.5 w-3.5" />
+                )}
+                {uploadingImage ? 'Uploading...' : 'Upload Banner'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    setUploadingImage(true);
+                    try {
+                      const uploadedUrl = await compressAndUploadImage(file);
+                      setImageUrl(uploadedUrl);
+                      showToast('Ad banner uploaded & compressed');
+                    } catch (err) {
+                      const msg = err instanceof Error ? err.message : 'Banner upload failed';
+                      recordSupportBreadcrumb('ad_banner_upload', msg);
+                      setFormError(msg);
+                      showToast(msg);
+                    } finally {
+                      setUploadingImage(false);
+                    }
+                  }}
+                  className="hidden"
+                />
+              </label>
+            </div>
+            <input
+              type="text"
+              maxLength={500}
+              value={imageUrl}
+              onChange={(e) => setImageUrl(e.target.value)}
+              placeholder="/uploads/..., /src/assets/images/..., or https://..."
+              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-[#F8F9F8] dark:bg-[#0B1211] px-3.5 py-2 text-xs"
+            />
+            <div className="flex flex-wrap gap-1.5">
+              {PRESET_LISTING_IMAGES.map((preset) => (
+                <button
+                  key={preset.url}
+                  type="button"
+                  onClick={() => setImageUrl(preset.url)}
+                  className="rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1 text-[11px] text-slate-600 dark:text-slate-300 hover:border-[#0D4A47] cursor-pointer"
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Authentic Multi-Device Live Preview */}
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8F9F8] dark:bg-[#0B1211] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-mono-tabular font-semibold text-slate-600 dark:text-slate-300">
+                Live Preview · {adFormat.replace('_', ' ')} · {adSize}
+              </span>
+              <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#121C1B] p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setPreviewViewport('desktop')}
+                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium cursor-pointer ${
+                    previewViewport === 'desktop'
+                      ? 'bg-[#0D4A47] text-white'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <Monitor className="h-3 w-3" />
+                  Desktop
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewViewport('mobile')}
+                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium cursor-pointer ${
+                    previewViewport === 'mobile'
+                      ? 'bg-[#0D4A47] text-white'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <Smartphone className="h-3 w-3" />
+                  Mobile
+                </button>
+              </div>
+            </div>
+
+            <div
+              style={{
+                borderTopWidth: adFormat === 'text_post' ? 2 : undefined,
+                borderTopColor: adFormat === 'text_post' ? accentColor : undefined,
+              }}
+              className={`rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121C1B] p-4 transition-all ${
+                previewViewport === 'mobile' ? 'max-w-xs mx-auto' : 'w-full'
+              }`}
+            >
+              <div
+                className={`flex gap-3.5 ${
+                  previewViewport === 'mobile' ? 'flex-col' : 'items-center justify-between'
+                }`}
+              >
+                <div className="flex items-start gap-3 min-w-0 flex-1">
+                  {adFormat === 'video' && videoUrl ? (
+                    <div className="flex h-16 w-24 items-center justify-center rounded-xl bg-slate-900 text-white shrink-0">
+                      <Film className="h-5 w-5 text-[#FF5A36]" />
+                    </div>
+                  ) : imageUrl ? (
+                    <img
+                      src={imageUrl}
+                      alt="Ad preview"
+                      referrerPolicy="no-referrer"
+                      className="h-16 w-24 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                    />
+                  ) : (
+                    <div
+                      style={{ backgroundColor: `${accentColor}1A`, color: accentColor }}
+                      className="flex h-16 w-16 items-center justify-center rounded-xl shrink-0"
+                    >
+                      <Megaphone className="h-6 w-6" />
+                    </div>
+                  )}
+
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <p className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400 truncate">
+                      <span className="font-semibold text-[#C93B1C] dark:text-[#FF7D61]">
+                        Sponsored
+                      </span>{' '}
+                      · {sponsorName || 'Sponsor'}
+                      {(targetCity || locationLabel) && (
+                        <>
+                          {' · '}
+                          <span className="inline-flex items-center gap-0.5">
+                            <MapPin className="h-2.5 w-2.5 inline text-[#FF5A36]" />
+                            {targetCity || locationLabel}
+                          </span>
+                        </>
+                      )}
+                    </p>
+                    <p className="font-display text-sm font-bold text-slate-900 dark:text-white truncate">
+                      {title || 'Your Sponsored Headline Appears Here'}
+                    </p>
+                    <p className="line-clamp-2 text-xs text-slate-600 dark:text-slate-300">
+                      {tagline || 'Promotional tagline and offer highlights.'}
+                    </p>
+                    {promoBadge.trim() && (
+                      <p className="font-mono-tabular text-[11px] font-semibold text-[#C93B1C] dark:text-[#FF7D61]">
+                        Offer: {promoBadge.trim()}
+                      </p>
+                    )}
+                    {parsedHighlights.length > 0 && (
+                      <div className="flex flex-wrap gap-2 pt-0.5">
+                        {parsedHighlights.slice(0, 3).map((hl) => (
+                          <span
+                            key={hl}
+                            className="inline-flex items-center gap-1 text-[10px] font-medium text-[#0D4A47] dark:text-emerald-300"
+                          >
+                            <CheckCircle2 className="h-3 w-3 shrink-0" />
+                            {hl}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  style={{ backgroundColor: accentColor }}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0"
+                >
+                  <span>{ctaLabel.trim() || 'Explore'}</span>
+                  <ArrowUpRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={submitting || uploadingImage || uploadingVideo || !canSubmitCampaign}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#FF5A36] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#E54826] disabled:opacity-60 cursor-pointer"
+            >
+              {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {editingAd
+                ? editingAd.status === 'rejected' && !isAdmin
+                  ? 'Fix & Resubmit Ad'
+                  : 'Save Campaign'
+                : isAdmin
+                ? 'Publish Live Campaign'
+                : duplicateFromAd
+                ? 'Submit Duplicate Ad'
+                : 'Submit Ad Boost'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};

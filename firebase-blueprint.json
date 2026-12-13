@@ -1,0 +1,706 @@
+{
+  "entities": {
+    "UserPublic": {
+      "title": "UserPublic",
+      "description": "Publicly visible marketplace profile with home country, exact state/city/village, optional @username, Storefront COD settings, verification status, and trust ratings.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "username": { "type": "string", "maxLength": 32 },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "bio": { "type": "string", "maxLength": 320 },
+        "countryCode": { "type": "string", "minLength": 2, "maxLength": 8 },
+        "countryLocked": { "type": "boolean" },
+        "state": { "type": "string", "maxLength": 80 },
+        "city": { "type": "string", "maxLength": 80 },
+        "village": { "type": "string", "maxLength": 80 },
+        "island": { "type": "string", "maxLength": 80 },
+        "preferredLanguage": { "type": "string", "minLength": 2, "maxLength": 8 },
+        "preferredCurrency": { "type": "string", "minLength": 3, "maxLength": 6 },
+        "hasStore": { "type": "boolean" },
+        "storeName": { "type": "string", "maxLength": 80 },
+        "storeTagline": { "type": "string", "maxLength": 160 },
+        "storeCodEnabled": { "type": "boolean" },
+        "localDeliveryFee": { "type": "number" },
+        "nationalDeliveryFee": { "type": "number" },
+        "avgResponseMinutes": { "type": "number" },
+        "freeFirstBoostUsed": { "type": "boolean" },
+        "verificationStatus": { "type": "string", "enum": ["unverified", "pending", "verified"] },
+        "subscriptionTier": { "type": "string", "maxLength": 40 },
+        "grantedTicks": { "type": "array" },
+        "teamRoleTitle": { "type": "string", "maxLength": 60 },
+        "phoneVerified": { "type": "boolean" },
+        "customMaxAdPosts": { "type": "number" },
+        "customMaxStoreProducts": { "type": "number" },
+        "walletEnabled": { "type": "boolean" },
+        "ratingAvg": { "type": "number" },
+        "ratingCount": { "type": "number" },
+        "completedSales": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "countryCode", "countryLocked", "preferredLanguage", "preferredCurrency", "verificationStatus", "ratingAvg", "ratingCount", "completedSales", "createdAt", "updatedAt"]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Private PII, contact details, notification preferences, and saved items.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "address": { "type": "string", "maxLength": 200 },
+        "pushEnabled": { "type": "boolean" },
+        "emailAlerts": { "type": "boolean" },
+        "darkMode": { "type": "boolean" },
+        "savedListingIds": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "pushEnabled", "emailAlerts", "darkMode", "savedListingIds", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted administrator or operational admin team member record with department, country assignments, and granular permissions.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["admin", "moderator"] },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "teamDepartment": { "type": "string", "enum": ["super_admin", "moderation", "support_trust", "catalog_ops", "ads_revenue", "regional_ops"] },
+        "assignedCountries": { "type": "array" },
+        "permissions": { "type": "array" },
+        "active": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role", "createdAt"]
+    },
+    "Listing": {
+      "title": "Listing",
+      "description": "Classified listing separated across Products, Real Estate, and Auto verticals, scoped by country/state/city/village.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sellerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sellerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "sellerVerified": { "type": "boolean" },
+        "vertical": { "type": "string", "enum": ["products", "real_estate", "auto"] },
+        "title": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "description": { "type": "string", "minLength": 10, "maxLength": 1500 },
+        "category": { "type": "string" },
+        "subcategory": { "type": "string", "maxLength": 64 },
+        "condition": { "type": "string", "enum": ["New", "Like New", "Good", "Fair"] },
+        "price": { "type": "number" },
+        "currency": { "type": "string", "minLength": 3, "maxLength": 6 },
+        "countryCode": { "type": "string", "minLength": 2, "maxLength": 8 },
+        "state": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "city": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "village": { "type": "string", "maxLength": 80 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "imageUrls": { "type": "array" },
+        "videoUrl": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["pending_verification", "active", "rejected", "sold", "archived"] },
+        "moderationNote": { "type": "string", "maxLength": 300 },
+        "aiQualitySummary": { "type": "string", "maxLength": 240 },
+        "seoKeywords": { "type": "array" },
+        "listingIntent": { "type": "string", "enum": ["For Sale", "For Rent"] },
+        "listingMode": { "type": "string", "enum": ["classified_ad", "store_product"] },
+        "codAvailable": { "type": "boolean" },
+        "storeName": { "type": "string", "maxLength": 80 },
+        "sellerUsername": { "type": "string", "maxLength": 32 },
+        "stockQty": { "type": "number" },
+        "variants": { "type": "array" },
+        "boostTier": { "type": "string", "enum": ["none", "urgent", "featured_7d", "spotlight_30d"] },
+        "boostExpiresAt": { "type": "number" },
+        "autoRelist": { "type": "boolean" },
+        "previousPrice": { "type": "number" },
+        "safeZoneLabel": { "type": "string", "maxLength": 80 },
+        "bedrooms": { "type": "number" },
+        "areaSqFt": { "type": "number" },
+        "makeModel": { "type": "string", "maxLength": 80 },
+        "modelYear": { "type": "number" },
+        "mileageKm": { "type": "number" },
+        "fuelType": { "type": "string", "enum": ["Petrol", "Diesel", "Electric", "Hybrid"] },
+        "viewsCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "sellerId", "sellerName", "sellerVerified", "vertical", "title", "description", "category", "condition", "price", "currency", "countryCode", "state", "city", "lat", "lng", "imageUrls", "status", "viewsCount", "createdAt", "updatedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Direct buyer-seller chat thread tied to a classified listing.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "listingPrice": { "type": "number" },
+        "listingCurrency": { "type": "string", "maxLength": 6 },
+        "buyerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "buyerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "sellerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sellerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "lastMessage": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["active", "closed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "listingId", "listingTitle", "listingPrice", "listingCurrency", "buyerId", "buyerName", "sellerId", "sellerName", "lastMessage", "status", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Individual message inside a buyer-seller conversation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "conversationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "offerPrice": { "type": "number" },
+        "audioUrl": { "type": "string", "maxLength": 500 },
+        "audioDurationSec": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "conversationId", "senderId", "senderName", "text", "createdAt"]
+    },
+    "EscrowOrder": {
+      "title": "EscrowOrder",
+      "description": "Protected escrow transaction with handover verification code.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "buyerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "buyerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "sellerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sellerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "amount": { "type": "number" },
+        "protectionFee": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "currency": { "type": "string", "minLength": 3, "maxLength": 6 },
+        "paymentMethod": { "type": "string", "enum": ["card_escrow", "local_wallet", "cod_verified"] },
+        "escrowStatus": { "type": "string", "enum": ["held_in_escrow", "meetup_confirmed", "released", "refunded"] },
+        "verificationCode": { "type": "string", "minLength": 4, "maxLength": 16 },
+        "itemsSummary": { "type": "string", "maxLength": 300 },
+        "deliveryAddress": { "type": "string", "maxLength": 220 },
+        "courierName": { "type": "string", "maxLength": 60 },
+        "trackingNumber": { "type": "string", "maxLength": 60 },
+        "handoverPhotoUrl": { "type": "string", "maxLength": 500 },
+        "disputeStatus": { "type": "string", "enum": ["none", "open", "under_review", "resolved_buyer", "resolved_seller"] },
+        "disputeReason": { "type": "string", "maxLength": 200 },
+        "disputeResolutionNote": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "listingId", "listingTitle", "buyerId", "buyerName", "sellerId", "sellerName", "amount", "protectionFee", "totalAmount", "currency", "paymentMethod", "escrowStatus", "verificationCode", "createdAt", "updatedAt"]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "Verified buyer rating and review for a completed transaction.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reviewerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reviewerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "sellerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "rating": { "type": "number" },
+        "comment": { "type": "string", "minLength": 4, "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orderId", "listingId", "reviewerId", "reviewerName", "sellerId", "rating", "comment", "createdAt"]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "Real-time user notification event.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["listing_approved", "listing_rejected", "new_message", "order_update", "verification_update", "new_review", "price_drop", "dispute_update", "support_reply", "report_update"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "linkTarget": { "type": "string", "maxLength": 120 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "type", "title", "body", "read", "createdAt"]
+    },
+    "VerificationRequest": {
+      "title": "VerificationRequest",
+      "description": "Identity verification submission for seller trust badge approval.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "countryCode": { "type": "string", "minLength": 2, "maxLength": 8 },
+        "requestKind": { "type": "string", "enum": ["tick_verification", "subscription_upgrade"] },
+        "tickType": { "type": "string", "maxLength": 40 },
+        "requestedPlanId": { "type": "string", "maxLength": 40 },
+        "documentType": { "type": "string", "enum": ["national_id", "passport", "driver_license"] },
+        "documentLast4": { "type": "string", "minLength": 4, "maxLength": 4 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "reviewNote": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "userName", "countryCode", "documentType", "documentLast4", "status", "createdAt", "updatedAt"]
+    },
+    "Advertisement": {
+      "title": "Advertisement",
+      "description": "Multi-format sponsored advertisement campaigns supporting Picture, Video, Animation, Text Post, Product, Classified, Popup, and Full-Page Skip formats across IAB standard sizes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sponsorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "title": { "type": "string", "minLength": 3, "maxLength": 100 },
+        "tagline": { "type": "string", "minLength": 5, "maxLength": 220 },
+        "ctaLabel": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "targetUrl": { "type": "string", "maxLength": 300 },
+        "linkedListingId": { "type": "string", "maxLength": 128 },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "videoUrl": { "type": "string", "maxLength": 500 },
+        "adFormat": { "type": "string", "enum": ["picture", "video", "animation", "text_post", "product_ad", "classified_ad", "future_interactive"] },
+        "adSize": { "type": "string", "enum": ["responsive", "728x90", "970x250", "300x250", "336x280", "320x50", "320x100", "300x600", "160x600", "popup_card", "full_page_interstitial"] },
+        "animationStyle": { "type": "string", "enum": ["pulse_glow", "slide_marquee", "gradient_wave", "spotlight_zoom", "neon_border"] },
+        "textHighlights": { "type": "array" },
+        "accentColor": { "type": "string", "maxLength": 24 },
+        "skipAfterSec": { "type": "number" },
+        "spaceId": { "type": "string", "maxLength": 128 },
+        "locationLabel": { "type": "string", "maxLength": 80 },
+        "promoBadge": { "type": "string", "maxLength": 36 },
+        "targetCity": { "type": "string", "maxLength": 80 },
+        "startsAtMs": { "type": "number" },
+        "endsAtMs": { "type": "number" },
+        "dailyBudgetUsd": { "type": "number" },
+        "moderationNote": { "type": "string", "maxLength": 240 },
+        "placement": { "type": "string", "enum": ["top_banner", "feed_spotlight", "in_feed_native", "detail_banner", "detail_sidebar", "footer_banner", "popup_modal", "full_page_interstitial", "custom_slot"] },
+        "targetVertical": { "type": "string", "enum": ["all", "products", "real_estate", "auto"] },
+        "countryCode": { "type": "string", "minLength": 2, "maxLength": 8 },
+        "priority": { "type": "number" },
+        "budgetTier": { "type": "string", "enum": ["starter_boost", "city_spotlight", "national_banner"] },
+        "status": { "type": "string", "enum": ["pending_review", "active", "paused", "rejected", "ended"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "sponsorName", "title", "tagline", "ctaLabel", "placement", "targetVertical", "countryCode", "priority", "budgetTier", "status", "createdAt", "updatedAt"]
+    },
+    "AdSpace": {
+      "title": "AdSpace",
+      "description": "Configurable advertising space and placement zone activated by Admins anywhere across desktop and mobile pages.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "pageLocation": { "type": "string", "enum": ["explore_top", "explore_mid_feed", "explore_bottom", "detail_above_map", "detail_sidebar", "detail_bottom", "profile_top", "activity_top", "messages_top", "popup_overlay", "interstitial_skip"] },
+        "placement": { "type": "string", "enum": ["top_banner", "feed_spotlight", "in_feed_native", "detail_banner", "detail_sidebar", "footer_banner", "popup_modal", "full_page_interstitial", "custom_slot"] },
+        "adSize": { "type": "string", "enum": ["responsive", "728x90", "970x250", "300x250", "336x280", "320x50", "320x100", "300x600", "160x600", "popup_card", "full_page_interstitial"] },
+        "allowedFormats": { "type": "array" },
+        "active": { "type": "boolean" },
+        "skipAfterSec": { "type": "number" },
+        "priority": { "type": "number" },
+        "countryCode": { "type": "string", "minLength": 2, "maxLength": 8 },
+        "description": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "pageLocation", "placement", "adSize", "allowedFormats", "active", "skipAfterSec", "priority", "countryCode", "createdAt", "updatedAt"]
+    },
+    "TickDefinition": {
+      "title": "TickDefinition",
+      "description": "Verification tick and official team badge definitions configurable by administrators.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "label": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "shortLabel": { "type": "string", "minLength": 2, "maxLength": 30 },
+        "colorHex": { "type": "string", "minLength": 4, "maxLength": 16 },
+        "iconName": { "type": "string", "enum": ["check", "store", "megaphone", "shopping_bag", "crown", "shield", "award", "star"] },
+        "category": { "type": "string", "enum": ["user", "team"] },
+        "description": { "type": "string", "maxLength": 200 },
+        "userApplicable": { "type": "boolean" },
+        "enabled": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "label", "shortLabel", "colorHex", "iconName", "category", "description", "userApplicable", "enabled", "sortOrder", "updatedAt"]
+    },
+    "SubscriptionPlan": {
+      "title": "SubscriptionPlan",
+      "description": "Membership subscription tiers controlling classified ads post limits, COD store product limits, and included verification ticks.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "tagline": { "type": "string", "maxLength": 160 },
+        "monthlyPriceUsd": { "type": "number" },
+        "badgeColor": { "type": "string", "minLength": 4, "maxLength": 16 },
+        "maxAdPosts": { "type": "number" },
+        "maxStoreProducts": { "type": "number" },
+        "grantedTickId": { "type": "string", "maxLength": 40 },
+        "features": { "type": "array" },
+        "active": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
+        "isDefault": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "tagline", "monthlyPriceUsd", "badgeColor", "maxAdPosts", "maxStoreProducts", "features", "active", "sortOrder", "updatedAt"]
+    },
+    "FeatureToggleRule": {
+      "title": "FeatureToggleRule",
+      "description": "Hierarchical geo-targeted feature availability rules scoped by global, country, region area, state, city, village, island, or individual user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "featureKey": {
+          "type": "string",
+          "enum": [
+            "classified_ads_posting", "storefront_cod", "real_estate_hub", "auto_vehicles_hub",
+            "escrow_payments", "wallet_payments", "wallet_deposit", "wallet_withdraw",
+            "wallet_p2p_transfer", "wallet_gifts_rewards", "chat_offers", "voice_chat_notes",
+            "video_media_uploads", "sponsored_ads", "popup_interstitial_ads", "self_serve_ad_campaigns",
+            "google_maps_view", "ai_search_verify", "tick_applications", "subscription_upgrades",
+            "saved_alerts_pins", "seller_reviews", "support_help_center", "abuse_reporting",
+            "dark_mode_switching", "currency_selector", "pwa_install_prompt",
+            "public_profile_discovery", "privacy_safety_locks"
+          ]
+        },
+        "scopeType": { "type": "string", "enum": ["global", "country", "region_area", "state", "city", "village", "island", "user"] },
+        "scopeValue": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "countryCode": { "type": "string", "minLength": 2, "maxLength": 8 },
+        "enabled": { "type": "boolean" },
+        "note": { "type": "string", "maxLength": 200 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "featureKey", "scopeType", "scopeValue", "countryCode", "enabled", "updatedAt"]
+    },
+    "CloudStorageProvider": {
+      "title": "CloudStorageProvider",
+      "description": "Admin-managed cloud media storage provider metadata and non-secret connection parameters (secrets remain exclusively server-side).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9_]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "category": { "type": "string", "enum": ["default", "object_storage", "media_cdn", "baas_storage"] },
+        "isActive": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["active", "configured", "not_configured"] },
+        "bucketOrZone": { "type": "string", "maxLength": 128 },
+        "region": { "type": "string", "maxLength": 64 },
+        "endpointUrl": { "type": "string", "maxLength": 300 },
+        "publicCdnUrl": { "type": "string", "maxLength": 300 },
+        "accountOrProjectId": { "type": "string", "maxLength": 128 },
+        "accessKeyHint": { "type": "string", "maxLength": 32 },
+        "hasSecretConfigured": { "type": "boolean" },
+        "supportsImages": { "type": "boolean" },
+        "supportsVideo": { "type": "boolean" },
+        "supportsAudio": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 240 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "category", "isActive", "status", "hasSecretConfigured", "supportsImages", "supportsVideo", "supportsAudio", "updatedAt"]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "User safety report targeting a product, classified ad, store/service, user profile, order, or chat message.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "targetType": { "type": "string", "enum": ["listing", "service", "profile", "order", "message"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "targetOwnerId": { "type": "string", "maxLength": 128 },
+        "reason": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "details": { "type": "string", "minLength": 5, "maxLength": 1000 },
+        "evidenceUrl": { "type": "string", "maxLength": 500 },
+        "countryCode": { "type": "string", "minLength": 2, "maxLength": 2 },
+        "status": { "type": "string", "enum": ["open", "under_review", "action_taken", "dismissed"] },
+        "adminNote": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "reporterId", "reporterName", "targetType", "targetId", "targetTitle", "reason", "details", "countryCode", "status", "createdAt", "updatedAt"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "User support ticket for bugs, glitches, errors, order/escrow help, account/KYC assistance, or general inquiries.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "category": { "type": "string", "enum": ["bug_glitch", "order_escrow", "report_abuse", "account_kyc", "seller_store", "safety", "other"] },
+        "subject": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "description": { "type": "string", "minLength": 10, "maxLength": 1500 },
+        "priority": { "type": "string", "enum": ["low", "normal", "high", "urgent"] },
+        "status": { "type": "string", "enum": ["open", "in_progress", "waiting_on_user", "resolved", "closed"] },
+        "deviceDiagnostics": { "type": "string", "maxLength": 600 },
+        "screenshotUrl": { "type": "string", "maxLength": 500 },
+        "pageContext": { "type": "string", "maxLength": 120 },
+        "relatedId": { "type": "string", "maxLength": 128 },
+        "countryCode": { "type": "string", "minLength": 2, "maxLength": 2 },
+        "resolutionNote": { "type": "string", "maxLength": 400 },
+        "lastReplyBy": { "type": "string", "enum": ["user", "support"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "userName", "category", "subject", "description", "priority", "status", "countryCode", "createdAt", "updatedAt"]
+    },
+    "SupportReply": {
+      "title": "SupportReply",
+      "description": "Two-way support conversation reply inside a SupportTicket.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ticketId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "senderRole": { "type": "string", "enum": ["user", "support"] },
+        "message": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "screenshotUrl": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ticketId", "senderId", "senderName", "senderRole", "message", "createdAt"]
+    },
+    "SiteTheme": {
+      "title": "SiteTheme",
+      "description": "Admin-managed global marketplace template, palette, typography, multi-device/TV layout, international RTL/contrast, and icons menu settings.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "templateId": {
+          "type": "string",
+          "enum": [
+            "classic", "nordic_minimal", "metro_bazaar", "horizon_glass",
+            "atelier_noir", "atlas_terracotta", "pacific_daylight", "tokyo_grid"
+          ]
+        },
+        "templateName": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "brandName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "heroTitleOverride": { "type": "string", "maxLength": 120 },
+        "heroSubtitleOverride": { "type": "string", "maxLength": 240 },
+        "heroImageUrl": { "type": "string", "maxLength": 500 },
+        "showHeroVisual": { "type": "boolean" },
+        "primaryColor": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "accentColor": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "canvasBgLight": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "surfaceBgLight": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "canvasBgDark": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "surfaceBgDark": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "fontPairing": {
+          "type": "string",
+          "enum": [
+            "outfit_jakarta", "cormorant_dm", "bricolage_manrope",
+            "playfair_jakarta", "archivo_public", "fraunces_source", "barlow_ibm"
+          ]
+        },
+        "radiusStyle": { "type": "string", "enum": ["sharp", "balanced", "rounded", "soft"] },
+        "surfaceStyle": { "type": "string", "enum": ["hairline", "elevated", "glass", "flat"] },
+        "heroLayout": { "type": "string", "enum": ["split_card", "editorial_banner", "compact_bar"] },
+        "cardStyle": { "type": "string", "enum": ["standard", "editorial", "compact_spec"] },
+        "gridDensity": { "type": "string", "enum": ["auto", "comfortable_3", "dense_4", "tv_5"] },
+        "deviceOptimization": { "type": "string", "enum": ["adaptive_all", "mobile_thumb", "tv_cinema_focus"] },
+        "fontScale": { "type": "string", "enum": ["compact", "standard", "large_accessible"] },
+        "motionLevel": { "type": "string", "enum": ["smooth", "minimal", "none"] },
+        "iconPack": { "type": "string", "enum": ["lucide_clean", "bold_solid", "fine_editorial", "duotone_tile"] },
+        "navMenuStyle": { "type": "string", "enum": ["clean_text", "icons_and_labels", "mobile_thumb_dock"] },
+        "iconTileStyle": { "type": "string", "enum": ["bare", "soft_tint", "bordered_tile"] },
+        "showCategoryIconBar": { "type": "boolean" },
+        "rtlDirection": { "type": "string", "enum": ["auto", "ltr", "rtl"] },
+        "highContrastMode": { "type": "boolean" },
+        "iconMap": { "type": "object" },
+        "tvSafeOverscan": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "templateId", "templateName", "brandName", "showHeroVisual",
+        "primaryColor", "accentColor", "canvasBgLight", "surfaceBgLight",
+        "canvasBgDark", "surfaceBgDark", "fontPairing", "radiusStyle",
+        "surfaceStyle", "heroLayout", "cardStyle", "gridDensity",
+        "deviceOptimization", "fontScale", "motionLevel", "iconPack",
+        "iconMap", "tvSafeOverscan", "active", "updatedAt"
+      ]
+    },
+    "WalletAccount": {
+      "title": "WalletAccount",
+      "description": "User marketplace wallet balance, security PIN hash, privacy settings, limits, and admin-governed enabled/frozen state.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "balance": { "type": "number" },
+        "currency": { "type": "string", "minLength": 3, "maxLength": 6 },
+        "walletEnabled": { "type": "boolean" },
+        "frozen": { "type": "boolean" },
+        "totalTopUp": { "type": "number" },
+        "totalSpent": { "type": "number" },
+        "totalReceived": { "type": "number" },
+        "totalWithdrawn": { "type": "number" },
+        "pinHash": { "type": "string", "maxLength": 128 },
+        "requirePinForSpend": { "type": "boolean" },
+        "hideBalanceInHeader": { "type": "boolean" },
+        "allowP2PRequests": { "type": "boolean" },
+        "allowAnonymousGifts": { "type": "boolean" },
+        "selfLocked": { "type": "boolean" },
+        "dailyLimitUsd": { "type": "number" },
+        "claimedRewardIds": { "type": "array" },
+        "note": { "type": "string", "maxLength": 200 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "balance", "currency", "walletEnabled", "frozen", "totalTopUp", "totalSpent", "updatedAt"]
+    },
+    "WalletTransaction": {
+      "title": "WalletTransaction",
+      "description": "Immutable wallet ledger entry for deposits, escrow checkouts, refunds, withdrawals, P2P transfers, gifts, rewards, and admin adjustments.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["topup", "purchase", "refund", "withdraw", "transfer_out", "transfer_in", "gift_sent", "gift_received", "reward", "admin_adjustment"] },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "minLength": 3, "maxLength": 6 },
+        "balanceAfter": { "type": "number" },
+        "status": { "type": "string", "enum": ["completed", "pending", "declined"] },
+        "referenceId": { "type": "string", "maxLength": 128 },
+        "counterpartyId": { "type": "string", "maxLength": 128 },
+        "counterpartyLabel": { "type": "string", "maxLength": 80 },
+        "method": { "type": "string", "maxLength": 40 },
+        "note": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "actorId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "type", "amount", "currency", "balanceAfter", "status", "note", "createdAt"]
+    },
+    "WalletTransfer": {
+      "title": "WalletTransfer",
+      "description": "Escrow-safe P2P transfers, payment requests, and claimable gift vouchers between marketplace wallet accounts.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["p2p", "gift", "request"] },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "senderUsername": { "type": "string", "maxLength": 40 },
+        "recipientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientName": { "type": "string", "maxLength": 80 },
+        "claimCode": { "type": "string", "maxLength": 32 },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "minLength": 3, "maxLength": 6 },
+        "note": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "isAnonymous": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["pending", "claimed", "cancelled", "declined"] },
+        "claimedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "kind", "senderId", "senderName", "recipientId", "amount", "currency", "note", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/usersPublic/{userId}": {
+      "schema": { "$ref": "#/entities/UserPublic" },
+      "description": "Public seller/buyer profile metadata with home country, @username, Storefront COD settings, and trust score."
+    },
+    "/usersPrivate/{userId}": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Isolated private user PII and account preferences."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Moderator and admin access control registry."
+    },
+    "/listings/{listingId}": {
+      "schema": { "$ref": "#/entities/Listing" },
+      "description": "Local classified listings across Products, Real Estate, and Auto gated by verification."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Buyer and seller direct chat threads."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Messages inside a buyer-seller conversation."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/EscrowOrder" },
+      "description": "Escrow-protected local purchase orders."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/Review" },
+      "description": "Verified transaction ratings and reviews."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/NotificationItem" },
+      "description": "Per-user real-time notifications."
+    },
+    "/verificationRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/VerificationRequest" },
+      "description": "Identity verification submissions reviewed by moderators."
+    },
+    "/advertisements/{adId}": {
+      "schema": { "$ref": "#/entities/Advertisement" },
+      "description": "Sponsored campaigns and promoted classified ad placements."
+    },
+    "/adSpaces/{spaceId}": {
+      "schema": { "$ref": "#/entities/AdSpace" },
+      "description": "Admin-managed ad spaces and standard placement zones across the marketplace."
+    },
+    "/tickDefinitions/{tickId}": {
+      "schema": { "$ref": "#/entities/TickDefinition" },
+      "description": "Configurable verification ticks and official team badges."
+    },
+    "/subscriptionPlans/{planId}": {
+      "schema": { "$ref": "#/entities/SubscriptionPlan" },
+      "description": "Membership plans defining Ads Post and COD Store product quotas."
+    },
+    "/featureToggles/{ruleId}": {
+      "schema": { "$ref": "#/entities/FeatureToggleRule" },
+      "description": "Geo-targeted feature governance rules per country, area, state, city, village, island, or user."
+    },
+    "/cloudStorageProviders/{providerId}": {
+      "schema": { "$ref": "#/entities/CloudStorageProvider" },
+      "description": "Admin-managed cloud media storage provider settings (strictly admin-only, non-secret parameters only)."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/Report" },
+      "description": "Abuse, safety, and policy reports for products, services, profiles, orders, and chat threads."
+    },
+    "/supportTickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "Member help & bug/glitch support tickets restricted to owner and admins."
+    },
+    "/supportTickets/{ticketId}/replies/{replyId}": {
+      "schema": { "$ref": "#/entities/SupportReply" },
+      "description": "Two-way support messages inside a member support ticket."
+    },
+    "/siteSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/SiteTheme" },
+      "description": "Publicly readable, admin-only configurable marketplace template, colors, layout, device/TV mode, and icon mapping."
+    },
+    "/wallets/{userId}": {
+      "schema": { "$ref": "#/entities/WalletAccount" },
+      "description": "User wallet accounts with per-user admin enable/disable governance."
+    },
+    "/walletTransactions/{txId}": {
+      "schema": { "$ref": "#/entities/WalletTransaction" },
+      "description": "Append-only ledger transactions for user wallet balance activity."
+    },
+    "/walletTransfers/{transferId}": {
+      "schema": { "$ref": "#/entities/WalletTransfer" },
+      "description": "Claimable P2P transfers, payment requests, and gift vouchers between wallet holders."
+    }
+  }
+}
+

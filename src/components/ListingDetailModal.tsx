@@ -1,0 +1,1483 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Banknote,
+  Bookmark,
+  Building2,
+  Calendar,
+  Car,
+  Clock,
+  Copy,
+  CreditCard,
+  ExternalLink,
+  Eye,
+  Film,
+  Flag,
+  Fuel,
+  Gauge,
+  LifeBuoy,
+  Loader2,
+  MapPin,
+  Maximize2,
+  Megaphone,
+  MessageSquare,
+  Package,
+  Send,
+  Share2,
+  ShieldCheck,
+  ShoppingBag,
+  Star,
+  Store,
+  Tag,
+  TrendingDown,
+  Truck,
+  User,
+  UserCheck,
+  UserPlus,
+  Wallet,
+} from 'lucide-react';
+import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { formatCurrency } from '../data/localization';
+import { useBikay } from '../context/BikayContext';
+import { BLUEPRINT_LIMITS, type Listing, type PaymentMethod, type UserPublic } from '../types/marketplace';
+import { DynamicAdZone } from './AdBannerSlot';
+import { SellerLocationMap } from './GoogleMapLocation';
+import { ListingVisual } from './ListingVisual';
+import { VerificationTicksBadge } from './VerificationTicksBadge';
+
+interface ListingDetailModalProps {
+  listing: Listing;
+  onClose: () => void;
+  onOpenChat: (conversationId: string) => void;
+  onOrderCreated: () => void;
+  onSwitchListing?: (nextListing: Listing) => void;
+  onViewProfile?: (target: {
+    userId: string;
+    displayName?: string;
+    verified?: boolean;
+    countryCode?: string;
+  }) => void;
+  onPromoteListing?: (listing: Listing) => void;
+}
+
+/**
+ * Full-Page Product, Classified Ad, Real Estate & Auto Detail View.
+ * Renders cleanly inside <main> with spacious multi-image gallery, structured specs,
+ * interactive Google Map of the seller/property/vehicle location, Escrow/COD checkout,
+ * quick offer chat, seller trust card, reviews, similar local ads, and dynamic AdSpaces.
+ */
+export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
+  listing,
+  onClose,
+  onOpenChat,
+  onOrderCreated,
+  onSwitchListing,
+  onViewProfile,
+  onPromoteListing,
+}) => {
+  const {
+    user,
+    userPublic,
+    isAdmin,
+    listings,
+    currency,
+    reviews,
+    savedListingIds,
+    toggleSaveListing,
+    followedSellerIds,
+    toggleFollowSeller,
+    recordListingView,
+    reportedListingIds,
+    blockedSellerIds,
+    openReportModal,
+    openSupportCenter,
+    openAuthModal,
+    createNotification,
+    showToast,
+    t,
+    isFeatureEnabled,
+    dataSaverMode,
+    cartCount,
+    setShowCartDrawer,
+    addToCart,
+    getPublicProfile,
+    wallet,
+    isWalletEnabled,
+    payWithWalletForOrder,
+    setShowWalletModal,
+  } = useBikay();
+
+  const targetLocCtx = {
+    countryCode: listing.countryCode,
+    state: listing.state,
+    city: listing.city,
+    village: listing.village,
+  };
+  const mapsEnabled = isFeatureEnabled('google_maps_view', targetLocCtx);
+  const reviewsEnabled = isFeatureEnabled('seller_reviews', targetLocCtx);
+  const escrowEnabled = isFeatureEnabled('escrow_payments', targetLocCtx);
+  const codEnabled = isFeatureEnabled('storefront_cod', targetLocCtx);
+  const chatOffersEnabled = isFeatureEnabled('chat_offers', targetLocCtx);
+  const abuseReportingEnabled = isFeatureEnabled('abuse_reporting', targetLocCtx);
+  const supportEnabled = isFeatureEnabled('support_help_center', targetLocCtx);
+  const selfServeAdsEnabled = isFeatureEnabled('self_serve_ad_campaigns', targetLocCtx);
+
+  const [activeImageIndex, setActiveImageIndex] = useState(0);
+  const [showCheckout, setShowCheckout] = useState(false);
+  const [showMakeOffer, setShowMakeOffer] = useState(false);
+  const [offerAmount, setOfferAmount] = useState<string>(() =>
+    String(Math.max(1, Math.round(listing.price * 0.9)))
+  );
+  const [offerNote, setOfferNote] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(() =>
+    (listing.codAvailable || listing.listingMode === 'store_product') && codEnabled
+      ? 'cod_verified'
+      : 'card_escrow'
+  );
+  const [checkoutBusy, setCheckoutBusy] = useState(false);
+  const [chatBusy, setChatBusy] = useState(false);
+  const [selectedVariant, setSelectedVariant] = useState<string>(listing.variants?.[0] || '');
+  const [sellerProfile, setSellerProfile] = useState<UserPublic | null>(null);
+
+  useEffect(() => {
+    if (!codEnabled && paymentMethod === 'cod_verified') {
+      setPaymentMethod('card_escrow');
+    }
+  }, [codEnabled, paymentMethod]);
+
+  useEffect(() => {
+    let active = true;
+    void getPublicProfile(listing.sellerId, {
+      displayName: listing.sellerName,
+      verified: listing.sellerVerified,
+      countryCode: listing.countryCode,
+    }).then((prof) => {
+      if (active) setSellerProfile(prof);
+    });
+    return () => {
+      active = false;
+    };
+  }, [listing.sellerId, listing.sellerName, listing.sellerVerified, listing.countryCode, getPublicProfile]);
+
+  useEffect(() => {
+    recordListingView(listing.id);
+    setActiveImageIndex(0);
+    setShowCheckout(false);
+    setShowMakeOffer(false);
+    setSelectedVariant(listing.variants?.[0] || '');
+    setPaymentMethod(
+      (listing.codAvailable || listing.listingMode === 'store_product') && codEnabled
+        ? 'cod_verified'
+        : 'card_escrow'
+    );
+    setOfferAmount(String(Math.max(1, Math.round(listing.price * 0.9))));
+    setOfferNote('');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [listing.id, listing.price, listing.codAvailable, listing.listingMode, listing.variants, codEnabled, recordListingView]);
+
+  const isSaved = savedListingIds.includes(listing.id);
+  const isFollowed = followedSellerIds.includes(listing.sellerId);
+  const isOwnListing = user?.uid === listing.sellerId;
+  const isNegotiable = listing.seoKeywords?.some((k) => k.toLowerCase() === 'negotiable');
+  const deliveryAvailable = listing.seoKeywords?.some(
+    (k) => k.toLowerCase() === 'delivery-available'
+  );
+
+  const orderedImageUrls = useMemo(() => {
+    if (!listing.imageUrls || listing.imageUrls.length === 0) return [];
+    const safeIdx = Math.min(activeImageIndex, listing.imageUrls.length - 1);
+    if (safeIdx === 0) return listing.imageUrls;
+    return [
+      listing.imageUrls[safeIdx],
+      ...listing.imageUrls.filter((_, idx) => idx !== safeIdx),
+    ];
+  }, [listing.imageUrls, activeImageIndex]);
+
+  const sellerReviews = useMemo(
+    () => reviews.filter((r) => r.sellerId === listing.sellerId),
+    [reviews, listing.sellerId]
+  );
+
+  const sellerOtherAds = useMemo(
+    () =>
+      listings
+        .filter(
+          (l) =>
+            l.sellerId === listing.sellerId &&
+            l.id !== listing.id &&
+            !reportedListingIds.includes(l.id)
+        )
+        .slice(0, 4),
+    [listings, listing.sellerId, listing.id, reportedListingIds]
+  );
+
+  const similarAds = useMemo(
+    () =>
+      listings
+        .filter(
+          (l) =>
+            l.id !== listing.id &&
+            l.vertical === listing.vertical &&
+            l.countryCode === listing.countryCode &&
+            !reportedListingIds.includes(l.id) &&
+            !blockedSellerIds.includes(l.sellerId)
+        )
+        .sort((a, b) => {
+          const scoreA =
+            (a.category === listing.category ? 2 : 0) + (a.city === listing.city ? 1 : 0);
+          const scoreB =
+            (b.category === listing.category ? 2 : 0) + (b.city === listing.city ? 1 : 0);
+          return scoreB - scoreA;
+        })
+        .slice(0, 3),
+    [
+      listings,
+      listing.id,
+      listing.vertical,
+      listing.countryCode,
+      listing.category,
+      listing.city,
+      reportedListingIds,
+      blockedSellerIds,
+    ]
+  );
+
+  const sellerRatingAvg = useMemo(() => {
+    if (sellerReviews.length === 0) return listing.sellerVerified ? 4.9 : 0;
+    const total = sellerReviews.reduce((acc, r) => acc + r.rating, 0);
+    return Math.round((total / sellerReviews.length) * 10) / 10;
+  }, [sellerReviews, listing.sellerVerified]);
+
+  const handleShare = async () => {
+    const shareUrl = `${window.location.origin}/?listing=${encodeURIComponent(listing.id)}`;
+    const shareText = `${listing.title} (${formatCurrency(listing.price, listing.currency, currency)}) on Bikay`;
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: listing.title, text: shareText, url: shareUrl });
+        return;
+      } catch {
+        // fallback to clipboard
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      showToast('Listing link copied for sharing');
+    } catch {
+      showToast('Share URL ready in your browser bar');
+    }
+  };
+
+  const handleStartChat = async (options?: { initialText?: string; offerPrice?: number }) => {
+    if (!user) {
+      openAuthModal('login');
+      return;
+    }
+    if (isOwnListing) {
+      showToast('This is your own listing');
+      return;
+    }
+    setChatBusy(true);
+    const conversationId = `conv_${listing.id}_${user.uid}`
+      .replace(/[^a-zA-Z0-9_-]/g, '_')
+      .slice(0, 120);
+    const messageText = (
+      options?.initialText ||
+      `Hi ${listing.sellerName}, is "${listing.title.slice(0, 40)}" still available?`
+    ).slice(0, BLUEPRINT_LIMITS.MESSAGE_MAX);
+
+    try {
+      const listingSnap = await getDoc(doc(db, 'listings', listing.id));
+      if (!listingSnap.exists()) {
+        showToast('Sync the catalog in Admin Moderation first to chat on sample items.');
+        return;
+      }
+
+      const convRef = doc(db, 'conversations', conversationId);
+      const existingConv = await getDoc(convRef);
+      if (!existingConv.exists()) {
+        await setDoc(convRef, {
+          id: conversationId,
+          listingId: listing.id,
+          listingTitle: listing.title.slice(0, 120),
+          listingPrice: listing.price,
+          listingCurrency: listing.currency,
+          buyerId: user.uid,
+          buyerName: (userPublic?.displayName || user.displayName || 'Buyer').slice(0, 80),
+          sellerId: listing.sellerId,
+          sellerName: listing.sellerName.slice(0, 80),
+          lastMessage: messageText.slice(0, 500),
+          status: 'active',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await updateDoc(convRef, {
+          lastMessage: messageText.slice(0, 500),
+          status: 'active',
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      if (options?.initialText || options?.offerPrice) {
+        const msgId = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        const msgPayload: Record<string, unknown> = {
+          id: msgId,
+          conversationId,
+          senderId: user.uid,
+          senderName: (userPublic?.displayName || user.displayName || 'Buyer').slice(0, 80),
+          text: messageText,
+          createdAt: serverTimestamp(),
+        };
+        if (options.offerPrice && Number.isFinite(options.offerPrice) && options.offerPrice > 0) {
+          msgPayload.offerPrice = options.offerPrice;
+        }
+        await setDoc(doc(db, 'conversations', conversationId, 'messages', msgId), msgPayload);
+
+        await createNotification({
+          userId: listing.sellerId,
+          type: 'new_message',
+          title: options.offerPrice
+            ? `New Offer on ${listing.title.slice(0, 32)}`
+            : `Inquiry on ${listing.title.slice(0, 34)}`,
+          body: messageText.slice(0, 140),
+          linkTarget: 'messages',
+        });
+      }
+
+      onOpenChat(conversationId);
+      onClose();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `conversations/${conversationId}`);
+    } finally {
+      setChatBusy(false);
+    }
+  };
+
+  const handleSubmitOfferChat = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const numericOffer = Number(offerAmount);
+    if (!Number.isFinite(numericOffer) || numericOffer <= 0) {
+      showToast('Enter a valid positive offer amount');
+      return;
+    }
+    const text =
+      offerNote.trim() ||
+      `Hi ${listing.sellerName}, would you accept ${numericOffer.toLocaleString()} ${listing.currency} for "${listing.title.slice(0, 36)}"?`;
+    await handleStartChat({ initialText: text, offerPrice: numericOffer });
+  };
+
+  const handleCheckoutConfirm = async () => {
+    if (!user) {
+      openAuthModal('login');
+      return;
+    }
+    if (isOwnListing) {
+      showToast('You cannot purchase your own listing');
+      return;
+    }
+
+    setCheckoutBusy(true);
+    try {
+      const listingSnap = await getDoc(doc(db, 'listings', listing.id));
+      if (!listingSnap.exists()) {
+        showToast('Sync the catalog in Admin Moderation first to checkout on sample items.');
+        return;
+      }
+
+      const orderId = `ord_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+      if (paymentMethod === 'local_wallet') {
+        if (!isWalletEnabled) {
+          showToast('Wallet payments are turned OFF by Admin.');
+          return;
+        }
+        const paid = await payWithWalletForOrder({
+          amount: listing.price,
+          amountCurrency: listing.currency,
+          orderId,
+          note: `Escrow checkout for ${listing.title.slice(0, 72)}`,
+        });
+        if (!paid) return;
+      }
+
+      const intentRes = await fetch('/api/payments/create-intent', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          listingId: listing.id,
+          price: listing.price,
+          currency: listing.currency,
+          paymentMethod,
+        }),
+      });
+
+      if (!intentRes.ok) {
+        const errBody = (await intentRes.json()) as { error?: string };
+        throw new Error(errBody.error || 'Failed to initialize escrow payment');
+      }
+
+      const intent = (await intentRes.json()) as {
+        intentId: string;
+        amount: number;
+        protectionFee: number;
+        totalAmount: number;
+        currency: Listing['currency'];
+        paymentMethod: PaymentMethod;
+        verificationCode: string;
+      };
+
+      await setDoc(doc(db, 'orders', orderId), {
+        id: orderId,
+        listingId: listing.id,
+        listingTitle: listing.title.slice(0, 120),
+        buyerId: user.uid,
+        buyerName: (userPublic?.displayName || user.displayName || 'Buyer').slice(0, 80),
+        sellerId: listing.sellerId,
+        sellerName: listing.sellerName.slice(0, 80),
+        amount: intent.amount,
+        protectionFee: intent.protectionFee,
+        totalAmount: intent.totalAmount,
+        currency: intent.currency,
+        paymentMethod: intent.paymentMethod,
+        escrowStatus: 'held_in_escrow',
+        verificationCode: intent.verificationCode,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      await createNotification({
+        userId: listing.sellerId,
+        type: 'order_update',
+        title: 'New Escrow Order',
+        body: `${userPublic?.displayName || 'A buyer'} placed an escrow order for ${listing.title.slice(0, 50)}.`,
+        linkTarget: 'activity',
+      });
+
+      showToast(`Escrow secured! Handover code: ${intent.verificationCode}`);
+      setShowCheckout(false);
+      onOrderCreated();
+      onClose();
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('Missing or insufficient permissions')) {
+        showToast('Sample listings require Admin seeding in Moderation before live escrow checkout.');
+      } else {
+        showToast(err instanceof Error ? err.message : 'Checkout failed');
+      }
+    } finally {
+      setCheckoutBusy(false);
+    }
+  };
+
+  return (
+    <article
+      aria-label={listing.title}
+      className="mx-auto max-w-7xl px-4 pb-24 pt-4 sm:px-6 lg:px-8 space-y-6"
+    >
+      {/* Full-Page Top Breadcrumb & Action Bar */}
+      <div className="bk-surface sticky top-16 z-20 flex flex-wrap items-center justify-between gap-3 border border-slate-200 dark:border-slate-800 backdrop-blur-md px-4 py-3 shadow-sm">
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={onClose}
+            className="bk-btn-primary inline-flex h-10 items-center gap-1.5 px-3.5 text-xs font-semibold cursor-pointer shrink-0"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            <span>Back to Marketplace</span>
+          </button>
+
+          <nav
+            aria-label="Breadcrumb"
+            className="hidden sm:flex flex-wrap items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 truncate"
+          >
+            <span>
+              {listing.vertical === 'real_estate'
+                ? 'Real Estate'
+                : listing.vertical === 'auto'
+                ? 'Auto & Vehicles'
+                : 'Products & Store'}
+            </span>
+            <span aria-hidden="true">/</span>
+            <span>{listing.category}</span>
+            {listing.subcategory && (
+              <>
+                <span aria-hidden="true">/</span>
+                <span>{listing.subcategory}</span>
+              </>
+            )}
+            <span aria-hidden="true">/</span>
+            <span className="font-medium text-slate-800 dark:text-slate-200">
+              {listing.city}, {listing.countryCode}
+            </span>
+          </nav>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleShare()}
+            className="bk-control inline-flex items-center gap-1.5 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+          >
+            <Share2 className="h-3.5 w-3.5" />
+            Share
+          </button>
+          <button
+            type="button"
+            onClick={() => void toggleSaveListing(listing.id)}
+            className={`bk-control inline-flex items-center gap-1.5 border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors ${
+              isSaved
+                ? 'bk-active-accent'
+                : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Bookmark className="h-3.5 w-3.5" fill={isSaved ? 'currentColor' : 'none'} />
+            {isSaved ? 'Saved' : 'Save Ad'}
+          </button>
+        </div>
+      </div>
+
+      {/* Main 12-Column Full-Page Split */}
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
+        {/* Left Content Column */}
+        <div className="space-y-6 lg:col-span-7">
+          {/* Primary Media Stage & Thumbnail Strip */}
+          <div className="space-y-3">
+            <div className="bk-surface aspect-[16/10] sm:aspect-[4/3] overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900">
+              <ListingVisual
+                imageUrls={orderedImageUrls}
+                title={listing.title}
+                category={listing.category}
+                dataSaver={dataSaverMode}
+              />
+            </div>
+
+            {listing.imageUrls && listing.imageUrls.length > 1 && (
+              <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                {listing.imageUrls.map((url, idx) => (
+                  <button
+                    key={`${url}-${idx}`}
+                    type="button"
+                    onClick={() => setActiveImageIndex(idx)}
+                    className={`bk-control h-16 w-20 shrink-0 overflow-hidden border-2 cursor-pointer transition-all ${
+                      activeImageIndex === idx
+                        ? 'bk-active-accent'
+                        : 'border-slate-200 dark:border-slate-800 opacity-75 hover:opacity-100'
+                    }`}
+                  >
+                    <img
+                      src={url}
+                      alt={`${listing.title} photo ${idx + 1}`}
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover"
+                    />
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {listing.videoUrl && (
+              <div className="bk-surface overflow-hidden border border-slate-200 dark:border-slate-800 bg-black">
+                <div className="flex items-center gap-1.5 border-b border-slate-800 bg-slate-950 px-3.5 py-2 text-xs font-semibold text-white">
+                  <Film className="h-3.5 w-3.5 bk-accent-text" />
+                  <span>Video Walkaround</span>
+                </div>
+                <video
+                  src={listing.videoUrl}
+                  poster={listing.imageUrls[0]}
+                  controls
+                  playsInline
+                  preload="metadata"
+                  className="max-h-80 w-full bg-black object-contain"
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Core Headline, Mode Badges & Full Description */}
+          <div className="bk-surface border border-slate-200 dark:border-slate-800 p-6 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+              <span className="inline-flex items-center gap-1.5 font-mono-tabular">
+                <Eye className="h-3.5 w-3.5" />
+                {listing.viewsCount.toLocaleString()} views · Ad ID:{' '}
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(listing.id);
+                    showToast('Ad ID copied');
+                  }}
+                  className="underline hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                >
+                  {listing.id.slice(0, 16)}
+                </button>
+              </span>
+              <span>
+                {[
+                  listing.listingMode === 'store_product'
+                    ? listing.codAvailable
+                      ? 'Store Product · Cash on Delivery (COD)'
+                      : 'Store Product'
+                    : 'Classified Ad',
+                  isNegotiable ? 'Price Negotiable' : 'Fixed Price',
+                  deliveryAvailable || listing.codAvailable
+                    ? 'Delivery / Local Meetup'
+                    : 'Local Meetup',
+                ].join(' · ')}
+              </span>
+            </div>
+
+            <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white leading-tight">
+              {listing.title}
+            </h1>
+
+            {/* Structured Specification Cards by Vertical */}
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-3">
+                <p className="text-[11px] uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Category
+                </p>
+                <p className="mt-0.5 text-xs sm:text-sm font-semibold text-slate-900 dark:text-white">
+                  {listing.category}
+                </p>
+                {listing.subcategory && (
+                  <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                    {listing.subcategory}
+                  </p>
+                )}
+              </div>
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-3">
+                <p className="text-[11px] uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Condition
+                </p>
+                <p className="mt-0.5 text-xs sm:text-sm font-semibold text-slate-900 dark:text-white">
+                  {listing.condition}
+                </p>
+              </div>
+
+              {listing.listingMode === 'store_product' && (
+                <>
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-3">
+                    <p className="inline-flex items-center gap-1 text-[11px] uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                      <Banknote className="h-3 w-3 bk-accent-text" />
+                      Payment
+                    </p>
+                    <p className="mt-0.5 text-xs sm:text-sm font-semibold bk-primary-text">
+                      {listing.codAvailable ? 'Cash on Delivery (COD)' : 'Escrow Online'}
+                    </p>
+                  </div>
+                  {typeof listing.stockQty === 'number' && (
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-3">
+                      <p className="inline-flex items-center gap-1 text-[11px] uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                        <Package className="h-3 w-3" />
+                        Stock Available
+                      </p>
+                      <p className="mt-0.5 font-mono-tabular text-xs sm:text-sm font-semibold text-slate-900 dark:text-white">
+                        {listing.stockQty} units
+                      </p>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {listing.vertical === 'real_estate' && (
+                <>
+                  {listing.listingIntent && (
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-3">
+                      <p className="inline-flex items-center gap-1 text-[11px] uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                        <Building2 className="h-3 w-3 bk-primary-text" />
+                        Property Type
+                      </p>
+                      <p className="mt-0.5 text-xs sm:text-sm font-semibold text-slate-900 dark:text-white">
+                        {listing.listingIntent}
+                      </p>
+                    </div>
+                  )}
+                  {typeof listing.bedrooms === 'number' && listing.bedrooms > 0 && (
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-3">
+                      <p className="text-[11px] uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                        Bedrooms
+                      </p>
+                      <p className="mt-0.5 font-mono-tabular text-xs sm:text-sm font-semibold text-slate-900 dark:text-white">
+                        {listing.bedrooms} Beds
+                      </p>
+                    </div>
+                  )}
+                  {typeof listing.areaSqFt === 'number' && listing.areaSqFt > 0 && (
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-3">
+                      <p className="inline-flex items-center gap-1 text-[11px] uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                        <Maximize2 className="h-3 w-3" />
+                        Floor / Plot Area
+                      </p>
+                      <p className="mt-0.5 font-mono-tabular text-xs sm:text-sm font-semibold text-slate-900 dark:text-white">
+                        {listing.areaSqFt.toLocaleString()} sq.ft
+                      </p>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {listing.vertical === 'auto' && (
+                <>
+                  {listing.makeModel && (
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-3">
+                      <p className="inline-flex items-center gap-1 text-[11px] uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                        <Car className="h-3 w-3 bk-primary-text" />
+                        Make & Model
+                      </p>
+                      <p className="mt-0.5 text-xs sm:text-sm font-semibold text-slate-900 dark:text-white">
+                        {listing.makeModel}
+                      </p>
+                    </div>
+                  )}
+                  {listing.modelYear && (
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-3">
+                      <p className="inline-flex items-center gap-1 text-[11px] uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                        <Calendar className="h-3 w-3" />
+                        Model Year
+                      </p>
+                      <p className="mt-0.5 font-mono-tabular text-xs sm:text-sm font-semibold text-slate-900 dark:text-white">
+                        {listing.modelYear}
+                      </p>
+                    </div>
+                  )}
+                  {typeof listing.mileageKm === 'number' && (
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-3">
+                      <p className="inline-flex items-center gap-1 text-[11px] uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                        <Gauge className="h-3 w-3" />
+                        Mileage Driven
+                      </p>
+                      <p className="mt-0.5 font-mono-tabular text-xs sm:text-sm font-semibold text-slate-900 dark:text-white">
+                        {listing.mileageKm.toLocaleString()} km
+                      </p>
+                    </div>
+                  )}
+                  {listing.fuelType && (
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-3">
+                      <p className="inline-flex items-center gap-1 text-[11px] uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                        <Fuel className="h-3 w-3" />
+                        Fuel Type
+                      </p>
+                      <p className="mt-0.5 text-xs sm:text-sm font-semibold text-slate-900 dark:text-white">
+                        {listing.fuelType}
+                      </p>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
+            <div className="border-t border-slate-100 dark:border-slate-800 pt-4 space-y-2.5">
+              <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                Full Description
+              </h2>
+              <p className="whitespace-pre-line text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+                {listing.description}
+              </p>
+              {listing.aiQualitySummary && (
+                <p className="text-xs bk-primary-text">
+                  Verification summary: {listing.aiQualitySummary}
+                </p>
+              )}
+              {listing.seoKeywords && listing.seoKeywords.length > 0 && (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Tags: {listing.seoKeywords.join(' · ')}
+                </p>
+              )}
+            </div>
+          </div>
+
+          {/* Dynamic Sponsored Ad Above Seller Map */}
+          <DynamicAdZone
+            pageLocation="detail_above_map"
+            activeVertical={listing.vertical}
+            onSelectListing={onSwitchListing}
+            onOpenCreateAd={() => onPromoteListing?.(listing)}
+          />
+
+          {/* Interactive Google Map of Seller / Property / Vehicle Location */}
+          {mapsEnabled && <SellerLocationMap listing={listing} />}
+
+          {/* Verified Buyer Reviews */}
+          {reviewsEnabled && (
+            <div className="bk-surface border border-slate-200 dark:border-slate-800 p-6">
+              <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                Seller Reviews ({sellerReviews.length})
+              </h3>
+              {sellerReviews.length === 0 ? (
+                <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+                  No written buyer reviews yet for this seller.
+                </p>
+              ) : (
+                <div className="mt-3 space-y-3">
+                  {sellerReviews.slice(0, 4).map((rev) => (
+                    <div
+                      key={rev.id}
+                      className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5"
+                    >
+                      <div className="flex items-center justify-between text-xs">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onViewProfile?.({
+                              userId: rev.reviewerId,
+                              displayName: rev.reviewerName,
+                              countryCode: listing.countryCode,
+                            })
+                          }
+                          className="font-semibold text-slate-800 dark:text-slate-200 hover:underline cursor-pointer"
+                        >
+                          {rev.reviewerName}
+                        </button>
+                        <span className="inline-flex items-center gap-1 font-mono-tabular text-amber-600 dark:text-amber-400">
+                          <Star className="h-3.5 w-3.5 fill-current" />
+                          {rev.rating.toFixed(1)}
+                        </span>
+                      </div>
+                      <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-300">
+                        {rev.comment}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Seller's Other Local Ads */}
+          {sellerOtherAds.length > 0 && (
+            <div className="bk-surface border border-slate-200 dark:border-slate-800 p-6">
+              <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                More Ads by {listing.storeName || listing.sellerName} ({sellerOtherAds.length})
+              </h3>
+              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {sellerOtherAds.map((other) => (
+                  <button
+                    key={other.id}
+                    type="button"
+                    onClick={() => onSwitchListing?.(other)}
+                    className="bk-inset bk-hover-primary flex items-center gap-3 rounded-xl border border-slate-200 dark:border-slate-800 p-2.5 text-left cursor-pointer"
+                  >
+                    <div className="h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-slate-100 dark:bg-slate-900">
+                      <ListingVisual
+                        imageUrls={other.imageUrls}
+                        title={other.title}
+                        category={other.category}
+                        dataSaver={dataSaverMode}
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-xs font-semibold text-slate-900 dark:text-white">
+                        {other.title}
+                      </p>
+                      <p className="mt-0.5 font-mono-tabular text-xs font-bold bk-primary-text">
+                        {formatCurrency(other.price, other.currency, currency)}
+                      </p>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Right Sticky Purchase, Location & Seller Trust Sidebar */}
+        <div className="space-y-5 lg:col-span-5">
+          <div className="lg:sticky lg:top-36 space-y-5">
+            <div className="bk-surface border border-slate-200 dark:border-slate-800 p-6 space-y-5 shadow-sm">
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">Listed Price</p>
+                  {listing.boostTier && (!listing.boostExpiresAt || listing.boostExpiresAt > Date.now()) && (
+                    <span className="font-mono-tabular text-[11px] font-bold uppercase tracking-wide bk-accent-text">
+                      {listing.boostTier === 'spotlight_30d'
+                        ? 'Spotlight Ad'
+                        : listing.boostTier === 'featured_7d'
+                        ? 'Featured Ad'
+                        : 'Urgent Ad'}
+                    </span>
+                  )}
+                </div>
+                <div className="mt-1 flex flex-wrap items-baseline gap-2.5">
+                  <p className="font-mono-tabular text-3xl sm:text-4xl font-bold text-slate-900 dark:text-white">
+                    {formatCurrency(listing.price, listing.currency, currency)}
+                  </p>
+                  {listing.previousPrice && listing.previousPrice > listing.price && (
+                    <span className="inline-flex items-center gap-1 font-mono-tabular text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                      <TrendingDown className="h-3.5 w-3.5" />
+                      <span className="line-through opacity-60">
+                        {formatCurrency(listing.previousPrice, listing.currency, currency)}
+                      </span>
+                      <span>
+                        (-{Math.max(1, Math.round(((listing.previousPrice - listing.price) / listing.previousPrice) * 100))}%)
+                      </span>
+                    </span>
+                  )}
+                </div>
+                {listing.currency !== currency && (
+                  <p className="mt-1 font-mono-tabular text-xs text-slate-500 dark:text-slate-400">
+                    Original: {listing.price.toLocaleString()} {listing.currency}
+                  </p>
+                )}
+              </div>
+
+              {listing.variants && listing.variants.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    Select Variant / Option
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {listing.variants.map((variant) => (
+                      <button
+                        key={variant}
+                        type="button"
+                        onClick={() => setSelectedVariant(variant)}
+                        className={`bk-control border px-3 py-1.5 text-xs font-semibold cursor-pointer transition-colors ${
+                          selectedVariant === variant
+                            ? 'bk-btn-primary border-transparent'
+                            : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 bk-hover-primary'
+                        }`}
+                      >
+                        {variant}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="bk-inset flex items-start gap-2.5 rounded-xl border border-slate-200 dark:border-slate-800 px-3.5 py-3 text-xs text-slate-700 dark:text-slate-200">
+                <MapPin className="h-4 w-4 bk-accent-text shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-semibold">
+                    {listing.village ? `${listing.village}, ` : ''}
+                    {listing.city}, {listing.state} ({listing.countryCode})
+                  </p>
+                  {listing.safeZoneLabel ? (
+                    <p className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-semibold bk-primary-text">
+                      <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                      Safe Meetup Zone: {listing.safeZoneLabel}
+                    </p>
+                  ) : (
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Interactive Google Map pin & safe meetup zones shown below
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="border-t border-slate-200 dark:border-slate-800 pt-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onViewProfile?.({
+                        userId: listing.sellerId,
+                        displayName: listing.sellerName,
+                        verified: listing.sellerVerified,
+                        countryCode: listing.countryCode,
+                      })
+                    }
+                    className="text-left group cursor-pointer"
+                  >
+                    <p className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-white group-hover:underline">
+                      {listing.listingMode === 'store_product' ? (
+                        <Store className="h-4 w-4 bk-primary-text" />
+                      ) : (
+                        <User className="h-4 w-4 bk-primary-text" />
+                      )}
+                      <span>
+                        {listing.storeName || listing.sellerName}
+                      </span>
+                      {listing.sellerUsername && (
+                        <span className="font-mono-tabular text-xs font-normal text-slate-500 dark:text-slate-400">
+                          @{listing.sellerUsername}
+                        </span>
+                      )}
+                    </p>
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
+                      <VerificationTicksBadge
+                        legacyVerified={listing.sellerVerified}
+                        compact
+                      />
+                      <span>
+                        {listing.sellerVerified
+                          ? `${t.verifiedSeller} · View Store & Profile →`
+                          : 'Local Member · View Profile →'}
+                      </span>
+                      {typeof sellerProfile?.avgResponseMinutes === 'number' && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300 font-medium">
+                            <Clock className="h-3 w-3" />
+                            Replies in ~{sellerProfile.avgResponseMinutes} mins
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </button>
+                  {sellerRatingAvg > 0 && (
+                    <div className="text-right">
+                      <span className="inline-flex items-center gap-1 font-mono-tabular text-sm font-semibold text-slate-900 dark:text-white">
+                        <Star className="h-4 w-4 fill-amber-500 text-amber-500" />
+                        {sellerRatingAvg.toFixed(1)}
+                      </span>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">Trust rating</p>
+                    </div>
+                  )}
+                </div>
+
+                {sellerProfile?.hasStore &&
+                  (typeof sellerProfile.localDeliveryFee === 'number' ||
+                    typeof sellerProfile.nationalDeliveryFee === 'number') && (
+                    <div className="bk-control bk-inset flex flex-wrap items-center gap-2 border border-slate-200 dark:border-slate-800 px-3 py-2 text-[11px] text-slate-600 dark:text-slate-300">
+                      <Truck className="h-3.5 w-3.5 bk-primary-text shrink-0" />
+                      {typeof sellerProfile.localDeliveryFee === 'number' && (
+                        <span>
+                          Local delivery:{' '}
+                          <strong className="font-mono-tabular text-slate-900 dark:text-white">
+                            {formatCurrency(
+                              sellerProfile.localDeliveryFee,
+                              sellerProfile.preferredCurrency || listing.currency,
+                              currency
+                            )}
+                          </strong>
+                        </span>
+                      )}
+                      {typeof sellerProfile.nationalDeliveryFee === 'number' && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            Nationwide:{' '}
+                            <strong className="font-mono-tabular text-slate-900 dark:text-white">
+                              {formatCurrency(
+                                sellerProfile.nationalDeliveryFee,
+                                sellerProfile.preferredCurrency || listing.currency,
+                                currency
+                              )}
+                            </strong>
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  )}
+
+                {!isOwnListing ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => toggleFollowSeller(listing.sellerId, listing.sellerName)}
+                      className={`bk-control flex flex-1 items-center justify-center gap-1.5 border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors min-h-[40px] ${
+                        isFollowed
+                          ? 'bk-active-primary'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {isFollowed ? (
+                        <>
+                          <UserCheck className="h-3.5 w-3.5" />
+                          Following Seller
+                        </>
+                      ) : (
+                        <>
+                          <UserPlus className="h-3.5 w-3.5" />
+                          Follow Seller
+                        </>
+                      )}
+                    </button>
+                    {abuseReportingEnabled && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openReportModal({
+                            targetType:
+                              sellerProfile?.hasStore || listing.listingMode === 'store_product'
+                                ? 'service'
+                                : 'profile',
+                            targetId: listing.sellerId,
+                            targetTitle:
+                              listing.storeName || sellerProfile?.storeName || listing.sellerName,
+                            targetOwnerId: listing.sellerId,
+                            subtitle: `${listing.city}, ${listing.countryCode}`,
+                          })
+                        }
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer whitespace-nowrap shrink-0 min-h-[40px]"
+                      >
+                        <Flag className="h-3.5 w-3.5" />
+                        {sellerProfile?.hasStore || listing.listingMode === 'store_product'
+                          ? 'Report Store'
+                          : 'Report Seller'}
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  onPromoteListing &&
+                  (selfServeAdsEnabled || isAdmin) && (
+                    <button
+                      type="button"
+                      onClick={() => onPromoteListing(listing)}
+                      className="bk-btn-primary flex w-full items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-semibold cursor-pointer transition-colors"
+                    >
+                      <Megaphone className="h-3.5 w-3.5" />
+                      Boost / Promote This Listing
+                    </button>
+                  )
+                )}
+              </div>
+
+              {!showCheckout ? (
+                <div className="space-y-2.5">
+                  <button
+                    type="button"
+                    disabled={isOwnListing || !escrowEnabled}
+                    onClick={() => setShowCheckout(true)}
+                    className="bk-btn-accent flex w-full items-center justify-center gap-2 px-4 py-3 text-sm font-semibold disabled:opacity-50 cursor-pointer transition-colors"
+                  >
+                    <ShieldCheck className="h-4 w-4" />
+                    {isOwnListing
+                      ? 'Your Active Listing'
+                      : !escrowEnabled
+                      ? 'Escrow Checkout Paused in This Area'
+                      : listing.codAvailable && codEnabled
+                      ? 'Order with Cash on Delivery (COD)'
+                      : 'Buy with Escrow Protection'}
+                  </button>
+
+                  {!isOwnListing && escrowEnabled && (
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => addToCart(listing, selectedVariant || undefined, 1)}
+                        className="bk-control bk-primary-text flex flex-1 items-center justify-center gap-1.5 border border-current/30 px-3 py-2.5 text-xs font-semibold hover:bg-slate-100/70 dark:hover:bg-slate-800/70 cursor-pointer transition-colors"
+                      >
+                        <ShoppingBag className="h-3.5 w-3.5" />
+                        Add to Store Cart{selectedVariant ? ` (${selectedVariant})` : ''}
+                      </button>
+                      {cartCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowCartDrawer(true)}
+                          className="bk-btn-primary px-3 py-2.5 text-xs font-semibold cursor-pointer"
+                        >
+                          Cart ({cartCount})
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      disabled={chatBusy || isOwnListing || !chatOffersEnabled}
+                      onClick={() =>
+                        void handleStartChat({
+                          initialText: `Hi ${listing.sellerName}, is "${listing.title.slice(0, 40)}" still available?`,
+                        })
+                      }
+                      className="bk-control bk-primary-text flex items-center justify-center gap-1.5 border border-slate-300 dark:border-slate-700 px-3 py-2.5 text-xs font-semibold hover:bg-slate-100/70 dark:hover:bg-slate-800/70 disabled:opacity-50 cursor-pointer transition-colors"
+                    >
+                      {chatBusy ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <MessageSquare className="h-3.5 w-3.5" />
+                      )}
+                      {chatOffersEnabled ? 'Ask Availability' : 'Chat Paused'}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={chatBusy || isOwnListing || !chatOffersEnabled}
+                      onClick={() => setShowMakeOffer((v) => !v)}
+                      className="bk-control bk-primary-text flex items-center justify-center gap-1.5 border border-slate-300 dark:border-slate-700 px-3 py-2.5 text-xs font-semibold hover:bg-slate-100/70 dark:hover:bg-slate-800/70 disabled:opacity-50 cursor-pointer transition-colors"
+                    >
+                      <Tag className="h-3.5 w-3.5" />
+                      {chatOffersEnabled ? 'Make Offer' : 'Offers Paused'}
+                    </button>
+                  </div>
+
+                  {/* Quick Make Offer Drawer */}
+                  {showMakeOffer && !isOwnListing && (
+                    <form
+                      onSubmit={(e) => void handleSubmitOfferChat(e)}
+                      className="bk-control bk-inset border border-slate-200 dark:border-slate-700 p-3.5 space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-semibold text-slate-900 dark:text-white">
+                          Quick Offer ({listing.currency})
+                        </span>
+                        <div className="flex items-center gap-1">
+                          {[0.95, 0.9, 0.85].map((ratio) => {
+                            const val = Math.max(1, Math.round(listing.price * ratio));
+                            return (
+                              <button
+                                key={ratio}
+                                type="button"
+                                onClick={() => setOfferAmount(String(val))}
+                                className="bk-control border border-slate-200 dark:border-slate-700 px-2 py-0.5 font-mono-tabular text-[11px] font-medium bk-hover-accent cursor-pointer"
+                              >
+                                {Math.round(ratio * 100)}%
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <input
+                        type="number"
+                        min={1}
+                        required
+                        value={offerAmount}
+                        onChange={(e) => setOfferAmount(e.target.value)}
+                        className="bk-control bk-surface w-full border border-slate-300 dark:border-slate-700 px-3 py-2 font-mono-tabular text-sm"
+                      />
+                      <input
+                        type="text"
+                        maxLength={200}
+                        value={offerNote}
+                        onChange={(e) => setOfferNote(e.target.value)}
+                        placeholder="Optional message (e.g. can pick up today)..."
+                        className="bk-control bk-surface w-full border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs"
+                      />
+                      <button
+                        type="submit"
+                        disabled={chatBusy}
+                        className="bk-btn-primary flex w-full items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                      >
+                        <Send className="h-3.5 w-3.5" />
+                        Send Offer to Seller
+                      </button>
+                    </form>
+                  )}
+
+                  <div className={`grid gap-2 ${abuseReportingEnabled ? 'grid-cols-3' : 'grid-cols-2'}`}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const url = `${window.location.origin}/?listing=${encodeURIComponent(listing.id)}`;
+                        void navigator.clipboard?.writeText(url);
+                        showToast('Copied direct listing URL');
+                      }}
+                      className="bk-control flex items-center justify-center gap-1 border border-slate-200 dark:border-slate-700 px-2.5 py-2 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                      <span>Copy</span>
+                    </button>
+
+                    <a
+                      href={`https://wa.me/?text=${encodeURIComponent(
+                        `Check out "${listing.title}" (${formatCurrency(
+                          listing.price,
+                          listing.currency,
+                          currency
+                        )}) on Bikay: ${window.location.origin}/?listing=${encodeURIComponent(listing.id)}`
+                      )}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="bk-control flex items-center justify-center gap-1 border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 px-2.5 py-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/40"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      <span>WhatsApp</span>
+                    </a>
+
+                    {abuseReportingEnabled && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openReportModal({
+                            targetType: 'listing',
+                            targetId: listing.id,
+                            targetTitle: listing.title,
+                            targetOwnerId: listing.sellerId,
+                            subtitle: `${listing.category} · ${listing.city}`,
+                          })
+                        }
+                        className="bk-control flex items-center justify-center gap-1 border border-slate-200 dark:border-slate-700 px-2.5 py-2 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        <Flag className="h-3.5 w-3.5 text-red-500" />
+                        <span>Report</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-4 border-t border-slate-200 dark:border-slate-800 pt-4">
+                  <h4 className="text-sm font-semibold text-slate-900 dark:text-white">
+                    Choose Secure Payment Method
+                  </h4>
+                  <div className="space-y-2">
+                    {[
+                      {
+                        id: 'card_escrow' as PaymentMethod,
+                        label: 'Card / Apple Pay Escrow (2.5% protection)',
+                        icon: CreditCard,
+                        disabled: false,
+                      },
+                      {
+                        id: 'local_wallet' as PaymentMethod,
+                        label: !isWalletEnabled
+                          ? 'Marketplace Wallet (Turned Off by Admin)'
+                          : wallet?.hideBalanceInHeader
+                          ? `Marketplace Wallet · Balance •••• ${wallet?.currency || listing.currency}`
+                          : `Marketplace Wallet · Balance ${formatCurrency(wallet?.balance ?? 0, wallet?.currency || listing.currency, currency)}`,
+                        icon: Wallet,
+                        disabled: !isWalletEnabled,
+                      },
+                      {
+                        id: 'cod_verified' as PaymentMethod,
+                        label: !codEnabled
+                          ? 'Cash on Delivery (Paused in this area)'
+                          : listing.codAvailable
+                          ? 'Cash on Delivery (COD) · Verified Code (1% fee)'
+                          : 'Verified Meetup Cash + Code (1% fee)',
+                        icon: ShieldCheck,
+                        disabled: !codEnabled,
+                      },
+                    ].map((opt) => {
+                      const Icon = opt.icon;
+                      const selected = paymentMethod === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          disabled={opt.disabled}
+                          onClick={() => setPaymentMethod(opt.id)}
+                          className={`bk-control flex w-full items-center gap-3 border p-3 text-left text-xs font-medium cursor-pointer transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${
+                            selected
+                              ? 'bk-active-primary'
+                              : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                          }`}
+                        >
+                          <Icon className="h-4 w-4 shrink-0" />
+                          <span>{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {isWalletEnabled && (
+                    <button
+                      type="button"
+                      onClick={() => setShowWalletModal(true)}
+                      className="text-xs font-semibold bk-primary-text hover:underline cursor-pointer"
+                    >
+                      + Top Up Wallet Balance
+                    </button>
+                  )}
+
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Funds remain held in Escrow until you inspect the item and confirm the
+                    6-character handover code.
+                  </p>
+
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowCheckout(false)}
+                      className="bk-control flex-1 border border-slate-300 dark:border-slate-700 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                    >
+                      Back
+                    </button>
+                    <button
+                      type="button"
+                      disabled={checkoutBusy}
+                      onClick={() => void handleCheckoutConfirm()}
+                      className="bk-btn-primary flex-2 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold disabled:opacity-60 cursor-pointer"
+                    >
+                      {checkoutBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                      Confirm Protected Order
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Meetup Safety Checklist */}
+            <div className="bk-surface border border-slate-200 dark:border-slate-800 p-4 space-y-2">
+              <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-white">
+                <AlertTriangle className="h-3.5 w-3.5 bk-accent-text" />
+                Buyer Safety Tips
+              </p>
+              <ul className="space-y-1 text-xs text-slate-600 dark:text-slate-300">
+                <li>1. Meet in a busy, well-lit public location inside {listing.city}.</li>
+                <li>2. Inspect item specs, property papers, or vehicle VIN before handover.</li>
+                <li>3. Keep chats & payments inside protected checkout.</li>
+              </ul>
+              {supportEnabled && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    openSupportCenter({
+                      initialTab: 'solutions',
+                      initialCategory: 'order_escrow',
+                      relatedId: listing.id,
+                      pageContext: 'listing_detail',
+                    })
+                  }
+                  className="pt-1 inline-flex items-center gap-1.5 text-xs font-semibold bk-primary-text hover:underline cursor-pointer"
+                >
+                  <LifeBuoy className="h-3.5 w-3.5" />
+                  Need Order, Escrow or Safety Help?
+                </button>
+              )}
+            </div>
+
+            {/* Dynamic Sponsored Sidebar Zone (IAB 300x250 / 300x600 / responsive) */}
+            <DynamicAdZone
+              pageLocation="detail_sidebar"
+              activeVertical={listing.vertical}
+              onSelectListing={onSwitchListing}
+              onOpenCreateAd={() => onPromoteListing?.(listing)}
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Similar Local Ads Carousel */}
+      {similarAds.length > 0 && (
+        <div className="bk-surface border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+          <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+            Similar Ads Nearby in {listing.countryCode}
+          </h3>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            {similarAds.map((sim) => (
+              <button
+                key={sim.id}
+                type="button"
+                onClick={() => onSwitchListing?.(sim)}
+                className="bk-inset bk-hover-primary flex items-center gap-3 rounded-xl border border-slate-200 dark:border-slate-800 p-3 text-left cursor-pointer"
+              >
+                <div className="h-16 w-16 shrink-0 overflow-hidden rounded-lg bg-slate-100 dark:bg-slate-900">
+                  <ListingVisual
+                    imageUrls={sim.imageUrls}
+                    title={sim.title}
+                    category={sim.category}
+                    dataSaver={dataSaverMode}
+                  />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs font-semibold text-slate-900 dark:text-white">
+                    {sim.title}
+                  </p>
+                  <p className="mt-0.5 font-mono-tabular text-xs font-bold bk-primary-text">
+                    {formatCurrency(sim.price, sim.currency, currency)}
+                  </p>
+                  <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                    {sim.village ? `${sim.village}, ` : ''}
+                    {sim.city}
+                  </p>
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Full-Width Bottom AdSpace Zone */}
+      <DynamicAdZone
+        pageLocation="detail_bottom"
+        activeVertical={listing.vertical}
+        onSelectListing={onSwitchListing}
+        onOpenCreateAd={() => onPromoteListing?.(listing)}
+      />
+    </article>
+  );
+};
+
+export const ListingDetailModal = ListingDetailPage;

@@ -1,0 +1,2940 @@
+/**
+ * @fileoverview Worldwide country catalog, timezone-to-country auto-detector,
+ * and hierarchical State/Province -> City -> Village/Locality datasets.
+ */
+
+import type { CurrencyCode, LanguageCode } from '../types/marketplace';
+
+export interface VillageNode {
+  name: string;
+  lat: number;
+  lng: number;
+}
+
+export interface CityNode {
+  name: string;
+  lat: number;
+  lng: number;
+  villages: VillageNode[];
+}
+
+export interface StateNode {
+  name: string;
+  cities: CityNode[];
+}
+
+export interface WorldCountry {
+  code: string;
+  name: string;
+  currency: CurrencyCode;
+  defaultLanguage: LanguageCode;
+  lat: number;
+  lng: number;
+  states: StateNode[];
+}
+
+/**
+ * Rich hierarchical administrative directory (States/Provinces -> Cities/Towns -> Villages/Localities)
+ * for global markets, paired with full ISO 3166-1 worldwide coverage below.
+ */
+export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
+  {
+    code: 'PK',
+    name: 'Pakistan',
+    currency: 'PKR',
+    defaultLanguage: 'ur',
+    lat: 30.3753,
+    lng: 69.3451,
+    states: [
+      {
+        name: 'Punjab',
+        cities: [
+          {
+            name: 'Lahore',
+            lat: 31.5204,
+            lng: 74.3587,
+            villages: [
+              { name: 'Model Town', lat: 31.4838, lng: 74.3264 },
+              { name: 'DHA Phase 5', lat: 31.4622, lng: 74.4085 },
+              { name: 'DHA Phase 6 & 8', lat: 31.4712, lng: 74.4511 },
+              { name: 'Gulberg III', lat: 31.5102, lng: 74.3441 },
+              { name: 'Johar Town', lat: 31.4697, lng: 74.2728 },
+              { name: 'Bahria Town Lahore', lat: 31.3679, lng: 74.1815 },
+              { name: 'Wapda Town', lat: 31.4348, lng: 74.2644 },
+              { name: 'Iqbal Town', lat: 31.5121, lng: 74.2896 },
+              { name: 'Cantt / Cavalry Ground', lat: 31.5008, lng: 74.3692 },
+              { name: 'Shahdara Town', lat: 31.6167, lng: 74.2947 },
+              { name: 'Raiwind Village', lat: 31.2489, lng: 74.2156 },
+              { name: 'Kahna Nau', lat: 31.3688, lng: 74.3631 },
+            ],
+          },
+          {
+            name: 'Rawalpindi',
+            lat: 33.5651,
+            lng: 73.0169,
+            villages: [
+              { name: 'Saddar', lat: 33.5973, lng: 73.0522 },
+              { name: 'Bahria Town Rawalpindi', lat: 33.4958, lng: 73.1128 },
+              { name: 'Chaklala Scheme III', lat: 33.5819, lng: 73.0954 },
+              { name: 'Satellite Town Rawalpindi', lat: 33.6352, lng: 73.0714 },
+              { name: 'Adiala Road', lat: 33.5419, lng: 73.0398 },
+              { name: 'Taxila', lat: 33.7463, lng: 72.8397 },
+              { name: 'Wah Cantt', lat: 33.7715, lng: 72.7511 },
+              { name: 'Gujar Khan', lat: 33.2557, lng: 73.3049 },
+              { name: 'Kahuta', lat: 33.5917, lng: 73.3869 },
+              { name: 'Kallar Syedan', lat: 33.4128, lng: 73.3772 },
+            ],
+          },
+          {
+            name: 'Faisalabad',
+            lat: 31.4504,
+            lng: 73.135,
+            villages: [
+              { name: 'Peoples Colony', lat: 31.4094, lng: 73.1051 },
+              { name: 'D Ground', lat: 31.4097, lng: 73.1087 },
+              { name: 'Madina Town', lat: 31.4222, lng: 73.1167 },
+              { name: 'Jaranwala', lat: 31.3342, lng: 73.4194 },
+              { name: 'Samundri', lat: 31.0631, lng: 72.9547 },
+              { name: 'Chak Jhumra', lat: 31.5681, lng: 73.1831 },
+              { name: 'Tandlianwala', lat: 31.0339, lng: 73.1322 },
+            ],
+          },
+          {
+            name: 'Multan',
+            lat: 30.1575,
+            lng: 71.5249,
+            villages: [
+              { name: 'Multan Cantt', lat: 30.1912, lng: 71.4481 },
+              { name: 'DHA Multan', lat: 30.2581, lng: 71.5472 },
+              { name: 'Model Town Multan', lat: 30.2191, lng: 71.4718 },
+              { name: 'Shah Rukn-e-Alam Colony', lat: 30.1815, lng: 71.4847 },
+              { name: 'Shujabad', lat: 29.8806, lng: 71.2939 },
+              { name: 'Jalalpur Pirwala', lat: 29.5056, lng: 71.2219 },
+            ],
+          },
+          {
+            name: 'Gujranwala',
+            lat: 32.1877,
+            lng: 74.1945,
+            villages: [
+              { name: 'Satellite Town', lat: 32.1667, lng: 74.1904 },
+              { name: 'Model Town Gujranwala', lat: 32.1768, lng: 74.1846 },
+              { name: 'DC Colony / Cantt', lat: 32.2289, lng: 74.1617 },
+              { name: 'Wazirabad', lat: 32.4432, lng: 74.12 },
+              { name: 'Kamoke', lat: 31.9765, lng: 74.2229 },
+              { name: 'Nowshera Virkan', lat: 31.9628, lng: 73.9722 },
+            ],
+          },
+          {
+            name: 'Sialkot',
+            lat: 32.4945,
+            lng: 74.5229,
+            villages: [
+              { name: 'Sialkot Cantt', lat: 32.5112, lng: 74.5441 },
+              { name: 'Model Town Sialkot', lat: 32.4881, lng: 74.5133 },
+              { name: 'Sambrial', lat: 32.4783, lng: 74.3536 },
+              { name: 'Daska', lat: 32.3242, lng: 74.3504 },
+              { name: 'Pasrur', lat: 32.2628, lng: 74.6631 },
+            ],
+          },
+          {
+            name: 'Bahawalpur',
+            lat: 29.3544,
+            lng: 71.6911,
+            villages: [
+              { name: 'Model Town A', lat: 29.3924, lng: 71.6761 },
+              { name: 'Satellite Town Bahawalpur', lat: 29.3812, lng: 71.7114 },
+              { name: 'Yazman', lat: 29.1211, lng: 71.7445 },
+              { name: 'Ahmadpur East', lat: 29.1431, lng: 71.2617 },
+              { name: 'Hasilpur', lat: 29.6967, lng: 72.5536 },
+            ],
+          },
+          {
+            name: 'Sargodha',
+            lat: 32.074,
+            lng: 72.6861,
+            villages: [
+              { name: 'Satellite Town Sargodha', lat: 32.0672, lng: 72.6889 },
+              { name: 'University Road Sargodha', lat: 32.0715, lng: 72.6712 },
+              { name: 'Bhalwal', lat: 32.2653, lng: 72.9022 },
+              { name: 'Sillanwali', lat: 31.8256, lng: 72.5406 },
+              { name: 'Shahpur', lat: 32.2753, lng: 72.4631 },
+            ],
+          },
+          {
+            name: 'Gujrat',
+            lat: 32.5731,
+            lng: 74.1005,
+            villages: [
+              { name: 'Model Town Gujrat', lat: 32.5764, lng: 74.0842 },
+              { name: 'Kharian', lat: 32.811, lng: 73.865 },
+              { name: 'Lalamusa', lat: 32.7006, lng: 73.9574 },
+              { name: 'Sarai Alamgir', lat: 32.9022, lng: 73.755 },
+            ],
+          },
+          {
+            name: 'Sahiwal',
+            lat: 30.6682,
+            lng: 73.1114,
+            villages: [
+              { name: 'Farid Town', lat: 30.6634, lng: 73.0954 },
+              { name: 'Shadman Town', lat: 30.6741, lng: 73.1204 },
+              { name: 'Chichawatni', lat: 30.5333, lng: 72.7 },
+              { name: 'Harappa Village', lat: 30.6289, lng: 72.8639 },
+            ],
+          },
+          {
+            name: 'Rahim Yar Khan',
+            lat: 28.4212,
+            lng: 70.2989,
+            villages: [
+              { name: 'Model Town RYK', lat: 28.4195, lng: 70.3122 },
+              { name: 'Sadiqabad', lat: 28.3062, lng: 70.1306 },
+              { name: 'Khanpur', lat: 28.6453, lng: 70.6567 },
+              { name: 'Liaquatpur', lat: 28.9333, lng: 70.9506 },
+            ],
+          },
+          {
+            name: 'Sheikhupura',
+            lat: 31.7167,
+            lng: 73.985,
+            villages: [
+              { name: 'Civil Lines Sheikhupura', lat: 31.7131, lng: 73.9794 },
+              { name: 'Ferozewala', lat: 31.6531, lng: 74.2611 },
+              { name: 'Muridke', lat: 31.8025, lng: 74.255 },
+            ],
+          },
+          {
+            name: 'Kasur',
+            lat: 31.1179,
+            lng: 74.4408,
+            villages: [
+              { name: 'Kasur City', lat: 31.1167, lng: 74.45 },
+              { name: 'Pattoki', lat: 31.0214, lng: 73.8528 },
+              { name: 'Chunian', lat: 30.9669, lng: 73.9806 },
+              { name: 'Kot Radha Kishan', lat: 31.17, lng: 74.1011 },
+            ],
+          },
+          {
+            name: 'Okara',
+            lat: 30.809,
+            lng: 73.4508,
+            villages: [
+              { name: 'Okara Cantt', lat: 30.7428, lng: 73.3461 },
+              { name: 'Renala Khurd', lat: 30.8781, lng: 73.5975 },
+              { name: 'Depalpur', lat: 30.6694, lng: 73.6531 },
+            ],
+          },
+          {
+            name: 'Jhelum',
+            lat: 32.9425,
+            lng: 73.7257,
+            villages: [
+              { name: 'Jhelum Cantt', lat: 32.9311, lng: 73.7336 },
+              { name: 'Citi Housing Jhelum', lat: 32.9681, lng: 73.6714 },
+              { name: 'Dina', lat: 33.0289, lng: 73.6003 },
+              { name: 'Pind Dadan Khan', lat: 32.5872, lng: 73.0442 },
+            ],
+          },
+          {
+            name: 'Chakwal',
+            lat: 32.9328,
+            lng: 72.863,
+            villages: [
+              { name: 'Chakwal City', lat: 32.9301, lng: 72.8531 },
+              { name: 'Talagang', lat: 32.9278, lng: 72.4158 },
+              { name: 'Kallar Kahar', lat: 32.7806, lng: 72.7078 },
+              { name: 'Choa Saidan Shah', lat: 32.7192, lng: 72.9869 },
+            ],
+          },
+          {
+            name: 'Attock',
+            lat: 33.766,
+            lng: 72.3609,
+            villages: [
+              { name: 'Kamra Cantt', lat: 33.8542, lng: 72.4006 },
+              { name: 'Hazro', lat: 33.9094, lng: 72.4917 },
+              { name: 'Hassan Abdal', lat: 33.8195, lng: 72.689 },
+              { name: 'Fateh Jang', lat: 33.5667, lng: 72.6431 },
+            ],
+          },
+          {
+            name: 'Murree',
+            lat: 33.907,
+            lng: 73.3943,
+            villages: [
+              { name: 'Mall Road Murree', lat: 33.9078, lng: 73.3911 },
+              { name: 'Bhurban', lat: 33.9553, lng: 73.4519 },
+              { name: 'Patriata Village', lat: 33.8544, lng: 73.4731 },
+            ],
+          },
+          {
+            name: 'Dera Ghazi Khan',
+            lat: 30.0489,
+            lng: 70.6455,
+            villages: [
+              { name: 'Model Town D.G. Khan', lat: 30.0561, lng: 70.6347 },
+              { name: 'Taunsa Sharif', lat: 30.7031, lng: 70.6514 },
+              { name: 'Fort Munro', lat: 29.9275, lng: 69.9839 },
+            ],
+          },
+          {
+            name: 'Mianwali',
+            lat: 32.5839,
+            lng: 71.537,
+            villages: [
+              { name: 'Mianwali City', lat: 32.5831, lng: 71.54 },
+              { name: 'Isakhel', lat: 32.6778, lng: 71.2811 },
+              { name: 'Piplan', lat: 32.2756, lng: 71.3519 },
+            ],
+          },
+          {
+            name: 'Jhang',
+            lat: 31.2781,
+            lng: 72.3317,
+            villages: [
+              { name: 'Jhang Saddar', lat: 31.2681, lng: 72.3189 },
+              { name: 'Shorkot', lat: 30.8264, lng: 72.0789 },
+              { name: 'Ahmadpur Sial', lat: 30.6744, lng: 71.7444 },
+            ],
+          },
+          {
+            name: 'Toba Tek Singh',
+            lat: 30.9711,
+            lng: 72.4828,
+            villages: [
+              { name: 'Toba Tek Singh City', lat: 30.9719, lng: 72.4833 },
+              { name: 'Gojra', lat: 31.1489, lng: 72.6833 },
+              { name: 'Kamalia', lat: 30.7278, lng: 72.6461 },
+            ],
+          },
+          {
+            name: 'Vehari',
+            lat: 30.0452,
+            lng: 72.3489,
+            villages: [
+              { name: 'Vehari City', lat: 30.0442, lng: 72.3531 },
+              { name: 'Burewala', lat: 30.1667, lng: 72.65 },
+              { name: 'Mailsi', lat: 29.8, lng: 72.1756 },
+            ],
+          },
+          {
+            name: 'Khanewal',
+            lat: 30.3017,
+            lng: 71.9321,
+            villages: [
+              { name: 'Khanewal City', lat: 30.3025, lng: 71.9319 },
+              { name: 'Mian Channu', lat: 30.4397, lng: 72.3561 },
+              { name: 'Kabirwala', lat: 30.4056, lng: 71.8639 },
+            ],
+          },
+          {
+            name: 'Mandi Bahauddin',
+            lat: 32.5862,
+            lng: 73.4917,
+            villages: [
+              { name: 'Mandi Bahauddin City', lat: 32.5861, lng: 73.4912 },
+              { name: 'Phalia', lat: 32.4314, lng: 73.5789 },
+              { name: 'Malikwal', lat: 32.5508, lng: 73.2131 },
+            ],
+          },
+          {
+            name: 'Hafizabad',
+            lat: 32.0712,
+            lng: 73.6894,
+            villages: [
+              { name: 'Hafizabad City', lat: 32.071, lng: 73.6885 },
+              { name: 'Pindi Bhattian', lat: 31.8975, lng: 73.2731 },
+            ],
+          },
+          {
+            name: 'Narowal',
+            lat: 32.1014,
+            lng: 74.873,
+            villages: [
+              { name: 'Narowal City', lat: 32.1022, lng: 74.8725 },
+              { name: 'Shakargarh', lat: 32.2628, lng: 75.16 },
+              { name: 'Zafarwal', lat: 32.3444, lng: 74.9006 },
+            ],
+          },
+          {
+            name: 'Chiniot',
+            lat: 31.72,
+            lng: 72.9789,
+            villages: [
+              { name: 'Chiniot City', lat: 31.7203, lng: 72.9785 },
+              { name: 'Lalian', lat: 31.825, lng: 72.8011 },
+              { name: 'Bhowana', lat: 31.5681, lng: 72.6461 },
+            ],
+          },
+          {
+            name: 'Pakpattan',
+            lat: 30.3431,
+            lng: 73.3894,
+            villages: [
+              { name: 'Pakpattan City', lat: 30.3435, lng: 73.3892 },
+              { name: 'Arifwala', lat: 30.2906, lng: 73.0656 },
+            ],
+          },
+          {
+            name: 'Bahawalnagar',
+            lat: 29.9987,
+            lng: 73.2536,
+            villages: [
+              { name: 'Bahawalnagar City', lat: 29.9981, lng: 73.2531 },
+              { name: 'Chishtian', lat: 29.7958, lng: 72.8578 },
+              { name: 'Haroonabad', lat: 29.6108, lng: 73.1389 },
+            ],
+          },
+          {
+            name: 'Muzaffargarh',
+            lat: 30.0703,
+            lng: 71.1933,
+            villages: [
+              { name: 'Muzaffargarh City', lat: 30.0705, lng: 71.193 },
+              { name: 'Kot Addu', lat: 30.4694, lng: 70.9669 },
+              { name: 'Alipur', lat: 29.3844, lng: 70.9114 },
+            ],
+          },
+          {
+            name: 'Layyah',
+            lat: 30.9613,
+            lng: 70.939,
+            villages: [
+              { name: 'Layyah City', lat: 30.961, lng: 70.94 },
+              { name: 'Karor Lal Esan', lat: 31.2256, lng: 70.9508 },
+              { name: 'Chobara', lat: 30.9167, lng: 71.5167 },
+            ],
+          },
+          {
+            name: 'Khushab',
+            lat: 32.2967,
+            lng: 72.3525,
+            villages: [
+              { name: 'Jauharabad', lat: 32.2906, lng: 72.2817 },
+              { name: 'Noorpur Thal', lat: 31.9761, lng: 71.9089 },
+            ],
+          },
+          {
+            name: 'Bhakkar',
+            lat: 31.6253,
+            lng: 71.0657,
+            villages: [
+              { name: 'Bhakkar City', lat: 31.625, lng: 71.066 },
+              { name: 'Kallurkot', lat: 32.1558, lng: 71.2614 },
+              { name: 'Darya Khan', lat: 31.7897, lng: 71.1011 },
+            ],
+          },
+          {
+            name: 'Nankana Sahib',
+            lat: 31.4475,
+            lng: 73.7065,
+            villages: [
+              { name: 'Nankana City', lat: 31.447, lng: 73.706 },
+              { name: 'Sangla Hill', lat: 31.7167, lng: 73.3833 },
+              { name: 'Shahkot', lat: 31.5764, lng: 73.4803 },
+            ],
+          },
+          {
+            name: 'Lodhran',
+            lat: 29.5405,
+            lng: 71.6336,
+            villages: [
+              { name: 'Lodhran City', lat: 29.5401, lng: 71.6331 },
+              { name: 'Dunyapur', lat: 29.8, lng: 71.72 },
+              { name: 'Kahror Pacca', lat: 29.6244, lng: 71.9156 },
+            ],
+          },
+          {
+            name: 'Rajanpur',
+            lat: 29.1035,
+            lng: 70.3297,
+            villages: [
+              { name: 'Rajanpur City', lat: 29.103, lng: 70.33 },
+              { name: 'Jampur', lat: 29.6422, lng: 70.5956 },
+              { name: 'Rojhan', lat: 28.6869, lng: 69.9531 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Sindh',
+        cities: [
+          {
+            name: 'Karachi',
+            lat: 24.8607,
+            lng: 67.0011,
+            villages: [
+              { name: 'Clifton Block 5', lat: 24.8138, lng: 67.0299 },
+              { name: 'DHA Phase 6 & 8 Karachi', lat: 24.7937, lng: 67.0644 },
+              { name: 'Gulshan-e-Iqbal', lat: 24.92, lng: 67.0928 },
+              { name: 'Gulistan-e-Johar', lat: 24.9182, lng: 67.1315 },
+              { name: 'North Nazimabad', lat: 24.9403, lng: 67.0398 },
+              { name: 'PECHS & Tariq Road', lat: 24.8712, lng: 67.0598 },
+              { name: 'Saddar Town', lat: 24.8559, lng: 67.0273 },
+              { name: 'Bahria Town Karachi', lat: 25.0085, lng: 67.3188 },
+              { name: 'Korangi & Landhi', lat: 24.8351, lng: 67.1419 },
+              { name: 'Malir Cantt', lat: 24.9407, lng: 67.2069 },
+              { name: 'Gadap Village', lat: 25.0419, lng: 67.2244 },
+            ],
+          },
+          {
+            name: 'Hyderabad',
+            lat: 25.396,
+            lng: 68.3578,
+            villages: [
+              { name: 'Latifabad', lat: 25.3652, lng: 68.3489 },
+              { name: 'Qasimabad', lat: 25.3917, lng: 68.3292 },
+              { name: 'Auto Bhan Road', lat: 25.3772, lng: 68.3381 },
+              { name: 'Tando Jam', lat: 25.4281, lng: 68.5292 },
+              { name: 'Matiari', lat: 25.5971, lng: 68.4467 },
+            ],
+          },
+          {
+            name: 'Sukkur',
+            lat: 27.7052,
+            lng: 68.8574,
+            villages: [
+              { name: 'Military Road', lat: 27.7131, lng: 68.8482 },
+              { name: 'Rohri', lat: 27.6921, lng: 68.895 },
+              { name: 'Pano Akil', lat: 27.8562, lng: 69.1112 },
+            ],
+          },
+          {
+            name: 'Larkana',
+            lat: 27.559,
+            lng: 68.212,
+            villages: [
+              { name: 'Civil Lines Larkana', lat: 27.5608, lng: 68.2111 },
+              { name: 'Ratodero', lat: 27.8022, lng: 68.289 },
+              { name: 'Dokri', lat: 27.3741, lng: 68.0972 },
+            ],
+          },
+          {
+            name: 'Mirpurkhas',
+            lat: 25.5276,
+            lng: 69.0159,
+            villages: [
+              { name: 'Satellite Town Mirpurkhas', lat: 25.525, lng: 69.012 },
+              { name: 'Digri', lat: 25.1566, lng: 69.1109 },
+              { name: 'Kot Ghulam Muhammad', lat: 25.2975, lng: 69.2594 },
+            ],
+          },
+          {
+            name: 'Nawabshah',
+            lat: 26.2442,
+            lng: 68.41,
+            villages: [
+              { name: 'Civil Lines Nawabshah', lat: 26.2483, lng: 68.4095 },
+              { name: 'Sakrand', lat: 26.1384, lng: 68.2736 },
+              { name: 'Kazi Ahmed', lat: 26.3067, lng: 68.1056 },
+            ],
+          },
+          {
+            name: 'Thatta',
+            lat: 24.7461,
+            lng: 67.9243,
+            villages: [
+              { name: 'Makli Town', lat: 24.7478, lng: 67.8994 },
+              { name: 'Gharo', lat: 24.7406, lng: 67.5794 },
+              { name: 'Sujawal', lat: 24.6039, lng: 68.0711 },
+            ],
+          },
+          {
+            name: 'Badin',
+            lat: 24.656,
+            lng: 68.837,
+            villages: [
+              { name: 'Badin City', lat: 24.6558, lng: 68.8383 },
+              { name: 'Matli', lat: 25.0431, lng: 68.6558 },
+              { name: 'Tando Bago', lat: 24.7897, lng: 68.9669 },
+            ],
+          },
+          {
+            name: 'Jacobabad',
+            lat: 28.2819,
+            lng: 68.4376,
+            villages: [
+              { name: 'Jacobabad City', lat: 28.282, lng: 68.438 },
+              { name: 'Thul', lat: 28.2414, lng: 68.7753 },
+              { name: 'Kandhkot', lat: 28.2458, lng: 69.1819 },
+            ],
+          },
+          {
+            name: 'Shikarpur',
+            lat: 27.9571,
+            lng: 68.6379,
+            villages: [
+              { name: 'Shikarpur City', lat: 27.957, lng: 68.638 },
+              { name: 'Lakhi Ghulam Shah', lat: 27.8667, lng: 68.7 },
+              { name: 'Garhi Yasin', lat: 27.9061, lng: 68.5131 },
+            ],
+          },
+          {
+            name: 'Khairpur',
+            lat: 27.5295,
+            lng: 68.7592,
+            villages: [
+              { name: 'Khairpur City', lat: 27.529, lng: 68.76 },
+              { name: 'Ranipur', lat: 27.2872, lng: 68.5061 },
+              { name: 'Gambat', lat: 27.3514, lng: 68.5214 },
+            ],
+          },
+          {
+            name: 'Dadu',
+            lat: 26.7319,
+            lng: 67.775,
+            villages: [
+              { name: 'Dadu City', lat: 26.732, lng: 67.775 },
+              { name: 'Mehar', lat: 27.1811, lng: 67.8206 },
+              { name: 'Sehwan Sharif', lat: 26.4256, lng: 67.8614 },
+            ],
+          },
+          {
+            name: 'Ghotki',
+            lat: 28.006,
+            lng: 69.3161,
+            villages: [
+              { name: 'Mirpur Mathelo', lat: 28.0211, lng: 69.5489 },
+              { name: 'Daharki', lat: 28.0469, lng: 69.6714 },
+              { name: 'Ubauro', lat: 28.1656, lng: 69.7314 },
+            ],
+          },
+          {
+            name: 'Sanghar',
+            lat: 26.0466,
+            lng: 68.9481,
+            villages: [
+              { name: 'Sanghar City', lat: 26.046, lng: 68.948 },
+              { name: 'Shahdadpur', lat: 25.9253, lng: 68.6228 },
+              { name: 'Tando Adam', lat: 25.7681, lng: 68.6619 },
+            ],
+          },
+          {
+            name: 'Umerkot',
+            lat: 25.3616,
+            lng: 69.7362,
+            villages: [
+              { name: 'Umerkot City', lat: 25.361, lng: 69.736 },
+              { name: 'Kunri', lat: 25.1786, lng: 69.5694 },
+              { name: 'Samaro', lat: 25.2814, lng: 69.3964 },
+            ],
+          },
+          {
+            name: 'Tharparkar (Mithi)',
+            lat: 24.74,
+            lng: 69.806,
+            villages: [
+              { name: 'Mithi Town', lat: 24.7372, lng: 69.7972 },
+              { name: 'Islamkot', lat: 24.6994, lng: 70.1775 },
+              { name: 'Nagarparkar', lat: 24.3572, lng: 70.7556 },
+            ],
+          },
+          {
+            name: 'Jamshoro',
+            lat: 25.4292,
+            lng: 68.2683,
+            villages: [
+              { name: 'Kotri', lat: 25.3658, lng: 68.3083 },
+              { name: 'Nooriabad', lat: 25.1342, lng: 67.8569 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Khyber Pakhtunkhwa',
+        cities: [
+          {
+            name: 'Peshawar',
+            lat: 34.0151,
+            lng: 71.5249,
+            villages: [
+              { name: 'Hayatabad', lat: 33.9721, lng: 71.4488 },
+              { name: 'University Town', lat: 33.9985, lng: 71.4919 },
+              { name: 'DHA Peshawar', lat: 34.0342, lng: 71.4256 },
+              { name: 'Saddar Peshawar', lat: 34.0005, lng: 71.543 },
+              { name: 'Warsak Village', lat: 34.1494, lng: 71.4044 },
+              { name: 'Chamkani', lat: 33.9978, lng: 71.6353 },
+            ],
+          },
+          {
+            name: 'Abbottabad',
+            lat: 34.1688,
+            lng: 73.2215,
+            villages: [
+              { name: 'Mandian', lat: 34.1897, lng: 73.2314 },
+              { name: 'Jinnahabad', lat: 34.1981, lng: 73.2412 },
+              { name: 'Havelian', lat: 34.0547, lng: 73.1558 },
+              { name: 'Nathiagali', lat: 34.0728, lng: 73.3812 },
+              { name: 'Bara Gali', lat: 34.1011, lng: 73.3472 },
+            ],
+          },
+          {
+            name: 'Swat',
+            lat: 35.2227,
+            lng: 72.4258,
+            villages: [
+              { name: 'Mingora', lat: 34.7717, lng: 72.36 },
+              { name: 'Saidu Sharif', lat: 34.7495, lng: 72.3571 },
+              { name: 'Matta', lat: 34.9317, lng: 72.4167 },
+              { name: 'Malam Jabba', lat: 34.7999, lng: 72.5724 },
+              { name: 'Kalam Valley', lat: 35.4898, lng: 72.5877 },
+            ],
+          },
+          {
+            name: 'Mardan',
+            lat: 34.1986,
+            lng: 72.0404,
+            villages: [
+              { name: 'Sheikh Maltoon Town', lat: 34.1722, lng: 72.0258 },
+              { name: 'Takht Bhai', lat: 34.2825, lng: 71.9394 },
+              { name: 'Katlang', lat: 34.3611, lng: 72.075 },
+            ],
+          },
+          {
+            name: 'Mansehra',
+            lat: 34.3313,
+            lng: 73.198,
+            villages: [
+              { name: 'Ghazikot Township', lat: 34.3241, lng: 73.1922 },
+              { name: 'Shinkiari', lat: 34.4744, lng: 73.2711 },
+              { name: 'Balakot', lat: 34.5478, lng: 73.3531 },
+              { name: 'Oghi', lat: 34.5022, lng: 73.0125 },
+            ],
+          },
+          {
+            name: 'Dera Ismail Khan',
+            lat: 31.8626,
+            lng: 70.9019,
+            villages: [
+              { name: 'Cantt D.I. Khan', lat: 31.8328, lng: 70.9012 },
+              { name: 'Paharpur', lat: 32.1036, lng: 70.9711 },
+              { name: 'Kulachi', lat: 31.9297, lng: 70.4594 },
+            ],
+          },
+          {
+            name: 'Kohat',
+            lat: 33.5889,
+            lng: 71.4429,
+            villages: [
+              { name: 'KDA Kohat', lat: 33.5912, lng: 71.4711 },
+              { name: 'Kohat Cantt', lat: 33.5719, lng: 71.4461 },
+              { name: 'Lachi', lat: 33.3831, lng: 71.3372 },
+            ],
+          },
+          {
+            name: 'Nowshera',
+            lat: 34.0153,
+            lng: 71.9747,
+            villages: [
+              { name: 'Nowshera Cantt', lat: 34.0061, lng: 71.9944 },
+              { name: 'Pabbi', lat: 34.0094, lng: 71.7972 },
+              { name: 'Jehangira', lat: 33.9681, lng: 72.2167 },
+            ],
+          },
+          {
+            name: 'Charsadda',
+            lat: 34.1482,
+            lng: 71.7406,
+            villages: [
+              { name: 'Charsadda City', lat: 34.148, lng: 71.74 },
+              { name: 'Tangi', lat: 34.3008, lng: 71.6531 },
+              { name: 'Shabqadar', lat: 34.2161, lng: 71.5631 },
+            ],
+          },
+          {
+            name: 'Swabi',
+            lat: 34.1202,
+            lng: 72.4698,
+            villages: [
+              { name: 'Swabi Town', lat: 34.12, lng: 72.47 },
+              { name: 'Topi', lat: 34.0706, lng: 72.6231 },
+              { name: 'Lahor (Swabi)', lat: 34.0489, lng: 72.3656 },
+            ],
+          },
+          {
+            name: 'Haripur',
+            lat: 33.9942,
+            lng: 72.9333,
+            villages: [
+              { name: 'TIP Colony / City', lat: 33.9912, lng: 72.9344 },
+              { name: 'Khalabat Township', lat: 34.0419, lng: 72.8856 },
+              { name: 'Khanpur Village', lat: 33.8167, lng: 72.9333 },
+            ],
+          },
+          {
+            name: 'Bannu',
+            lat: 32.9889,
+            lng: 70.6056,
+            villages: [
+              { name: 'Bannu Township', lat: 32.9861, lng: 70.625 },
+              { name: 'Domel', lat: 32.95, lng: 70.5167 },
+            ],
+          },
+          {
+            name: 'Chitral',
+            lat: 35.8518,
+            lng: 71.7864,
+            villages: [
+              { name: 'Chitral Bazaar', lat: 35.8511, lng: 71.7869 },
+              { name: 'Kalash / Bamburet', lat: 35.7, lng: 71.6667 },
+              { name: 'Mastuj', lat: 36.2833, lng: 72.5167 },
+            ],
+          },
+          {
+            name: 'Dir (Timergara & Upper)',
+            lat: 34.8278,
+            lng: 71.8419,
+            villages: [
+              { name: 'Timergara', lat: 34.8278, lng: 71.8419 },
+              { name: 'Chakdara', lat: 34.6556, lng: 72.0278 },
+              { name: 'Upper Dir Town', lat: 35.2069, lng: 71.8764 },
+            ],
+          },
+          {
+            name: 'Buner & Malakand',
+            lat: 34.5031,
+            lng: 72.4828,
+            villages: [
+              { name: 'Daggar (Buner)', lat: 34.5108, lng: 72.4828 },
+              { name: 'Batkhela', lat: 34.6167, lng: 71.9711 },
+              { name: 'Dargai', lat: 34.5042, lng: 71.8986 },
+            ],
+          },
+          {
+            name: 'Karak & Lakki Marwat',
+            lat: 33.1167,
+            lng: 71.0933,
+            villages: [
+              { name: 'Karak City', lat: 33.116, lng: 71.093 },
+              { name: 'Lakki Marwat', lat: 32.6078, lng: 70.9114 },
+              { name: 'Serai Naurang', lat: 32.8256, lng: 70.7814 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Balochistan',
+        cities: [
+          {
+            name: 'Quetta',
+            lat: 30.1798,
+            lng: 66.975,
+            villages: [
+              { name: 'Jinnah Town', lat: 30.1945, lng: 66.9885 },
+              { name: 'Model Town Quetta', lat: 30.1967, lng: 67.0014 },
+              { name: 'Satellite Town Quetta', lat: 30.1714, lng: 67.0294 },
+              { name: 'Shahbaz Town', lat: 30.2056, lng: 66.9681 },
+              { name: 'Hanna Urak Valley', lat: 30.2644, lng: 67.1511 },
+              { name: 'Kuchlak', lat: 30.3269, lng: 66.9531 },
+            ],
+          },
+          {
+            name: 'Gwadar',
+            lat: 25.1264,
+            lng: 62.3225,
+            villages: [
+              { name: 'Marine Drive', lat: 25.1216, lng: 62.3256 },
+              { name: 'Sangar Housing', lat: 25.1338, lng: 62.3397 },
+              { name: 'Jiwani', lat: 25.0489, lng: 61.7458 },
+              { name: 'Pasni', lat: 25.2631, lng: 63.4711 },
+            ],
+          },
+          {
+            name: 'Turbat',
+            lat: 26.0028,
+            lng: 63.044,
+            villages: [
+              { name: 'Turbat Bazaar', lat: 26.0031, lng: 63.0451 },
+              { name: 'Tump Village', lat: 26.0917, lng: 62.3458 },
+              { name: 'Buleda', lat: 26.25, lng: 62.95 },
+            ],
+          },
+          {
+            name: 'Khuzdar',
+            lat: 27.8165,
+            lng: 66.6177,
+            villages: [
+              { name: 'Civil Lines Khuzdar', lat: 27.8012, lng: 66.6144 },
+              { name: 'Wadh', lat: 27.3456, lng: 66.3711 },
+            ],
+          },
+          {
+            name: 'Hub',
+            lat: 25.0528,
+            lng: 66.8906,
+            villages: [
+              { name: 'Hub Chowki', lat: 25.0211, lng: 66.8902 },
+              { name: 'Gadani Beach Village', lat: 25.1186, lng: 66.7278 },
+              { name: 'Uthal', lat: 25.8072, lng: 66.6219 },
+            ],
+          },
+          {
+            name: 'Chaman',
+            lat: 30.921,
+            lng: 66.4597,
+            villages: [
+              { name: 'Chaman City', lat: 30.921, lng: 66.459 },
+              { name: 'Qila Abdullah', lat: 30.7281, lng: 66.6611 },
+            ],
+          },
+          {
+            name: 'Sibi',
+            lat: 29.543,
+            lng: 67.8773,
+            villages: [
+              { name: 'Sibi Town', lat: 29.543, lng: 67.877 },
+              { name: 'Dhadar', lat: 29.4747, lng: 67.6514 },
+            ],
+          },
+          {
+            name: 'Zhob & Loralai',
+            lat: 31.3417,
+            lng: 69.4486,
+            villages: [
+              { name: 'Zhob Cantt', lat: 31.341, lng: 69.449 },
+              { name: 'Loralai City', lat: 30.3705, lng: 68.5979 },
+            ],
+          },
+          {
+            name: 'Dera Murad Jamali',
+            lat: 28.5466,
+            lng: 68.2231,
+            villages: [
+              { name: 'D.M. Jamali Town', lat: 28.546, lng: 68.223 },
+              { name: 'Usta Muhammad', lat: 28.1794, lng: 68.0444 },
+            ],
+          },
+          {
+            name: 'Pishin & Ziarat',
+            lat: 30.5833,
+            lng: 67.0,
+            villages: [
+              { name: 'Pishin Town', lat: 30.583, lng: 67.0 },
+              { name: 'Ziarat Valley', lat: 30.3822, lng: 67.7256 },
+            ],
+          },
+          {
+            name: 'Kalat & Mastung',
+            lat: 29.0266,
+            lng: 66.5936,
+            villages: [
+              { name: 'Kalat Town', lat: 29.026, lng: 66.593 },
+              { name: 'Mastung', lat: 29.7997, lng: 66.8453 },
+            ],
+          },
+          {
+            name: 'Panjgur',
+            lat: 26.9719,
+            lng: 64.0944,
+            villages: [
+              { name: 'Chitkan Bazaar', lat: 26.971, lng: 64.095 },
+              { name: 'Paroom', lat: 26.5, lng: 63.9 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Islamabad Capital Territory',
+        cities: [
+          {
+            name: 'Islamabad',
+            lat: 33.6844,
+            lng: 73.0479,
+            villages: [
+              { name: 'Sector F-6 Markaz', lat: 33.7294, lng: 73.0749 },
+              { name: 'Sector F-7 Jinnah Super', lat: 33.7205, lng: 73.0558 },
+              { name: 'Sector F-10 Markaz', lat: 33.6946, lng: 73.0124 },
+              { name: 'Sector F-11 Markaz', lat: 33.6845, lng: 72.9896 },
+              { name: 'Sector E-11', lat: 33.7024, lng: 72.9765 },
+              { name: 'Sector G-9 & G-10', lat: 33.6881, lng: 73.0308 },
+              { name: 'Sector G-11 & G-13', lat: 33.6687, lng: 72.9968 },
+              { name: 'Sector I-8 & I-10', lat: 33.6667, lng: 73.0731 },
+              { name: 'DHA Islamabad', lat: 33.5326, lng: 73.1558 },
+              { name: 'Bahria Enclave', lat: 33.6929, lng: 73.2266 },
+              { name: 'Bani Gala', lat: 33.7136, lng: 73.1589 },
+              { name: 'Chak Shahzad', lat: 33.6716, lng: 73.1497 },
+              { name: 'Bhara Kahu', lat: 33.7392, lng: 73.1753 },
+              { name: 'Tarnol & D-17', lat: 33.6497, lng: 72.9094 },
+              { name: 'Saidpur Village', lat: 33.7429, lng: 73.0686 },
+              { name: 'Rawat & Sihala', lat: 33.5019, lng: 73.2044 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Gilgit-Baltistan',
+        cities: [
+          {
+            name: 'Gilgit',
+            lat: 35.9208,
+            lng: 74.308,
+            villages: [
+              { name: 'Jutial', lat: 35.9022, lng: 74.3311 },
+              { name: 'Danyore', lat: 35.9203, lng: 74.3844 },
+              { name: 'Nomal Village', lat: 36.0772, lng: 74.2817 },
+              { name: 'Juglot', lat: 35.6917, lng: 74.6181 },
+            ],
+          },
+          {
+            name: 'Skardu',
+            lat: 35.2971,
+            lng: 75.6333,
+            villages: [
+              { name: 'Skardu Bazaar', lat: 35.2952, lng: 75.6338 },
+              { name: 'Shigar Valley', lat: 35.4253, lng: 75.7444 },
+              { name: 'Khaplu (Ghanche)', lat: 35.1611, lng: 76.3369 },
+              { name: 'Kharmang', lat: 34.9389, lng: 76.2211 },
+            ],
+          },
+          {
+            name: 'Hunza & Nagar',
+            lat: 36.3167,
+            lng: 74.65,
+            villages: [
+              { name: 'Karimabad', lat: 36.3264, lng: 74.6642 },
+              { name: 'Aliabad', lat: 36.3069, lng: 74.6181 },
+              { name: 'Gulmit Village', lat: 36.3867, lng: 74.8722 },
+              { name: 'Nagar Khas', lat: 36.2719, lng: 74.7367 },
+            ],
+          },
+          {
+            name: 'Chilas (Diamer)',
+            lat: 35.4206,
+            lng: 74.0967,
+            villages: [
+              { name: 'Chilas Bazaar', lat: 35.42, lng: 74.097 },
+              { name: 'Fairy Meadows / Raikot', lat: 35.3886, lng: 74.5789 },
+            ],
+          },
+          {
+            name: 'Ghizer & Astore',
+            lat: 36.1764,
+            lng: 73.7658,
+            villages: [
+              { name: 'Gahkuch (Ghizer)', lat: 36.1764, lng: 73.7658 },
+              { name: 'Astore Valley', lat: 35.3667, lng: 74.85 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Azad Jammu & Kashmir',
+        cities: [
+          {
+            name: 'Muzaffarabad',
+            lat: 34.37,
+            lng: 73.4711,
+            villages: [
+              { name: 'Chattar Kalas', lat: 34.2367, lng: 73.4894 },
+              { name: 'Chehla Bandi', lat: 34.3878, lng: 73.4719 },
+              { name: 'Garhi Dupatta', lat: 34.2256, lng: 73.6192 },
+              { name: 'Neelum / Athmuqam', lat: 34.5881, lng: 73.9114 },
+            ],
+          },
+          {
+            name: 'Mirpur',
+            lat: 33.1484,
+            lng: 73.7518,
+            villages: [
+              { name: 'Sector F-1 Mirpur', lat: 33.1444, lng: 73.7481 },
+              { name: 'Dadyal', lat: 33.3469, lng: 73.6939 },
+              { name: 'Chakswari', lat: 33.2572, lng: 73.7775 },
+              { name: 'Islamgarh', lat: 33.1889, lng: 73.8356 },
+            ],
+          },
+          {
+            name: 'Rawalakot',
+            lat: 33.8578,
+            lng: 73.7604,
+            villages: [
+              { name: 'Rawalakot Town', lat: 33.8589, lng: 73.7586 },
+              { name: 'Banjosa Village', lat: 33.8106, lng: 73.8161 },
+              { name: 'Hajira', lat: 33.7711, lng: 73.8961 },
+            ],
+          },
+          {
+            name: 'Kotli',
+            lat: 33.5156,
+            lng: 73.9019,
+            villages: [
+              { name: 'Kotli City', lat: 33.516, lng: 73.902 },
+              { name: 'Khuiratta', lat: 33.3631, lng: 74.0314 },
+              { name: 'Sehnsa', lat: 33.4956, lng: 73.7733 },
+            ],
+          },
+          {
+            name: 'Bhimber & Bagh',
+            lat: 32.9747,
+            lng: 74.0792,
+            villages: [
+              { name: 'Bhimber City', lat: 32.975, lng: 74.079 },
+              { name: 'Bagh Town', lat: 33.9803, lng: 73.7747 },
+              { name: 'Barnala', lat: 32.8936, lng: 74.2772 },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    code: 'IN',
+    name: 'India',
+    currency: 'INR',
+    defaultLanguage: 'hi',
+    lat: 20.5937,
+    lng: 78.9629,
+    states: [
+      {
+        name: 'Maharashtra',
+        cities: [
+          {
+            name: 'Mumbai',
+            lat: 19.076,
+            lng: 72.8777,
+            villages: [
+              { name: 'Bandra West', lat: 19.0596, lng: 72.8295 },
+              { name: 'Andheri East', lat: 19.1136, lng: 72.8697 },
+              { name: 'Powai', lat: 19.1176, lng: 72.906 },
+              { name: 'Gorai Village', lat: 19.242, lng: 72.7858 },
+            ],
+          },
+          {
+            name: 'Pune',
+            lat: 18.5204,
+            lng: 73.8567,
+            villages: [
+              { name: 'Kothrud', lat: 18.5074, lng: 73.8077 },
+              { name: 'Hinjewadi', lat: 18.5913, lng: 73.7389 },
+              { name: 'Mulshi Village', lat: 18.5008, lng: 73.5133 },
+            ],
+          },
+          {
+            name: 'Nagpur',
+            lat: 21.1458,
+            lng: 79.0882,
+            villages: [
+              { name: 'Dharampeth', lat: 21.1397, lng: 79.0604 },
+              { name: 'Kamptee', lat: 21.2244, lng: 79.1931 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Karnataka',
+        cities: [
+          {
+            name: 'Bengaluru',
+            lat: 12.9716,
+            lng: 77.5946,
+            villages: [
+              { name: 'Indiranagar', lat: 12.9784, lng: 77.6408 },
+              { name: 'Whitefield', lat: 12.9698, lng: 77.75 },
+              { name: 'Devanahalli', lat: 13.2473, lng: 77.7131 },
+            ],
+          },
+          {
+            name: 'Mysuru',
+            lat: 12.2958,
+            lng: 76.6394,
+            villages: [
+              { name: 'Gokulam', lat: 12.3266, lng: 76.6258 },
+              { name: 'Nanjangud', lat: 12.1194, lng: 76.6821 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Delhi NCR',
+        cities: [
+          {
+            name: 'New Delhi',
+            lat: 28.6139,
+            lng: 77.209,
+            villages: [
+              { name: 'Hauz Khas Village', lat: 28.5535, lng: 77.1942 },
+              { name: 'Dwarka Sector 12', lat: 28.5921, lng: 77.046 },
+              { name: 'Mehrauli', lat: 28.5245, lng: 77.1855 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Uttar Pradesh',
+        cities: [
+          {
+            name: 'Lucknow',
+            lat: 26.8467,
+            lng: 80.9462,
+            villages: [
+              { name: 'Gomti Nagar', lat: 26.8496, lng: 81.0017 },
+              { name: 'Chinhat', lat: 26.8819, lng: 81.0442 },
+              { name: 'Kakori', lat: 26.876, lng: 80.7931 },
+            ],
+          },
+          {
+            name: 'Noida',
+            lat: 28.5355,
+            lng: 77.391,
+            villages: [
+              { name: 'Sector 18', lat: 28.5708, lng: 77.3261 },
+              { name: 'Dadri Village', lat: 28.5522, lng: 77.5542 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Tamil Nadu',
+        cities: [
+          {
+            name: 'Chennai',
+            lat: 13.0827,
+            lng: 80.2707,
+            villages: [
+              { name: 'Adyar', lat: 13.0012, lng: 80.2565 },
+              { name: 'Anna Nagar', lat: 13.085, lng: 80.2101 },
+              { name: 'Mahabalipuram', lat: 12.6269, lng: 80.1927 },
+            ],
+          },
+          {
+            name: 'Coimbatore',
+            lat: 11.0168,
+            lng: 76.9558,
+            villages: [
+              { name: 'RS Puram', lat: 11.0085, lng: 76.9511 },
+              { name: 'Pollachi', lat: 10.6588, lng: 77.0087 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Gujarat',
+        cities: [
+          {
+            name: 'Ahmedabad',
+            lat: 23.0225,
+            lng: 72.5714,
+            villages: [
+              { name: 'Satellite', lat: 23.0303, lng: 72.5178 },
+              { name: 'Sanand Village', lat: 22.9917, lng: 72.3814 },
+            ],
+          },
+          {
+            name: 'Surat',
+            lat: 21.1702,
+            lng: 72.8311,
+            villages: [
+              { name: 'Vesu', lat: 21.1418, lng: 72.7709 },
+              { name: 'Bardoli', lat: 21.1249, lng: 73.1127 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Telangana',
+        cities: [
+          {
+            name: 'Hyderabad',
+            lat: 17.385,
+            lng: 78.4867,
+            villages: [
+              { name: 'Banjara Hills', lat: 17.4156, lng: 78.4347 },
+              { name: 'Gachibowli', lat: 17.4401, lng: 78.3489 },
+              { name: 'Shamirpet Village', lat: 17.5961, lng: 78.5739 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'West Bengal',
+        cities: [
+          {
+            name: 'Kolkata',
+            lat: 22.5726,
+            lng: 88.3639,
+            villages: [
+              { name: 'Salt Lake City', lat: 22.5867, lng: 88.4172 },
+              { name: 'Ballygunge', lat: 22.528, lng: 88.3659 },
+              { name: 'Baruipur', lat: 22.3597, lng: 88.4319 },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    code: 'SA',
+    name: 'Saudi Arabia',
+    currency: 'SAR',
+    defaultLanguage: 'ar',
+    lat: 23.8859,
+    lng: 45.0792,
+    states: [
+      {
+        name: 'Riyadh Province',
+        cities: [
+          {
+            name: 'Riyadh',
+            lat: 24.7136,
+            lng: 46.6753,
+            villages: [
+              { name: 'Al Olaya', lat: 24.6947, lng: 46.6852 },
+              { name: 'Al Malqa', lat: 24.7989, lng: 46.615 },
+              { name: 'Diriyah', lat: 24.7343, lng: 46.5725 },
+              { name: 'Al Kharj', lat: 24.1556, lng: 47.3119 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Makkah Province',
+        cities: [
+          {
+            name: 'Jeddah',
+            lat: 21.4858,
+            lng: 39.1925,
+            villages: [
+              { name: 'Al Rawdah', lat: 21.5612, lng: 39.1528 },
+              { name: 'Al Hamra', lat: 21.5222, lng: 39.1672 },
+              { name: 'Thuwal Village', lat: 22.2839, lng: 39.1053 },
+            ],
+          },
+          {
+            name: 'Makkah',
+            lat: 21.3891,
+            lng: 39.8579,
+            villages: [
+              { name: 'Al Aziziyah', lat: 21.4047, lng: 39.8692 },
+              { name: 'Al Shawqiyah', lat: 21.3728, lng: 39.8056 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Eastern Province',
+        cities: [
+          {
+            name: 'Dammam',
+            lat: 26.4207,
+            lng: 50.0888,
+            villages: [
+              { name: 'Al Faisaliyah', lat: 26.3924, lng: 50.0566 },
+              { name: 'Saihat', lat: 26.475, lng: 50.0369 },
+            ],
+          },
+          {
+            name: 'Al Khobar',
+            lat: 26.2172,
+            lng: 50.1971,
+            villages: [
+              { name: 'Al Corniche', lat: 26.2925, lng: 50.2144 },
+              { name: 'Half Moon Bay', lat: 26.1444, lng: 50.075 },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    code: 'AE',
+    name: 'United Arab Emirates',
+    currency: 'AED',
+    defaultLanguage: 'ar',
+    lat: 23.4241,
+    lng: 53.8478,
+    states: [
+      {
+        name: 'Dubai',
+        cities: [
+          {
+            name: 'Dubai',
+            lat: 25.2048,
+            lng: 55.2708,
+            villages: [
+              { name: 'Jumeirah Village Circle', lat: 25.0553, lng: 55.2095 },
+              { name: 'Al Barsha', lat: 25.1112, lng: 55.2016 },
+              { name: 'Deira', lat: 25.2712, lng: 55.3292 },
+              { name: 'Hatta Village', lat: 24.8019, lng: 56.1264 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Abu Dhabi',
+        cities: [
+          {
+            name: 'Abu Dhabi',
+            lat: 24.4539,
+            lng: 54.3773,
+            villages: [
+              { name: 'Al Reem Island', lat: 24.4988, lng: 54.4052 },
+              { name: 'Yas Island', lat: 24.4979, lng: 54.6054 },
+              { name: 'Khalifa City', lat: 24.4201, lng: 54.5764 },
+            ],
+          },
+          {
+            name: 'Al Ain',
+            lat: 24.1302,
+            lng: 55.8023,
+            villages: [
+              { name: 'Al Jimi', lat: 24.245, lng: 55.7364 },
+              { name: 'Al Hili', lat: 24.2739, lng: 55.7744 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Sharjah',
+        cities: [
+          {
+            name: 'Sharjah',
+            lat: 25.3463,
+            lng: 55.4209,
+            villages: [
+              { name: 'Al Majaz', lat: 25.3292, lng: 55.3886 },
+              { name: 'Muwaileh', lat: 25.3025, lng: 55.4622 },
+              { name: 'Khor Fakkan', lat: 25.3313, lng: 56.342 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Ajman',
+        cities: [
+          {
+            name: 'Ajman',
+            lat: 25.4052,
+            lng: 55.5136,
+            villages: [
+              { name: 'Al Nuaimiya', lat: 25.3944, lng: 55.4581 },
+              { name: 'Masfout Village', lat: 24.8122, lng: 56.0914 },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    code: 'BD',
+    name: 'Bangladesh',
+    currency: 'BDT',
+    defaultLanguage: 'bn',
+    lat: 23.685,
+    lng: 90.3563,
+    states: [
+      {
+        name: 'Dhaka Division',
+        cities: [
+          {
+            name: 'Dhaka',
+            lat: 23.8103,
+            lng: 90.4125,
+            villages: [
+              { name: 'Gulshan', lat: 23.7925, lng: 90.4078 },
+              { name: 'Dhanmondi', lat: 23.7461, lng: 90.3742 },
+              { name: 'Uttara', lat: 23.8759, lng: 90.3795 },
+              { name: 'Savar', lat: 23.8583, lng: 90.2667 },
+            ],
+          },
+          {
+            name: 'Gazipur',
+            lat: 23.9999,
+            lng: 90.4203,
+            villages: [
+              { name: 'Tongi', lat: 23.8915, lng: 90.4023 },
+              { name: 'Sreepur', lat: 24.2028, lng: 90.4836 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Chattogram Division',
+        cities: [
+          {
+            name: 'Chattogram',
+            lat: 22.3569,
+            lng: 91.7832,
+            villages: [
+              { name: 'Nasirabad', lat: 22.3646, lng: 91.8199 },
+              { name: 'Agrabad', lat: 22.3247, lng: 91.8136 },
+              { name: 'Sitakunda', lat: 22.62, lng: 91.6594 },
+            ],
+          },
+          {
+            name: 'Cox’s Bazar',
+            lat: 21.4272,
+            lng: 92.0058,
+            villages: [
+              { name: 'Kolatoli', lat: 21.4158, lng: 91.9841 },
+              { name: 'Ramu Village', lat: 21.4306, lng: 92.1044 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Sylhet Division',
+        cities: [
+          {
+            name: 'Sylhet',
+            lat: 24.8949,
+            lng: 91.8687,
+            villages: [
+              { name: 'Zindabazar', lat: 24.8958, lng: 91.8699 },
+              { name: 'Beanibazar', lat: 24.8256, lng: 92.1647 },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    code: 'US',
+    name: 'United States',
+    currency: 'USD',
+    defaultLanguage: 'en',
+    lat: 37.0902,
+    lng: -95.7129,
+    states: [
+      {
+        name: 'California',
+        cities: [
+          {
+            name: 'San Francisco',
+            lat: 37.7749,
+            lng: -122.4194,
+            villages: [
+              { name: 'Mission District', lat: 37.7599, lng: -122.4148 },
+              { name: 'Noe Valley', lat: 37.7502, lng: -122.4337 },
+              { name: 'Sunset District', lat: 37.7535, lng: -122.495 },
+            ],
+          },
+          {
+            name: 'Los Angeles',
+            lat: 34.0522,
+            lng: -118.2437,
+            villages: [
+              { name: 'Silver Lake', lat: 34.0869, lng: -118.2702 },
+              { name: 'Venice', lat: 33.985, lng: -118.4695 },
+              { name: 'Pasadena', lat: 34.1478, lng: -118.1445 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'New York',
+        cities: [
+          {
+            name: 'New York City',
+            lat: 40.7128,
+            lng: -74.006,
+            villages: [
+              { name: 'Greenwich Village', lat: 40.7336, lng: -74.0027 },
+              { name: 'Williamsburg', lat: 40.7081, lng: -73.9571 },
+              { name: 'Astoria', lat: 40.7644, lng: -73.9235 },
+            ],
+          },
+          {
+            name: 'Buffalo',
+            lat: 42.8864,
+            lng: -78.8784,
+            villages: [
+              { name: 'Elmwood Village', lat: 42.9178, lng: -78.8772 },
+              { name: 'Williamsville', lat: 42.9639, lng: -78.7378 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Texas',
+        cities: [
+          {
+            name: 'Austin',
+            lat: 30.2672,
+            lng: -97.7431,
+            villages: [
+              { name: 'South Congress', lat: 30.2494, lng: -97.7498 },
+              { name: 'Round Rock', lat: 30.5083, lng: -97.6789 },
+            ],
+          },
+          {
+            name: 'Houston',
+            lat: 29.7604,
+            lng: -95.3698,
+            villages: [
+              { name: 'Montrose', lat: 29.7429, lng: -95.3907 },
+              { name: 'Katy', lat: 29.7858, lng: -95.8245 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Florida',
+        cities: [
+          {
+            name: 'Miami',
+            lat: 25.7617,
+            lng: -80.1918,
+            villages: [
+              { name: 'Coconut Grove', lat: 25.7271, lng: -80.2414 },
+              { name: 'Coral Gables', lat: 25.7215, lng: -80.2684 },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    code: 'GB',
+    name: 'United Kingdom',
+    currency: 'GBP',
+    defaultLanguage: 'en',
+    lat: 55.3781,
+    lng: -3.436,
+    states: [
+      {
+        name: 'England',
+        cities: [
+          {
+            name: 'London',
+            lat: 51.5072,
+            lng: -0.1276,
+            villages: [
+              { name: 'Hampstead Village', lat: 51.5556, lng: -0.1762 },
+              { name: 'Shoreditch', lat: 51.5246, lng: -0.0785 },
+              { name: 'Greenwich', lat: 51.4826, lng: -0.0077 },
+            ],
+          },
+          {
+            name: 'Manchester',
+            lat: 53.4808,
+            lng: -2.2426,
+            villages: [
+              { name: 'Didsbury Village', lat: 53.4175, lng: -2.2314 },
+              { name: 'Chorlton', lat: 53.4408, lng: -2.2725 },
+            ],
+          },
+          {
+            name: 'Birmingham',
+            lat: 52.4862,
+            lng: -1.8904,
+            villages: [
+              { name: 'Moseley Village', lat: 52.4465, lng: -1.8891 },
+              { name: 'Edgbaston', lat: 52.467, lng: -1.9195 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Scotland',
+        cities: [
+          {
+            name: 'Edinburgh',
+            lat: 55.9533,
+            lng: -3.1883,
+            villages: [
+              { name: 'Dean Village', lat: 55.9522, lng: -3.218 },
+              { name: 'Stockbridge', lat: 55.9587, lng: -3.2089 },
+            ],
+          },
+          {
+            name: 'Glasgow',
+            lat: 55.8642,
+            lng: -4.2518,
+            villages: [
+              { name: 'West End', lat: 55.8756, lng: -4.2923 },
+              { name: 'Shawlands', lat: 55.8306, lng: -4.2839 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Wales',
+        cities: [
+          {
+            name: 'Cardiff',
+            lat: 51.4816,
+            lng: -3.1791,
+            villages: [
+              { name: 'Llandaff Village', lat: 51.4955, lng: -3.2136 },
+              { name: 'Pontcanna', lat: 51.485, lng: -3.197 },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    code: 'CA',
+    name: 'Canada',
+    currency: 'CAD',
+    defaultLanguage: 'en',
+    lat: 56.1304,
+    lng: -106.3468,
+    states: [
+      {
+        name: 'Ontario',
+        cities: [
+          {
+            name: 'Toronto',
+            lat: 43.6532,
+            lng: -79.3832,
+            villages: [
+              { name: 'Yorkville', lat: 43.6709, lng: -79.3933 },
+              { name: 'Liberty Village', lat: 43.6381, lng: -79.4209 },
+              { name: 'Mississauga', lat: 43.589, lng: -79.6441 },
+            ],
+          },
+          {
+            name: 'Ottawa',
+            lat: 45.4215,
+            lng: -75.6972,
+            villages: [
+              { name: 'The Glebe', lat: 45.402, lng: -75.6894 },
+              { name: 'Kanata', lat: 45.3088, lng: -75.8987 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'British Columbia',
+        cities: [
+          {
+            name: 'Vancouver',
+            lat: 49.2827,
+            lng: -123.1207,
+            villages: [
+              { name: 'Kitsilano', lat: 49.2684, lng: -123.1683 },
+              { name: 'Steveston Village', lat: 49.1249, lng: -123.1823 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Alberta',
+        cities: [
+          {
+            name: 'Calgary',
+            lat: 51.0447,
+            lng: -114.0719,
+            villages: [
+              { name: 'Kensington', lat: 51.0522, lng: -114.0865 },
+              { name: 'Cochrane', lat: 51.189, lng: -114.4667 },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    code: 'DE',
+    name: 'Germany',
+    currency: 'EUR',
+    defaultLanguage: 'de',
+    lat: 51.1657,
+    lng: 10.4515,
+    states: [
+      {
+        name: 'Berlin',
+        cities: [
+          {
+            name: 'Berlin',
+            lat: 52.52,
+            lng: 13.405,
+            villages: [
+              { name: 'Kreuzberg', lat: 52.4986, lng: 13.4033 },
+              { name: 'Prenzlauer Berg', lat: 52.5388, lng: 13.4244 },
+              { name: 'Lübars Village', lat: 52.6203, lng: 13.3569 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Bavaria',
+        cities: [
+          {
+            name: 'Munich',
+            lat: 48.1351,
+            lng: 11.582,
+            villages: [
+              { name: 'Schwabing', lat: 48.1667, lng: 11.5833 },
+              { name: 'Grünwald', lat: 48.0462, lng: 11.5293 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'North Rhine-Westphalia',
+        cities: [
+          {
+            name: 'Cologne',
+            lat: 50.9375,
+            lng: 6.9603,
+            villages: [
+              { name: 'Ehrenfeld', lat: 50.9491, lng: 6.9175 },
+              { name: 'Rodenkirchen', lat: 50.8926, lng: 6.9939 },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    code: 'FR',
+    name: 'France',
+    currency: 'EUR',
+    defaultLanguage: 'fr',
+    lat: 46.2276,
+    lng: 2.2137,
+    states: [
+      {
+        name: 'Île-de-France',
+        cities: [
+          {
+            name: 'Paris',
+            lat: 48.8566,
+            lng: 2.3522,
+            villages: [
+              { name: 'Montmartre', lat: 48.8867, lng: 2.3431 },
+              { name: 'Le Marais', lat: 48.8575, lng: 2.3584 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Provence-Alpes-Côte d\'Azur',
+        cities: [
+          {
+            name: 'Nice',
+            lat: 43.7102,
+            lng: 7.262,
+            villages: [
+              { name: 'Èze Village', lat: 43.7279, lng: 7.3618 },
+              { name: 'Villefranche-sur-Mer', lat: 43.7044, lng: 7.3114 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Auvergne-Rhône-Alpes',
+        cities: [
+          {
+            name: 'Lyon',
+            lat: 45.764,
+            lng: 4.8357,
+            villages: [
+              { name: 'Croix-Rousse', lat: 45.7746, lng: 4.8321 },
+              { name: 'Pérouges Village', lat: 45.9036, lng: 5.1794 },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    code: 'ES',
+    name: 'Spain',
+    currency: 'EUR',
+    defaultLanguage: 'es',
+    lat: 40.4637,
+    lng: -3.7492,
+    states: [
+      {
+        name: 'Community of Madrid',
+        cities: [
+          {
+            name: 'Madrid',
+            lat: 40.4168,
+            lng: -3.7038,
+            villages: [
+              { name: 'Malasaña', lat: 40.4267, lng: -3.7042 },
+              { name: 'Chinchón', lat: 40.1408, lng: -3.4227 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Catalonia',
+        cities: [
+          {
+            name: 'Barcelona',
+            lat: 41.3874,
+            lng: 2.1686,
+            villages: [
+              { name: 'Gràcia', lat: 41.4036, lng: 2.1561 },
+              { name: 'Sitges', lat: 41.2372, lng: 1.8059 },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    code: 'IT',
+    name: 'Italy',
+    currency: 'EUR',
+    defaultLanguage: 'it',
+    lat: 41.8719,
+    lng: 12.5674,
+    states: [
+      {
+        name: 'Lombardy',
+        cities: [
+          {
+            name: 'Milan',
+            lat: 45.4642,
+            lng: 9.19,
+            villages: [
+              { name: 'Brera', lat: 45.4722, lng: 9.1879 },
+              { name: 'Navigli', lat: 45.4519, lng: 9.1774 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Lazio',
+        cities: [
+          {
+            name: 'Rome',
+            lat: 41.9028,
+            lng: 12.4964,
+            villages: [
+              { name: 'Trastevere', lat: 41.8897, lng: 12.4706 },
+              { name: 'Frascati', lat: 41.8075, lng: 12.6819 },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    code: 'TR',
+    name: 'Türkiye',
+    currency: 'TRY',
+    defaultLanguage: 'tr',
+    lat: 38.9637,
+    lng: 35.2433,
+    states: [
+      {
+        name: 'Istanbul Province',
+        cities: [
+          {
+            name: 'Istanbul',
+            lat: 41.0082,
+            lng: 28.9784,
+            villages: [
+              { name: 'Kadıköy', lat: 40.9819, lng: 29.0294 },
+              { name: 'Beşiktaş', lat: 41.0422, lng: 29.0067 },
+              { name: 'Polonezköy Village', lat: 41.1144, lng: 29.2117 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Ankara Province',
+        cities: [
+          {
+            name: 'Ankara',
+            lat: 39.9334,
+            lng: 32.8597,
+            villages: [
+              { name: 'Çankaya', lat: 39.9179, lng: 32.8627 },
+              { name: 'Beypazarı', lat: 40.1675, lng: 31.9214 },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    code: 'ID',
+    name: 'Indonesia',
+    currency: 'IDR',
+    defaultLanguage: 'id',
+    lat: -0.7893,
+    lng: 113.9213,
+    states: [
+      {
+        name: 'DKI Jakarta',
+        cities: [
+          {
+            name: 'Jakarta',
+            lat: -6.2088,
+            lng: 106.8456,
+            villages: [
+              { name: 'Kemang', lat: -6.2606, lng: 106.8154 },
+              { name: 'Menteng', lat: -6.1947, lng: 106.8357 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'West Java',
+        cities: [
+          {
+            name: 'Bandung',
+            lat: -6.9175,
+            lng: 107.6191,
+            villages: [
+              { name: 'Dago', lat: -6.8794, lng: 107.6161 },
+              { name: 'Lembang Village', lat: -6.8117, lng: 107.6175 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Bali',
+        cities: [
+          {
+            name: 'Denpasar',
+            lat: -8.6705,
+            lng: 115.2126,
+            villages: [
+              { name: 'Ubud Village', lat: -8.5069, lng: 115.2625 },
+              { name: 'Canggu', lat: -8.6478, lng: 115.1385 },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    code: 'MY',
+    name: 'Malaysia',
+    currency: 'MYR',
+    defaultLanguage: 'en',
+    lat: 4.2105,
+    lng: 101.9758,
+    states: [
+      {
+        name: 'Kuala Lumpur',
+        cities: [
+          {
+            name: 'Kuala Lumpur',
+            lat: 3.139,
+            lng: 101.6869,
+            villages: [
+              { name: 'Bangsar', lat: 3.1292, lng: 101.6713 },
+              { name: 'Kampung Baru', lat: 3.1642, lng: 101.7034 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Selangor',
+        cities: [
+          {
+            name: 'Petaling Jaya',
+            lat: 3.1073,
+            lng: 101.6067,
+            villages: [
+              { name: 'Damansara Utama', lat: 3.1384, lng: 101.6227 },
+              { name: 'Subang Jaya', lat: 3.0567, lng: 101.5851 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Penang',
+        cities: [
+          {
+            name: 'George Town',
+            lat: 5.4141,
+            lng: 100.3288,
+            villages: [
+              { name: 'Batu Ferringhi', lat: 5.4737, lng: 100.2454 },
+              { name: 'Balik Pulau', lat: 5.3514, lng: 100.2367 },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    code: 'SG',
+    name: 'Singapore',
+    currency: 'SGD',
+    defaultLanguage: 'en',
+    lat: 1.3521,
+    lng: 103.8198,
+    states: [
+      {
+        name: 'Central Region',
+        cities: [
+          {
+            name: 'Singapore',
+            lat: 1.3521,
+            lng: 103.8198,
+            villages: [
+              { name: 'Tiong Bahru', lat: 1.2862, lng: 103.8273 },
+              { name: 'Kampong Glam', lat: 1.3022, lng: 103.8596 },
+              { name: 'Holland Village', lat: 1.3119, lng: 103.7962 },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    code: 'JP',
+    name: 'Japan',
+    currency: 'JPY',
+    defaultLanguage: 'ja',
+    lat: 36.2048,
+    lng: 138.2529,
+    states: [
+      {
+        name: 'Tokyo Metropolis',
+        cities: [
+          {
+            name: 'Tokyo',
+            lat: 35.6762,
+            lng: 139.6503,
+            villages: [
+              { name: 'Shimokitazawa', lat: 35.6616, lng: 139.6682 },
+              { name: 'Daikanyama', lat: 35.6481, lng: 139.7032 },
+              { name: 'Okutama Village', lat: 35.8092, lng: 139.0956 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Osaka Prefecture',
+        cities: [
+          {
+            name: 'Osaka',
+            lat: 34.6937,
+            lng: 135.5023,
+            villages: [
+              { name: 'Namba', lat: 34.6659, lng: 135.5013 },
+              { name: 'Nakazakicho', lat: 34.7069, lng: 135.5048 },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    code: 'KR',
+    name: 'South Korea',
+    currency: 'KRW',
+    defaultLanguage: 'ko',
+    lat: 35.9078,
+    lng: 127.7669,
+    states: [
+      {
+        name: 'Seoul',
+        cities: [
+          {
+            name: 'Seoul',
+            lat: 37.5665,
+            lng: 126.978,
+            villages: [
+              { name: 'Gangnam-gu', lat: 37.5172, lng: 127.0473 },
+              { name: 'Bukchon Hanok Village', lat: 37.5826, lng: 126.983 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Busan',
+        cities: [
+          {
+            name: 'Busan',
+            lat: 35.1796,
+            lng: 129.0756,
+            villages: [
+              { name: 'Haeundae', lat: 35.1631, lng: 129.1635 },
+              { name: 'Gamcheon Culture Village', lat: 35.0975, lng: 129.0106 },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    code: 'AU',
+    name: 'Australia',
+    currency: 'AUD',
+    defaultLanguage: 'en',
+    lat: -25.2744,
+    lng: 133.7751,
+    states: [
+      {
+        name: 'New South Wales',
+        cities: [
+          {
+            name: 'Sydney',
+            lat: -33.8688,
+            lng: 151.2093,
+            villages: [
+              { name: 'Surry Hills', lat: -33.8846, lng: 151.2121 },
+              { name: 'Paddington', lat: -33.8846, lng: 151.2266 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Victoria',
+        cities: [
+          {
+            name: 'Melbourne',
+            lat: -37.8136,
+            lng: 144.9631,
+            villages: [
+              { name: 'Fitzroy', lat: -37.7982, lng: 144.9787 },
+              { name: 'Daylesford', lat: -37.3472, lng: 144.1422 },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    code: 'BR',
+    name: 'Brazil',
+    currency: 'BRL',
+    defaultLanguage: 'pt',
+    lat: -14.235,
+    lng: -51.9253,
+    states: [
+      {
+        name: 'São Paulo',
+        cities: [
+          {
+            name: 'São Paulo',
+            lat: -23.5505,
+            lng: -46.6333,
+            villages: [
+              { name: 'Vila Madalena', lat: -23.5558, lng: -46.6915 },
+              { name: 'Pinheiros', lat: -23.5671, lng: -46.6931 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Rio de Janeiro',
+        cities: [
+          {
+            name: 'Rio de Janeiro',
+            lat: -22.9068,
+            lng: -43.1729,
+            villages: [
+              { name: 'Ipanema', lat: -22.9838, lng: -43.2044 },
+              { name: 'Santa Teresa', lat: -22.9219, lng: -43.1869 },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    code: 'NG',
+    name: 'Nigeria',
+    currency: 'NGN',
+    defaultLanguage: 'en',
+    lat: 9.082,
+    lng: 8.6753,
+    states: [
+      {
+        name: 'Lagos State',
+        cities: [
+          {
+            name: 'Lagos',
+            lat: 6.5244,
+            lng: 3.3792,
+            villages: [
+              { name: 'Lekki Phase 1', lat: 6.4478, lng: 3.4723 },
+              { name: 'Ikeja', lat: 6.6018, lng: 3.3515 },
+              { name: 'Badagry', lat: 6.415, lng: 2.8813 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Federal Capital Territory',
+        cities: [
+          {
+            name: 'Abuja',
+            lat: 9.0765,
+            lng: 7.3986,
+            villages: [
+              { name: 'Wuse II', lat: 9.0765, lng: 7.4793 },
+              { name: 'Gwarinpa', lat: 9.1088, lng: 7.4044 },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    code: 'ZA',
+    name: 'South Africa',
+    currency: 'ZAR',
+    defaultLanguage: 'en',
+    lat: -30.5595,
+    lng: 22.9375,
+    states: [
+      {
+        name: 'Gauteng',
+        cities: [
+          {
+            name: 'Johannesburg',
+            lat: -26.2041,
+            lng: 28.0473,
+            villages: [
+              { name: 'Sandton', lat: -26.1076, lng: 28.0567 },
+              { name: 'Rosebank', lat: -26.1467, lng: 28.0414 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Western Cape',
+        cities: [
+          {
+            name: 'Cape Town',
+            lat: -33.9249,
+            lng: 18.4241,
+            villages: [
+              { name: 'Sea Point', lat: -33.9169, lng: 18.3879 },
+              { name: 'Constantia', lat: -34.0315, lng: 18.4193 },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    code: 'EG',
+    name: 'Egypt',
+    currency: 'EGP',
+    defaultLanguage: 'ar',
+    lat: 26.8206,
+    lng: 30.8025,
+    states: [
+      {
+        name: 'Cairo Governorate',
+        cities: [
+          {
+            name: 'Cairo',
+            lat: 30.0444,
+            lng: 31.2357,
+            villages: [
+              { name: 'Zamalek', lat: 30.0609, lng: 31.2197 },
+              { name: 'Maadi', lat: 29.9602, lng: 31.2569 },
+              { name: 'New Cairo', lat: 30.0074, lng: 31.4913 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Alexandria Governorate',
+        cities: [
+          {
+            name: 'Alexandria',
+            lat: 31.2001,
+            lng: 29.9187,
+            villages: [
+              { name: 'Smouha', lat: 31.2147, lng: 29.9469 },
+              { name: 'Montaza', lat: 31.2886, lng: 30.0156 },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    code: 'PH',
+    name: 'Philippines',
+    currency: 'PHP',
+    defaultLanguage: 'en',
+    lat: 12.8797,
+    lng: 121.774,
+    states: [
+      {
+        name: 'Metro Manila',
+        cities: [
+          {
+            name: 'Manila',
+            lat: 14.5995,
+            lng: 120.9842,
+            villages: [
+              { name: 'Makati Poblacion', lat: 14.5649, lng: 121.031 },
+              { name: 'Bonifacio Global City', lat: 14.5509, lng: 121.0499 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Central Visayas',
+        cities: [
+          {
+            name: 'Cebu City',
+            lat: 10.3157,
+            lng: 123.8854,
+            villages: [
+              { name: 'Lahug', lat: 10.3304, lng: 123.8981 },
+              { name: 'Banilad', lat: 10.3401, lng: 123.9114 },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    code: 'NP',
+    name: 'Nepal',
+    currency: 'NPR',
+    defaultLanguage: 'en',
+    lat: 28.3949,
+    lng: 84.124,
+    states: [
+      {
+        name: 'Bagmati Province',
+        cities: [
+          {
+            name: 'Kathmandu',
+            lat: 27.7172,
+            lng: 85.324,
+            villages: [
+              { name: 'Thamel', lat: 27.7154, lng: 85.3123 },
+              { name: 'Patan', lat: 27.6766, lng: 85.3247 },
+              { name: 'Bhaktapur', lat: 27.671, lng: 85.4298 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Gandaki Province',
+        cities: [
+          {
+            name: 'Pokhara',
+            lat: 28.2096,
+            lng: 83.9856,
+            villages: [
+              { name: 'Lakeside', lat: 28.209, lng: 83.9595 },
+              { name: 'Sarangkot Village', lat: 28.2442, lng: 83.9478 },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    code: 'LK',
+    name: 'Sri Lanka',
+    currency: 'LKR',
+    defaultLanguage: 'en',
+    lat: 7.8731,
+    lng: 80.7718,
+    states: [
+      {
+        name: 'Western Province',
+        cities: [
+          {
+            name: 'Colombo',
+            lat: 6.9271,
+            lng: 79.8612,
+            villages: [
+              { name: 'Cinnamon Gardens', lat: 6.912, lng: 79.8648 },
+              { name: 'Dehiwala', lat: 6.8511, lng: 79.8659 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Central Province',
+        cities: [
+          {
+            name: 'Kandy',
+            lat: 7.2906,
+            lng: 80.6337,
+            villages: [
+              { name: 'Peradeniya', lat: 7.2698, lng: 80.5938 },
+              { name: 'Katugastota', lat: 7.3347, lng: 80.6256 },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    code: 'QA',
+    name: 'Qatar',
+    currency: 'QAR',
+    defaultLanguage: 'ar',
+    lat: 25.3548,
+    lng: 51.1839,
+    states: [
+      {
+        name: 'Ad Dawhah',
+        cities: [
+          {
+            name: 'Doha',
+            lat: 25.2854,
+            lng: 51.531,
+            villages: [
+              { name: 'West Bay', lat: 25.3247, lng: 51.5295 },
+              { name: 'The Pearl', lat: 25.3711, lng: 51.5519 },
+              { name: 'Al Wakrah', lat: 25.1715, lng: 51.6034 },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    code: 'KW',
+    name: 'Kuwait',
+    currency: 'KWD',
+    defaultLanguage: 'ar',
+    lat: 29.3117,
+    lng: 47.4818,
+    states: [
+      {
+        name: 'Al Asimah Governorate',
+        cities: [
+          {
+            name: 'Kuwait City',
+            lat: 29.3759,
+            lng: 47.9774,
+            villages: [
+              { name: 'Salmiya', lat: 29.3339, lng: 48.0761 },
+              { name: 'Hawalli', lat: 29.3328, lng: 48.0286 },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    code: 'OM',
+    name: 'Oman',
+    currency: 'OMR',
+    defaultLanguage: 'ar',
+    lat: 21.4735,
+    lng: 55.9754,
+    states: [
+      {
+        name: 'Muscat Governorate',
+        cities: [
+          {
+            name: 'Muscat',
+            lat: 23.588,
+            lng: 58.3829,
+            villages: [
+              { name: 'Qurum', lat: 23.6061, lng: 58.4728 },
+              { name: 'Seeb', lat: 23.6703, lng: 58.1891 },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    code: 'AF',
+    name: 'Afghanistan',
+    currency: 'AFN',
+    defaultLanguage: 'ur',
+    lat: 33.9391,
+    lng: 67.71,
+    states: [
+      {
+        name: 'Kabul Province',
+        cities: [
+          {
+            name: 'Kabul',
+            lat: 34.5553,
+            lng: 69.2075,
+            villages: [
+              { name: 'Shahr-e-Naw', lat: 34.5342, lng: 69.1706 },
+              { name: 'Paghman Village', lat: 34.5889, lng: 68.9522 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Herat Province',
+        cities: [
+          {
+            name: 'Herat',
+            lat: 34.3529,
+            lng: 62.204,
+            villages: [
+              { name: 'Shahr-e-Naw Herat', lat: 34.3497, lng: 62.2108 },
+              { name: 'Injil', lat: 34.3033, lng: 62.2442 },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+];
+
+/**
+ * Full ISO 3166-1 alpha-2 country list so Bikay recognizes every country on Earth.
+ */
+export const ALL_ISO_REGION_CODES: string[] = [
+  'AF','AL','DZ','AD','AO','AG','AR','AM','AU','AT','AZ','BS','BH','BD','BB','BY','BE','BZ','BJ','BT',
+  'BO','BA','BW','BR','BN','BG','BF','BI','CV','KH','CM','CA','CF','TD','CL','CN','CO','KM','CG','CD',
+  'CR','CI','HR','CU','CY','CZ','DK','DJ','DM','DO','EC','EG','SV','GQ','ER','EE','SZ','ET','FJ','FI',
+  'FR','GA','GM','GE','DE','GH','GR','GD','GT','GN','GW','GY','HT','HN','HU','IS','IN','ID','IR','IQ',
+  'IE','IL','IT','JM','JP','JO','KZ','KE','KI','KP','KR','KW','KG','LA','LV','LB','LS','LR','LY','LI',
+  'LT','LU','MG','MW','MY','MV','ML','MT','MH','MR','MU','MX','FM','MD','MC','MN','ME','MA','MZ','MM',
+  'NA','NR','NP','NL','NZ','NI','NE','NG','MK','NO','OM','PK','PW','PA','PG','PY','PE','PH','PL','PT',
+  'QA','RO','RU','RW','KN','LC','VC','WS','SM','ST','SA','SN','RS','SC','SL','SG','SK','SI','SB','SO',
+  'ZA','SS','ES','LK','SD','SR','SE','CH','SY','TW','TJ','TZ','TH','TL','TG','TO','TT','TN','TR','TM',
+  'TV','UG','UA','AE','GB','US','UY','UZ','VU','VA','VE','VN','YE','ZM','ZW',
+];
+
+const regionFormatter =
+  typeof Intl !== 'undefined' && typeof Intl.DisplayNames !== 'undefined'
+    ? new Intl.DisplayNames(['en'], { type: 'region' })
+    : null;
+
+const FEATURED_MAP = new Map<string, WorldCountry>(
+  FEATURED_WORLD_COUNTRIES.map((c) => [c.code, c])
+);
+
+const DEFAULT_CURRENCY_BY_COUNTRY: Record<string, CurrencyCode> = {
+  US: 'USD', CA: 'CAD', GB: 'GBP', IN: 'INR', AE: 'AED', JP: 'JPY',
+  AU: 'AUD', NZ: 'NZD', BR: 'BRL', SG: 'SGD', CH: 'CHF', CN: 'CNY',
+  KR: 'KRW', MX: 'MXN', SA: 'SAR', PK: 'PKR', BD: 'BDT', ID: 'IDR',
+  TR: 'TRY', NGN: 'NGN', NG: 'NGN', ZA: 'ZAR', MY: 'MYR', PH: 'PHP',
+  TH: 'THB', VN: 'VND', EG: 'EGP', NP: 'NPR', LK: 'LKR', QA: 'QAR',
+  KW: 'KWD', OM: 'OMR', BH: 'BHD', AF: 'AFN', PL: 'PLN', AR: 'ARS',
+  CO: 'COP', CL: 'CLP', PE: 'PEN',
+  DE: 'EUR', FR: 'EUR', ES: 'EUR', IT: 'EUR', NL: 'EUR', BE: 'EUR',
+  PT: 'EUR', AT: 'EUR', IE: 'EUR', FI: 'EUR', GR: 'EUR',
+};
+
+const DEFAULT_LANGUAGE_BY_COUNTRY: Record<string, LanguageCode> = {
+  IN: 'hi', ES: 'es', MX: 'es', AR: 'es', CO: 'es', CL: 'es', PE: 'es',
+  FR: 'fr', BE: 'fr', DE: 'de', AT: 'de', CH: 'de',
+  AE: 'ar', SA: 'ar', EG: 'ar', QA: 'ar', KW: 'ar', OM: 'ar', BH: 'ar', MA: 'ar',
+  BR: 'pt', PT: 'pt', JP: 'ja', CN: 'zh', TW: 'zh', KR: 'ko',
+  RU: 'ru', IT: 'it', TR: 'tr', ID: 'id', BD: 'bn', PK: 'ur',
+  VN: 'vi', TH: 'th', NL: 'nl', PL: 'pl', UA: 'uk', KE: 'sw', TZ: 'sw',
+};
+
+/**
+ * Resolves any ISO country code into a complete WorldCountry object with clean
+ * regional fallback when not explicitly listed above.
+ */
+export function getWorldCountry(code: string): WorldCountry {
+  const upper = (code || 'US').toUpperCase();
+  const featured = FEATURED_MAP.get(upper);
+  if (featured) return featured;
+
+  const displayName = regionFormatter?.of(upper) || upper;
+  const currency = DEFAULT_CURRENCY_BY_COUNTRY[upper] || 'USD';
+  const defaultLanguage = DEFAULT_LANGUAGE_BY_COUNTRY[upper] || 'en';
+
+  return {
+    code: upper,
+    name: displayName,
+    currency,
+    defaultLanguage,
+    lat: 20,
+    lng: 0,
+    states: [
+      {
+        name: 'Capital Region',
+        cities: [
+          {
+            name: `${displayName} Central`,
+            lat: 20,
+            lng: 0,
+            villages: [
+              { name: 'City Center', lat: 20.01, lng: 0.01 },
+              { name: 'Suburb District', lat: 20.05, lng: 0.02 },
+              { name: 'Township Area', lat: 19.96, lng: -0.02 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Regional Province',
+        cities: [
+          {
+            name: 'Regional Hub',
+            lat: 20.4,
+            lng: 0.1,
+            villages: [{ name: 'Main Town', lat: 20.41, lng: 0.11 }],
+          },
+        ],
+      },
+    ],
+  };
+}
+
+export const ALL_WORLD_COUNTRIES: WorldCountry[] = ALL_ISO_REGION_CODES.map((code) =>
+  getWorldCountry(code)
+).sort((a, b) => a.name.localeCompare(b.name));
+
+/**
+ * Timezone prefix / city mapping to country code for deterministic zero-click Auto Location Detection.
+ */
+const TIMEZONE_TO_COUNTRY: Record<string, string> = {
+  'Asia/Kolkata': 'IN',
+  'Asia/Calcutta': 'IN',
+  'Asia/Dubai': 'AE',
+  'Asia/Tokyo': 'JP',
+  'Asia/Singapore': 'SG',
+  'Asia/Seoul': 'KR',
+  'Asia/Shanghai': 'CN',
+  'Asia/Karachi': 'PK',
+  'Asia/Dhaka': 'BD',
+  'Asia/Jakarta': 'ID',
+  'Asia/Makassar': 'ID',
+  'Asia/Kuala_Lumpur': 'MY',
+  'Asia/Bangkok': 'TH',
+  'Asia/Ho_Chi_Minh': 'VN',
+  'Asia/Manila': 'PH',
+  'Asia/Kathmandu': 'NP',
+  'Asia/Colombo': 'LK',
+  'Asia/Kabul': 'AF',
+  'Asia/Riyadh': 'SA',
+  'Asia/Qatar': 'QA',
+  'Asia/Kuwait': 'KW',
+  'Asia/Muscat': 'OM',
+  'Asia/Bahrain': 'BH',
+  'Africa/Cairo': 'EG',
+  'Africa/Lagos': 'NG',
+  'Africa/Johannesburg': 'ZA',
+  'Europe/London': 'GB',
+  'Europe/Berlin': 'DE',
+  'Europe/Paris': 'FR',
+  'Europe/Madrid': 'ES',
+  'Europe/Rome': 'IT',
+  'Europe/Istanbul': 'TR',
+  'Europe/Amsterdam': 'NL',
+  'Europe/Zurich': 'CH',
+  'Europe/Warsaw': 'PL',
+  'Europe/Moscow': 'RU',
+  'Europe/Kyiv': 'UA',
+  'Europe/Kiev': 'UA',
+  'America/New_York': 'US',
+  'America/Chicago': 'US',
+  'America/Denver': 'US',
+  'America/Los_Angeles': 'US',
+  'America/Toronto': 'CA',
+  'America/Vancouver': 'CA',
+  'America/Sao_Paulo': 'BR',
+  'America/Mexico_City': 'MX',
+  'America/Argentina/Buenos_Aires': 'AR',
+  'Australia/Sydney': 'AU',
+  'Australia/Melbourne': 'AU',
+  'Pacific/Auckland': 'NZ',
+};
+
+export interface AutoDetectedLocation {
+  countryCode: string;
+  countryName: string;
+  stateName: string;
+  cityName: string;
+  villageName: string;
+  lat: number;
+  lng: number;
+  method: 'gps' | 'timezone_locale';
+}
+
+function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+/**
+ * Automatically detects the user's country, state/province, city, and village
+ * from GPS coordinates (if supplied) or browser timezone + locale.
+ */
+export function autoDetectLocationFromSignals(coords?: {
+  lat: number;
+  lng: number;
+}): AutoDetectedLocation {
+  if (coords) {
+    let bestCountry = FEATURED_WORLD_COUNTRIES[0];
+    let bestState = bestCountry.states[0];
+    let bestCity = bestState.cities[0];
+    let bestVillage = bestCity.villages[0];
+    let minDist = Infinity;
+
+    for (const country of FEATURED_WORLD_COUNTRIES) {
+      for (const state of country.states) {
+        for (const city of state.cities) {
+          for (const village of city.villages) {
+            const d = haversineKm(coords.lat, coords.lng, village.lat, village.lng);
+            if (d < minDist) {
+              minDist = d;
+              bestCountry = country;
+              bestState = state;
+              bestCity = city;
+              bestVillage = village;
+            }
+          }
+        }
+      }
+    }
+
+    return {
+      countryCode: bestCountry.code,
+      countryName: bestCountry.name,
+      stateName: bestState.name,
+      cityName: bestCity.name,
+      villageName: bestVillage.name,
+      lat: coords.lat,
+      lng: coords.lng,
+      method: 'gps',
+    };
+  }
+
+  let detectedCode = 'US';
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (tz && TIMEZONE_TO_COUNTRY[tz]) {
+      detectedCode = TIMEZONE_TO_COUNTRY[tz];
+    } else if (typeof navigator !== 'undefined' && navigator.language.includes('-')) {
+      const regionPart = navigator.language.split('-')[1]?.toUpperCase();
+      if (regionPart && ALL_ISO_REGION_CODES.includes(regionPart)) {
+        detectedCode = regionPart;
+      }
+    }
+  } catch {
+    detectedCode = 'US';
+  }
+
+  const country = getWorldCountry(detectedCode);
+  const state = country.states[0];
+  const city = state.cities[0];
+  const village = city.villages[0];
+
+  return {
+    countryCode: country.code,
+    countryName: country.name,
+    stateName: state.name,
+    cityName: city.name,
+    villageName: village.name,
+    lat: village.lat,
+    lng: village.lng,
+    method: 'timezone_locale',
+  };
+}
+
+export interface LocationQuickMatch {
+  countryCode: string;
+  countryName: string;
+  stateName: string;
+  cityName: string;
+  villageName: string;
+  lat: number;
+  lng: number;
+  displayLabel: string;
+}
+
+/**
+ * Unified instant location search across Countries, Provinces/States, Cities/Villages,
+ * and Nearest Areas/Localities. Prioritizes the active country first.
+ */
+export function searchGlobalLocationHierarchy(
+  query: string,
+  priorityCountryCode?: string,
+  limit = 16
+): LocationQuickMatch[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return [];
+
+  const matches: { score: number; item: LocationQuickMatch }[] = [];
+  const prio = (priorityCountryCode || '').toUpperCase();
+
+  for (const country of ALL_WORLD_COUNTRIES) {
+    const isPrio = country.code === prio;
+    const countryBonus = isPrio ? 50 : 0;
+
+    if (
+      country.name.toLowerCase().includes(needle) ||
+      country.code.toLowerCase() === needle
+    ) {
+      const st = country.states[0];
+      const ct = st?.cities[0];
+      matches.push({
+        score: 90 + countryBonus,
+        item: {
+          countryCode: country.code,
+          countryName: country.name,
+          stateName: 'ALL',
+          cityName: 'ALL',
+          villageName: 'ALL',
+          lat: ct?.lat ?? country.lat,
+          lng: ct?.lng ?? country.lng,
+          displayLabel: `${country.name} (${country.code}) · Whole Country`,
+        },
+      });
+    }
+
+    for (const st of country.states) {
+      if (st.name.toLowerCase().includes(needle)) {
+        const ct = st.cities[0];
+        matches.push({
+          score: 85 + countryBonus,
+          item: {
+            countryCode: country.code,
+            countryName: country.name,
+            stateName: st.name,
+            cityName: 'ALL',
+            villageName: 'ALL',
+            lat: ct?.lat ?? country.lat,
+            lng: ct?.lng ?? country.lng,
+            displayLabel: `${st.name}, ${country.name}`,
+          },
+        });
+      }
+
+      for (const ct of st.cities) {
+        if (ct.name.toLowerCase().includes(needle)) {
+          matches.push({
+            score: 100 + countryBonus + (ct.name.toLowerCase().startsWith(needle) ? 15 : 0),
+            item: {
+              countryCode: country.code,
+              countryName: country.name,
+              stateName: st.name,
+              cityName: ct.name,
+              villageName: 'ALL',
+              lat: ct.lat,
+              lng: ct.lng,
+              displayLabel: `${ct.name}, ${st.name} (${country.code})`,
+            },
+          });
+        }
+
+        for (const v of ct.villages) {
+          if (v.name.toLowerCase().includes(needle)) {
+            matches.push({
+              score: 110 + countryBonus + (v.name.toLowerCase().startsWith(needle) ? 15 : 0),
+              item: {
+                countryCode: country.code,
+                countryName: country.name,
+                stateName: st.name,
+                cityName: ct.name,
+                villageName: v.name,
+                lat: v.lat,
+                lng: v.lng,
+                displayLabel: `${v.name} · ${ct.name}, ${st.name}`,
+              },
+            });
+          }
+        }
+      }
+    }
+  }
+
+  return matches
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit)
+    .map((m) => m.item);
+}
+

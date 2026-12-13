@@ -1,0 +1,2635 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Archive,
+  AtSign,
+  Bell,
+  Bookmark,
+  Camera,
+  Check,
+  CheckCircle2,
+  Clock,
+  Copy,
+  Download,
+  ExternalLink,
+  Eye,
+  Globe,
+  LifeBuoy,
+  Loader2,
+  LogOut,
+  MapPin,
+  Megaphone,
+  Moon,
+  MoreVertical,
+  Navigation,
+  Package,
+  Phone,
+  Pin,
+  PinOff,
+  Plus,
+  QrCode,
+  RotateCcw,
+  Shield,
+  ShieldCheck,
+  SlidersHorizontal,
+  Star,
+  Store,
+  Sun,
+  Trash2,
+  Truck,
+  UserCheck,
+  Wallet,
+  Wifi,
+} from 'lucide-react';
+import { deleteDoc, doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { compressAndUploadImage } from '../lib/imageUploader';
+import { CURRENCIES, formatCurrency, LANGUAGES } from '../data/localization';
+import { useBikay, type PinnedLocationFilter } from '../context/BikayContext';
+import {
+  BLUEPRINT_LIMITS,
+  type Advertisement,
+  type CurrencyCode,
+  type LanguageCode,
+  type Listing,
+  type ListingMode,
+  type ListingStatus,
+  type SubscriptionPlan,
+} from '../types/marketplace';
+import { CascadingLocationSelector } from './CascadingLocationSelector';
+import { PWAInstallButton } from './PWAInstallButton';
+import { RoleSwitcher } from './RoleSwitcher';
+import { StoreQrModal } from './StoreQrModal';
+import { ToggleSwitch } from './ToggleSwitch';
+import { renderTickIcon, VerificationTicksBadge } from './VerificationTicksBadge';
+
+interface ProfileSettingsViewProps {
+  onSelectListing?: (listing: Listing) => void;
+  onOpenSell?: (initialMode?: ListingMode) => void;
+  onApplyPinnedFilter?: (preset: PinnedLocationFilter) => void;
+  onViewProfile?: (target: {
+    userId: string;
+    displayName?: string;
+    verified?: boolean;
+    countryCode?: string;
+  }) => void;
+  onOpenCreateAd?: (
+    listing?: Listing,
+    editingAd?: Advertisement,
+    duplicateFromAd?: Advertisement
+  ) => void;
+  onPreviewAd?: (ad: Advertisement) => void;
+}
+
+type ProfileTab = 'profile' | 'storefront' | 'preferences' | 'trust' | 'privacy';
+
+/**
+ * Comprehensive User Profile, Seller Studio, Preferences & Account Security Center.
+ */
+export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
+  onSelectListing,
+  onOpenSell,
+  onApplyPinnedFilter,
+  onViewProfile,
+  onOpenCreateAd,
+  onPreviewAd,
+}) => {
+  const {
+    user,
+    isAdmin,
+    workspaceRole,
+    setWorkspaceRole,
+    userPublic,
+    userPrivate,
+    homeCountry,
+    darkMode,
+    toggleDarkMode,
+    language,
+    setLanguage,
+    currency,
+    setCurrency,
+    radiusKm,
+    setRadiusKm,
+    runAutoLocationDetector,
+    myListings,
+    myAds,
+    adMetrics,
+    listings,
+    orders,
+    notifications,
+    reviews,
+    savedListingIds,
+    toggleSaveListing,
+    followedSellerIds,
+    toggleFollowSeller,
+    reportedListingIds,
+    clearReportedListings,
+    blockedSellerIds,
+    clearBlockedSellers,
+    hiddenAdIds,
+    clearHiddenAds,
+    showAds,
+    toggleShowAds,
+    dataSaverMode,
+    toggleDataSaverMode,
+    pinnedListingIds,
+    pinnedFilters,
+    togglePinFilter,
+    clearPinnedShortcuts,
+    verificationRequests,
+    tickDefinitions,
+    subscriptionPlans,
+    effectivePlan,
+    usageQuota,
+    isFeatureEnabled,
+    openAuthModal,
+    signOutUser,
+    requestPushPermission,
+    mySupportTickets,
+    openSupportCenter,
+    wallet,
+    isWalletEnabled,
+    setShowWalletModal,
+    showToast,
+  } = useBikay();
+
+  const [activeTab, setActiveTab] = useState<ProfileTab>('profile');
+  const [displayName, setDisplayName] = useState('');
+  const [username, setUsername] = useState('');
+  const [avatarUrl, setAvatarUrl] = useState('');
+  const [bio, setBio] = useState('');
+  const [hasStore, setHasStore] = useState(false);
+  const [storeName, setStoreName] = useState('');
+  const [storeTagline, setStoreTagline] = useState('');
+  const [storeCodEnabled, setStoreCodEnabled] = useState(true);
+  const [localDeliveryFee, setLocalDeliveryFee] = useState('');
+  const [nationalDeliveryFee, setNationalDeliveryFee] = useState('');
+  const [showStoreQr, setShowStoreQr] = useState(false);
+  const [stateName, setStateName] = useState(homeCountry.states[0].name);
+  const [city, setCity] = useState(homeCountry.states[0].cities[0].name);
+  const [village, setVillage] = useState(homeCountry.states[0].cities[0].villages[0]?.name || '');
+  const [island, setIsland] = useState('');
+  const [phone, setPhone] = useState('');
+  const [address, setAddress] = useState('');
+  const [emailAlerts, setEmailAlerts] = useState(true);
+  const [detectingGps, setDetectingGps] = useState(false);
+
+  const [myListingFilter, setMyListingFilter] = useState<ListingStatus | 'all'>('all');
+  const [myModeFilter, setMyModeFilter] = useState<'all' | ListingMode>('all');
+  const [openListingMenuId, setOpenListingMenuId] = useState<string | null>(null);
+
+  const [selectedTickType, setSelectedTickType] = useState<string>('identity_tick');
+  const [docType, setDocType] = useState<'national_id' | 'passport' | 'driver_license'>('national_id');
+  const [docLast4, setDocLast4] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [verifying, setVerifying] = useState(false);
+  const [requestingPlanId, setRequestingPlanId] = useState<string | null>(null);
+  const [otpChallengeToken, setOtpChallengeToken] = useState<string | null>(null);
+  const [otpCodeInput, setOtpCodeInput] = useState('');
+  const [otpPreviewHint, setOtpPreviewHint] = useState<string | null>(null);
+  const [otpSending, setOtpSending] = useState(false);
+  const [otpVerifying, setOtpVerifying] = useState(false);
+
+  const activeState = useMemo(
+    () => homeCountry.states.find((s) => s.name === stateName) || homeCountry.states[0],
+    [homeCountry, stateName]
+  );
+
+  const activeCity = useMemo(
+    () => activeState.cities.find((c) => c.name === city) || activeState.cities[0],
+    [activeState, city]
+  );
+
+  useEffect(() => {
+    if (userPublic) {
+      setDisplayName(userPublic.displayName || '');
+      setUsername(userPublic.username || '');
+      setAvatarUrl(userPublic.avatarUrl || '');
+      setBio(userPublic.bio || '');
+      setHasStore(Boolean(userPublic.hasStore));
+      setStoreName(userPublic.storeName || '');
+      setStoreTagline(userPublic.storeTagline || '');
+      setStoreCodEnabled(userPublic.storeCodEnabled !== false);
+      setLocalDeliveryFee(
+        typeof userPublic.localDeliveryFee === 'number' ? String(userPublic.localDeliveryFee) : ''
+      );
+      setNationalDeliveryFee(
+        typeof userPublic.nationalDeliveryFee === 'number' ? String(userPublic.nationalDeliveryFee) : ''
+      );
+      setStateName(userPublic.state || homeCountry.states[0].name);
+      setCity(userPublic.city || homeCountry.states[0].cities[0].name);
+      setVillage(userPublic.village || '');
+      setIsland(userPublic.island || '');
+    }
+    if (userPrivate) {
+      setPhone(userPrivate.phone || '');
+      setAddress(userPrivate.address || '');
+      setEmailAlerts(Boolean(userPrivate.emailAlerts));
+    }
+  }, [userPublic, userPrivate, homeCountry]);
+
+  useEffect(() => {
+    const onOutside = (e: MouseEvent) => {
+      if (
+        openListingMenuId &&
+        !(e.target as HTMLElement | null)?.closest(`[data-profile-menu="${openListingMenuId}"]`)
+      ) {
+        setOpenListingMenuId(null);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, [openListingMenuId]);
+
+  const myVerificationRequests = useMemo(
+    () => (user ? verificationRequests.filter((v) => v.userId === user.uid) : []),
+    [verificationRequests, user]
+  );
+  const myVerificationReq = myVerificationRequests[0];
+  const myReviews = useMemo(
+    () => (user ? reviews.filter((r) => r.sellerId === user.uid) : []),
+    [reviews, user]
+  );
+  const myReviewBreakdown = useMemo(() => {
+    const counts: Record<number, number> = { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 };
+    for (const r of myReviews) {
+      const b = Math.max(1, Math.min(5, Math.round(r.rating)));
+      counts[b] += 1;
+    }
+    const total = myReviews.length;
+    return [5, 4, 3, 2, 1].map((stars) => ({
+      stars,
+      count: counts[stars],
+      pct: total > 0 ? Math.round((counts[stars] / total) * 100) : 0,
+    }));
+  }, [myReviews]);
+  const savedListings = useMemo(
+    () =>
+      savedListingIds
+        .map((id) => listings.find((l) => l.id === id))
+        .filter((l): l is Listing => Boolean(l)),
+    [savedListingIds, listings]
+  );
+  const filteredMyListings = useMemo(() => {
+    return myListings.filter((l) => {
+      if (myListingFilter !== 'all' && l.status !== myListingFilter) return false;
+      const mode: ListingMode = l.listingMode === 'store_product' ? 'store_product' : 'classified_ad';
+      if (myModeFilter !== 'all' && mode !== myModeFilter) return false;
+      return true;
+    });
+  }, [myListings, myListingFilter, myModeFilter]);
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+    const cleanUsername = username.trim().toLowerCase().replace(/^_+|_+$/g, '');
+    if (cleanUsername && !BLUEPRINT_LIMITS.USERNAME_PATTERN.test(cleanUsername)) {
+      showToast('Username must be 3–32 characters using lowercase letters, numbers, or underscores.');
+      return;
+    }
+    if (hasStore && storeName.trim().length < 2) {
+      showToast('Please enter a Store Name to enable your Seller Store.');
+      return;
+    }
+
+    const parsedLocal = hasStore && localDeliveryFee.trim() !== '' ? Number(localDeliveryFee) : 0;
+    const parsedNational =
+      hasStore && nationalDeliveryFee.trim() !== '' ? Number(nationalDeliveryFee) : 0;
+    const safeLocalFee =
+      Number.isFinite(parsedLocal) && parsedLocal >= 0 && parsedLocal <= 100000
+        ? Math.round(parsedLocal * 100) / 100
+        : 0;
+    const safeNationalFee =
+      Number.isFinite(parsedNational) && parsedNational >= 0 && parsedNational <= 100000
+        ? Math.round(parsedNational * 100) / 100
+        : 0;
+
+    setSaving(true);
+    try {
+      await updateDoc(doc(db, 'usersPublic', user.uid), {
+        displayName:
+          displayName.trim().slice(0, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX) || 'Bikay Member',
+        username: cleanUsername,
+        avatarUrl: avatarUrl.trim().slice(0, 500),
+        bio: bio.trim().slice(0, BLUEPRINT_LIMITS.BIO_MAX),
+        hasStore,
+        storeName: hasStore ? storeName.trim().slice(0, BLUEPRINT_LIMITS.STORE_NAME_MAX) : '',
+        storeTagline: hasStore
+          ? storeTagline.trim().slice(0, BLUEPRINT_LIMITS.STORE_TAGLINE_MAX)
+          : '',
+        storeCodEnabled: hasStore ? storeCodEnabled : false,
+        localDeliveryFee: safeLocalFee,
+        nationalDeliveryFee: safeNationalFee,
+        state: activeState.name.slice(0, BLUEPRINT_LIMITS.STATE_MAX),
+        city: (city.trim() || activeCity.name).slice(0, BLUEPRINT_LIMITS.CITY_MAX),
+        village: village.trim().slice(0, BLUEPRINT_LIMITS.VILLAGE_MAX),
+        island: island.trim().slice(0, 80),
+        preferredLanguage: language,
+        preferredCurrency: currency,
+        updatedAt: serverTimestamp(),
+      });
+
+      await updateDoc(doc(db, 'usersPrivate', user.uid), {
+        phone: phone.trim().slice(0, BLUEPRINT_LIMITS.PHONE_MAX),
+        address: address.trim().slice(0, BLUEPRINT_LIMITS.ADDRESS_MAX),
+        emailAlerts,
+        updatedAt: serverTimestamp(),
+      });
+
+      showToast('Profile, Store & preferences synced across all devices');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `usersPublic/${user.uid}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !user) return;
+    setUploadingAvatar(true);
+    try {
+      const uploadedUrl = await compressAndUploadImage(file);
+      const clipped = uploadedUrl.slice(0, 500);
+      setAvatarUrl(clipped);
+      await updateDoc(doc(db, 'usersPublic', user.uid), {
+        avatarUrl: clipped,
+        updatedAt: serverTimestamp(),
+      });
+      showToast('Profile photo updated across all devices');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not upload profile photo');
+    } finally {
+      setUploadingAvatar(false);
+    }
+  };
+
+  const handleSendPhoneOtp = async () => {
+    const cleanPhone = phone.trim();
+    if (!cleanPhone) {
+      showToast('Enter a mobile number with country code first.');
+      return;
+    }
+    setOtpSending(true);
+    try {
+      const res = await fetch('/api/auth/send-phone-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: cleanPhone }),
+      });
+      const data = (await res.json()) as {
+        challengeToken?: string;
+        previewCode?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.challengeToken) {
+        showToast(data.error || 'Could not generate phone OTP code.');
+        return;
+      }
+      setOtpChallengeToken(data.challengeToken);
+      setOtpPreviewHint(data.previewCode || null);
+      setOtpCodeInput('');
+      showToast('6-digit OTP verification code generated.');
+    } catch {
+      showToast('Network error sending OTP challenge.');
+    } finally {
+      setOtpSending(false);
+    }
+  };
+
+  const handleVerifyPhoneOtp = async () => {
+    if (!user || !otpChallengeToken) return;
+    setOtpVerifying(true);
+    try {
+      const res = await fetch('/api/auth/verify-phone-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ challengeToken: otpChallengeToken, code: otpCodeInput.trim() }),
+      });
+      const data = (await res.json()) as { verified?: boolean; phone?: string; error?: string };
+      if (!res.ok || !data.verified || !data.phone) {
+        showToast(data.error || 'Incorrect or expired verification code.');
+        return;
+      }
+      await updateDoc(doc(db, 'usersPrivate', user.uid), {
+        phone: data.phone.slice(0, BLUEPRINT_LIMITS.PHONE_MAX),
+        updatedAt: serverTimestamp(),
+      });
+      await updateDoc(doc(db, 'usersPublic', user.uid), {
+        phoneVerified: true,
+        updatedAt: serverTimestamp(),
+      });
+      setOtpChallengeToken(null);
+      setOtpCodeInput('');
+      setOtpPreviewHint(null);
+      showToast('Mobile number verified via OTP');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `usersPublic/${user.uid}`);
+    } finally {
+      setOtpVerifying(false);
+    }
+  };
+
+  const handleDetectLocalArea = async () => {
+    setDetectingGps(true);
+    try {
+      const detected = await runAutoLocationDetector(true);
+      if (detected.countryCode === homeCountry.code) {
+        setStateName(detected.stateName);
+        setCity(detected.cityName);
+        setVillage(detected.villageName);
+        showToast(`Area detected: ${detected.villageName}, ${detected.cityName}`);
+      } else {
+        showToast(
+          `Your marketplace region is ${homeCountry.name}. Select your state/province, city, and village inside ${homeCountry.name}.`
+        );
+      }
+    } finally {
+      setDetectingGps(false);
+    }
+  };
+
+  const handleUpdateMyListingStatus = async (item: Listing, status: ListingStatus) => {
+    try {
+      await updateDoc(doc(db, 'listings', item.id), {
+        status,
+        updatedAt: serverTimestamp(),
+      });
+      showToast(`Listing marked as ${status}`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `listings/${item.id}`);
+    } finally {
+      setOpenListingMenuId(null);
+    }
+  };
+
+  const handleDeleteMyListing = async (listingId: string) => {
+    try {
+      await deleteDoc(doc(db, 'listings', listingId));
+      showToast('Listing deleted');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `listings/${listingId}`);
+    } finally {
+      setOpenListingMenuId(null);
+    }
+  };
+
+  const userApplicableTicks = useMemo(
+    () => tickDefinitions.filter((t) => t.enabled && t.userApplicable),
+    [tickDefinitions]
+  );
+
+  const grantedTickSet = useMemo(() => {
+    const s = new Set<string>(userPublic?.grantedTicks || []);
+    if (userPublic?.verificationStatus === 'verified' && s.size === 0) {
+      s.add('identity_tick');
+    }
+    return s;
+  }, [userPublic?.grantedTicks, userPublic?.verificationStatus]);
+
+  const tickApplicationsAllowed = isFeatureEnabled('tick_applications');
+  const subscriptionUpgradesAllowed = isFeatureEnabled('subscription_upgrades');
+  const reviewsFeatureEnabled = isFeatureEnabled('seller_reviews');
+  const classifiedsAllowed = isFeatureEnabled('classified_ads_posting');
+  const storefrontCodAllowed = isFeatureEnabled('storefront_cod');
+  const darkModeEnabled = isFeatureEnabled('dark_mode_switching');
+  const currencyEnabled = isFeatureEnabled('currency_selector');
+  const supportEnabled = isFeatureEnabled('support_help_center');
+  const selfServeAdsEnabled = isFeatureEnabled('self_serve_ad_campaigns');
+  const adsDisplayEnabled = isFeatureEnabled('sponsored_ads');
+  const pinsEnabled = isFeatureEnabled('saved_alerts_pins');
+
+  const handleSubmitVerification = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+    if (!tickApplicationsAllowed) {
+      showToast('Verification tick applications are currently paused in your area.');
+      return;
+    }
+    const cleanLast4 = docLast4.trim();
+    if (!/^[a-zA-Z0-9]{4}$/.test(cleanLast4)) {
+      showToast('Enter exactly the last 4 alphanumeric characters of your ID');
+      return;
+    }
+
+    const reqId = `ver_${user.uid}_${Date.now()}`;
+    const tickObj = tickDefinitions.find((t) => t.id === selectedTickType);
+    setVerifying(true);
+    try {
+      await setDoc(doc(db, 'verificationRequests', reqId), {
+        id: reqId,
+        userId: user.uid,
+        userName: (displayName || user.displayName || 'Member').slice(0, 80),
+        countryCode: userPublic?.countryCode || homeCountry.code,
+        requestKind: 'tick_verification',
+        tickType: selectedTickType,
+        documentType: docType,
+        documentLast4: cleanLast4.toUpperCase(),
+        status: 'pending',
+        reviewNote: `Application for ${tickObj?.label || selectedTickType}`,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      setDocLast4('');
+      showToast(`${tickObj?.shortLabel || 'Tick'} application submitted for Admin review`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `verificationRequests/${reqId}`);
+    } finally {
+      setVerifying(false);
+    }
+  };
+
+  const handleRequestPlanChange = async (plan: SubscriptionPlan) => {
+    if (!user) return;
+    if (!subscriptionUpgradesAllowed && plan.id !== 'free') {
+      showToast('Membership upgrades are currently paused in your area.');
+      return;
+    }
+    setRequestingPlanId(plan.id);
+    try {
+      if (plan.id === 'free') {
+        await updateDoc(doc(db, 'usersPublic', user.uid), {
+          subscriptionTier: 'free',
+          updatedAt: serverTimestamp(),
+        });
+        showToast(`Switched to ${plan.name}`);
+        return;
+      }
+
+      const alreadyPending = verificationRequests.some(
+        (r) =>
+          r.userId === user.uid &&
+          r.requestKind === 'subscription_upgrade' &&
+          r.requestedPlanId === plan.id &&
+          r.status === 'pending'
+      );
+      if (alreadyPending) {
+        showToast(`Your upgrade request for ${plan.name} is already pending review.`);
+        return;
+      }
+
+      let checkoutReference = '';
+      const intentRes = await fetch('/api/payments/create-checkout-intent', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          itemType: 'plan',
+          itemId: plan.id,
+          amountUsd: plan.monthlyPriceUsd,
+        }),
+      });
+      if (intentRes.ok) {
+        const intentData = (await intentRes.json()) as { reference?: string };
+        checkoutReference = intentData.reference || '';
+      }
+
+      const reqId = `plan_${user.uid}_${Date.now()}`;
+      const reviewNote = checkoutReference
+        ? `Membership upgrade request: ${plan.name} ($${plan.monthlyPriceUsd}/mo) · Ref ${checkoutReference}`
+        : `Membership upgrade request: ${plan.name} ($${plan.monthlyPriceUsd}/mo)`;
+      await setDoc(doc(db, 'verificationRequests', reqId), {
+        id: reqId,
+        userId: user.uid,
+        userName: (displayName || user.displayName || 'Member').slice(0, 80),
+        countryCode: userPublic?.countryCode || homeCountry.code,
+        requestKind: 'subscription_upgrade',
+        requestedPlanId: plan.id,
+        documentType: 'national_id',
+        documentLast4: 'PLAN',
+        status: 'pending',
+        reviewNote: reviewNote.slice(0, 240),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      showToast(
+        checkoutReference
+          ? `Checkout confirmed (Ref ${checkoutReference}). ${plan.name} submitted for activation.`
+          : `Upgrade request for ${plan.name} submitted to Admin`
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'verificationRequests');
+    } finally {
+      setRequestingPlanId(null);
+    }
+  };
+
+  const handleTogglePush = async () => {
+    if (!user || !userPrivate) return;
+    if (userPrivate.pushEnabled) {
+      try {
+        await updateDoc(doc(db, 'usersPrivate', user.uid), {
+          pushEnabled: false,
+          updatedAt: serverTimestamp(),
+        });
+        showToast('Browser push alerts paused');
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `usersPrivate/${user.uid}`);
+      }
+    } else {
+      await requestPushPermission();
+    }
+  };
+
+  const handleToggleEmailAlerts = async () => {
+    const next = !emailAlerts;
+    setEmailAlerts(next);
+    if (user && userPrivate) {
+      try {
+        await updateDoc(doc(db, 'usersPrivate', user.uid), {
+          emailAlerts: next,
+          updatedAt: serverTimestamp(),
+        });
+        showToast(next ? 'Email transaction summaries enabled' : 'Email summaries paused');
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `usersPrivate/${user.uid}`);
+      }
+    }
+  };
+
+  const handleCopyProfileCard = async () => {
+    const summary = `${displayName || user?.displayName || 'Bikay Member'} · ${activeCity.name}, ${activeState.name}, ${homeCountry.name} · ${userPublic?.verificationStatus === 'verified' ? 'Verified Seller' : 'Local Member'} on Bikay`;
+    try {
+      await navigator.clipboard.writeText(summary);
+      showToast('Seller profile card copied to clipboard');
+    } catch {
+      showToast('Profile summary ready');
+    }
+  };
+
+  const handleDownloadAccountExport = () => {
+    if (!user) return;
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      publicProfile: userPublic,
+      privateSettings: userPrivate,
+      myListings,
+      orders,
+      notificationsCount: notifications.length,
+      pinnedFilters,
+      pinnedListingIds,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `bikay_account_${user.uid.slice(0, 8)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast('Downloaded your Bikay account data (JSON)');
+  };
+
+  const handleClearPinnedLocalCache = () => {
+    clearPinnedShortcuts();
+  };
+
+  if (!user) {
+    return (
+      <div className="mx-auto max-w-3xl px-4 py-16 text-center">
+        <div className="bk-surface border border-slate-200 dark:border-slate-800 p-10 space-y-5">
+          <UserCheck className="mx-auto h-10 w-10 bk-primary-text" />
+          <h2 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
+            Your Bikay Profile &amp; Cross-Device Sync
+          </h2>
+          <p className="text-sm text-slate-600 dark:text-slate-300">
+            Sign in or create a free account to auto-detect your home country and synchronize your profile, verification badge, listings, currency, language, and saved items everywhere.
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => openAuthModal('login')}
+              className="bk-btn-primary min-h-[44px] px-6 py-3 text-sm font-semibold cursor-pointer"
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => openAuthModal('register')}
+              className="bk-btn-accent min-h-[44px] px-6 py-3 text-sm font-semibold cursor-pointer"
+            >
+              Create Free Account
+            </button>
+            <PWAInstallButton />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const isBuyerRole = workspaceRole === 'buyer';
+  const buyerOrdersCount = orders.filter((o) => o.buyerId === user.uid).length;
+  const completedBuyerCount = orders.filter(
+    (o) => o.buyerId === user.uid && o.escrowStatus === 'released'
+  ).length;
+  const activeAvatarSrc = userPublic?.avatarUrl || avatarUrl || user.photoURL || '';
+  const storefrontDirectUrl = `${window.location.origin}/?${
+    userPublic?.username
+      ? `store=${encodeURIComponent(userPublic.username)}`
+      : `seller=${encodeURIComponent(user.uid)}`
+  }`;
+
+  const readinessSteps = [
+    {
+      id: 'name',
+      label: 'Display Name',
+      done: Boolean((userPublic?.displayName || user.displayName || '').trim()),
+      targetTab: 'profile' as ProfileTab,
+    },
+    {
+      id: 'username',
+      label: '@Username Handle',
+      done: Boolean(userPublic?.username),
+      targetTab: 'profile' as ProfileTab,
+    },
+    {
+      id: 'phone',
+      label: 'Phone OTP Verified',
+      done: Boolean(userPublic?.phoneVerified),
+      targetTab: 'profile' as ProfileTab,
+    },
+    {
+      id: 'location',
+      label: 'City & State Set',
+      done: Boolean(userPublic?.city && userPublic?.state),
+      targetTab: 'profile' as ProfileTab,
+    },
+    isBuyerRole
+      ? {
+          id: 'delivery',
+          label: 'Delivery Address',
+          done: Boolean(userPrivate?.address?.trim()),
+          targetTab: 'profile' as ProfileTab,
+        }
+      : {
+          id: 'store',
+          label: 'Storefront or Listing',
+          done: Boolean(userPublic?.hasStore || myListings.length > 0),
+          targetTab: 'profile' as ProfileTab,
+        },
+  ];
+  const profileCompletenessPct = Math.round(
+    (readinessSteps.filter((s) => s.done).length / readinessSteps.length) * 100
+  );
+  const missingReadinessSteps = readinessSteps.filter((s) => !s.done);
+
+  const profileTabs: { id: ProfileTab; label: string; count?: number }[] = isBuyerRole
+    ? [
+        { id: 'profile', label: 'Buyer Profile & Delivery' },
+        { id: 'storefront', label: 'Watchlist & Pinned', count: savedListings.length },
+        { id: 'preferences', label: 'Preferences & Alerts' },
+        { id: 'trust', label: 'Buyer Tick & Safety', count: grantedTickSet.size },
+        { id: 'privacy', label: 'Privacy & Data' },
+      ]
+    : [
+        { id: 'profile', label: 'Profile & Store Setup' },
+        { id: 'storefront', label: 'Store (COD) & Ads', count: myListings.length },
+        { id: 'preferences', label: 'Preferences & Alerts' },
+        { id: 'trust', label: 'KYC, Ticks & Plans', count: grantedTickSet.size },
+        { id: 'privacy', label: 'Privacy & Data' },
+      ];
+
+  return (
+    <div className="bk-container px-4 py-6 pb-24 sm:px-6 lg:px-8 space-y-6">
+      {/* Profile Identity Hero */}
+      <div className="bk-surface border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-6">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex items-center gap-4 min-w-0">
+            {activeAvatarSrc ? (
+              <img
+                src={activeAvatarSrc}
+                alt={displayName || 'User avatar'}
+                referrerPolicy="no-referrer"
+                className="h-16 w-16 rounded-2xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+              />
+            ) : (
+              <div
+                className="flex h-16 w-16 items-center justify-center rounded-2xl text-xl font-bold text-white shrink-0"
+                style={{ backgroundColor: 'var(--bk-primary)' }}
+              >
+                {(displayName || 'B')[0]}
+              </div>
+            )}
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-900 dark:text-white truncate">
+                  {userPublic?.displayName || user.displayName}
+                </h1>
+                {userPublic?.username && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(storefrontDirectUrl);
+                      showToast(`Copied storefront link (@${userPublic.username})`);
+                    }}
+                    className="font-mono-tabular text-xs font-semibold bk-primary-text hover:underline cursor-pointer"
+                    title="Copy direct @username storefront link"
+                  >
+                    @{userPublic.username}
+                  </button>
+                )}
+                <VerificationTicksBadge
+                  grantedTicks={userPublic?.grantedTicks}
+                  legacyVerified={userPublic?.verificationStatus === 'verified'}
+                  teamRoleTitle={userPublic?.teamRoleTitle}
+                  subscriptionTier={userPublic?.subscriptionTier}
+                  showLabels
+                />
+                {userPublic?.phoneVerified && (
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                    <Phone className="h-3 w-3" />
+                    Phone Verified
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+                {user.email} · {[island, activeCity.name, activeState.name, homeCountry.name].filter(Boolean).join(', ')}
+                {!isBuyerRole ? ` · ${effectivePlan.name}` : ' · Buyer Account'}
+                {isAdmin ? ' · Admin' : ''}
+              </p>
+              {!isBuyerRole && userPublic?.hasStore && userPublic.storeName && (
+                <p className="mt-1 inline-flex flex-wrap items-center gap-1.5 text-xs font-semibold bk-accent-text">
+                  <Store className="h-3.5 w-3.5" />
+                  Store: {userPublic.storeName}
+                  {userPublic.storeCodEnabled ? ' · Cash on Delivery Enabled' : ''}
+                  {typeof userPublic.avgResponseMinutes === 'number' && (
+                    <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300">
+                      · <Clock className="h-3 w-3" /> Replies in ~{userPublic.avgResponseMinutes} mins
+                    </span>
+                  )}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <RoleSwitcher compact />
+            <button
+              type="button"
+              onClick={() => setShowWalletModal(true)}
+              className={`bk-control inline-flex items-center gap-1.5 border px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[40px] ${
+                isWalletEnabled
+                  ? 'bk-surface border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  : 'border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300'
+              }`}
+            >
+              <Wallet className="h-3.5 w-3.5 bk-primary-text" />
+              <span className="font-mono-tabular">
+                Wallet:{' '}
+                {isWalletEnabled
+                  ? wallet?.hideBalanceInHeader
+                    ? `•••• ${wallet?.currency || homeCountry.currency}`
+                    : formatCurrency(
+                        wallet?.balance ?? 0,
+                        wallet?.currency || homeCountry.currency,
+                        currency
+                      )
+                  : 'Off by Admin'}
+              </span>
+            </button>
+            {onViewProfile && (
+              <button
+                type="button"
+                onClick={() =>
+                  onViewProfile({
+                    userId: user.uid,
+                    displayName: userPublic?.displayName || user.displayName || 'Member',
+                    verified: userPublic?.verificationStatus === 'verified',
+                    countryCode: userPublic?.countryCode || homeCountry.code,
+                  })
+                }
+                className="bk-btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[40px]"
+              >
+                <Eye className="h-3.5 w-3.5" />
+                <span>Public Profile</span>
+              </button>
+            )}
+            {!isBuyerRole && (
+              <button
+                type="button"
+                onClick={() => setShowStoreQr(true)}
+                className="bk-control inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer min-h-[40px]"
+              >
+                <QrCode className="h-3.5 w-3.5 bk-accent-text" />
+                <span>Store QR Poster</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                void navigator.clipboard?.writeText(storefrontDirectUrl);
+                void handleCopyProfileCard();
+              }}
+              className="bk-control inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer min-h-[40px]"
+            >
+              <Copy className="h-3.5 w-3.5" />
+              <span>Copy Link</span>
+            </button>
+            <PWAInstallButton />
+            <button
+              type="button"
+              onClick={() => void signOutUser()}
+              className="bk-control inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer min-h-[40px]"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>Sign Out</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Role-Contextual 4-Column Account Scorecard + Completeness */}
+        <div className="grid grid-cols-2 gap-4 border-t border-slate-100 dark:border-slate-800 pt-5 sm:grid-cols-4">
+          {isBuyerRole ? (
+            <>
+              <div>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Escrow Purchases</p>
+                <p className="mt-1 font-mono-tabular text-xl font-bold bk-primary-text">
+                  {buyerOrdersCount}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Completed Deliveries</p>
+                <p className="mt-1 font-mono-tabular text-xl font-bold text-slate-900 dark:text-white">
+                  {completedBuyerCount}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Watchlist &amp; Followed</p>
+                <p className="mt-1 font-mono-tabular text-xl font-bold bk-accent-text">
+                  {savedListingIds.length} · {followedSellerIds.length}
+                </p>
+              </div>
+              <div>
+                <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                  <span>Account Readiness</span>
+                  <span className="font-mono-tabular font-semibold bk-primary-text">
+                    {profileCompletenessPct}%
+                  </span>
+                </div>
+                <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                  <div
+                    className="h-full rounded-full transition-all"
+                    style={{ width: `${profileCompletenessPct}%`, backgroundColor: 'var(--bk-primary)' }}
+                  />
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
+              <div>
+                <p className="text-xs text-slate-500 dark:text-slate-400">My Listings</p>
+                <p className="mt-1 font-mono-tabular text-xl font-bold text-slate-900 dark:text-white">
+                  {myListings.length}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Completed Sales</p>
+                <p className="mt-1 font-mono-tabular text-xl font-bold bk-primary-text">
+                  {userPublic?.completedSales || 0}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Seller Rating</p>
+                <p className="mt-1 font-mono-tabular text-xl font-bold text-slate-900 dark:text-white">
+                  {userPublic && userPublic.ratingCount > 0
+                    ? `${userPublic.ratingAvg.toFixed(1)} (${userPublic.ratingCount})`
+                    : 'No reviews yet'}
+                </p>
+              </div>
+              <div>
+                <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                  <span>Store Setup</span>
+                  <span className="font-mono-tabular font-semibold bk-accent-text">
+                    {profileCompletenessPct}%
+                  </span>
+                </div>
+                <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                  <div
+                    className="h-full rounded-full transition-all"
+                    style={{ width: `${profileCompletenessPct}%`, backgroundColor: 'var(--bk-accent)' }}
+                  />
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+
+        {/* Actionable Readiness Checklist when < 100% */}
+        {missingReadinessSteps.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 dark:border-slate-800 pt-4 text-xs">
+            <span className="font-semibold text-slate-700 dark:text-slate-200">
+              Complete next for higher trust:
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {missingReadinessSteps.map((step) => (
+                <button
+                  key={step.id}
+                  type="button"
+                  onClick={() => setActiveTab(step.targetTab)}
+                  className="bk-control inline-flex items-center gap-1 border border-slate-200 dark:border-slate-700 bk-inset px-2.5 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 bk-hover-primary cursor-pointer"
+                >
+                  <Plus className="h-3 w-3 bk-accent-text" />
+                  {step.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Desktop Sidebar Rail + Mobile Segmented Tabs + Content Grid */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
+        <aside className="hidden lg:block lg:col-span-3 sticky top-20 space-y-3">
+          <div className="bk-surface border border-slate-200 dark:border-slate-800 p-3 space-y-1">
+            <p className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              {isBuyerRole ? 'Buyer Account' : 'Seller & Store Account'}
+            </p>
+            {profileTabs.map((tab) => {
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`bk-control flex w-full items-center justify-between px-3.5 py-2.5 text-xs font-semibold transition-colors cursor-pointer min-h-[42px] ${
+                    active
+                      ? 'bk-btn-primary'
+                      : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <span className="truncate">{tab.label}</span>
+                  {typeof tab.count === 'number' && (
+                    <span className={`font-mono-tabular text-[11px] ${active ? 'text-white/90' : 'text-slate-400'}`}>
+                      {tab.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </aside>
+
+        {/* Mobile/Tablet Segmented Tabs */}
+        <div
+          role="tablist"
+          aria-label="Profile sections"
+          className="bk-surface lg:hidden flex items-center gap-1.5 overflow-x-auto border border-slate-200 dark:border-slate-800 p-1.5 no-scrollbar"
+        >
+          {profileTabs.map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setActiveTab(tab.id)}
+                className={`bk-control inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors min-h-[42px] ${
+                  active
+                    ? 'bk-btn-primary'
+                    : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                }`}
+              >
+                <span>{tab.label}</span>
+                {typeof tab.count === 'number' && (
+                  <span className={`font-mono-tabular text-xs ${active ? 'text-white/90' : 'text-slate-400'}`}>
+                    {tab.count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="lg:col-span-9 min-w-0 space-y-6">
+
+      {/* TAB 1: PROFILE & LOCAL ADDRESS */}
+      {activeTab === 'profile' && (
+        <form
+          onSubmit={(e) => void handleSaveProfile(e)}
+          className="bk-surface border border-slate-200 dark:border-slate-800 p-6 space-y-6"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+                Public Profile, Username, Store & Local Area
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Update your @username, register your Cash on Delivery (COD) Store, and select your state/province, city, and village in {homeCountry.name}.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={detectingGps}
+              onClick={() => void handleDetectLocalArea()}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              {detectingGps ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Navigation className="h-3.5 w-3.5 bk-accent-text" />
+              )}
+              Detect GPS Area
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div>
+              <div className="flex items-center justify-between">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  Public Display Name
+                </label>
+                <span className="font-mono-tabular text-[11px] text-slate-400">
+                  {displayName.length}/{BLUEPRINT_LIMITS.DISPLAY_NAME_MAX}
+                </span>
+              </div>
+              <input
+                type="text"
+                required
+                maxLength={BLUEPRINT_LIMITS.DISPLAY_NAME_MAX}
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+                className="mt-1.5 w-full rounded-xl border border-slate-300 dark:border-slate-700 bk-inset px-3.5 py-2 text-sm min-h-[42px]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                Public Username (@handle)
+              </label>
+              <div className="relative mt-1.5">
+                <AtSign className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
+                <input
+                  type="text"
+                  maxLength={32}
+                  value={username}
+                  onChange={(e) =>
+                    setUsername(
+                      e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_').replace(/_+/g, '_')
+                    )
+                  }
+                  placeholder="your_username"
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bk-inset pl-9 pr-3 py-2 font-mono-tabular text-sm min-h-[42px]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  Private Phone (Only visible to you)
+                </label>
+                {userPublic?.phoneVerified ? (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                    <Check className="h-3 w-3" />
+                    Verified
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={otpSending}
+                    onClick={() => void handleSendPhoneOtp()}
+                    className="text-[11px] font-semibold bk-primary-text hover:underline cursor-pointer"
+                  >
+                    {otpSending ? 'Sending...' : 'Verify OTP'}
+                  </button>
+                )}
+              </div>
+              <input
+                type="tel"
+                maxLength={BLUEPRINT_LIMITS.PHONE_MAX}
+                value={phone}
+                onChange={(e) => {
+                  setPhone(e.target.value);
+                  setOtpChallengeToken(null);
+                  setOtpPreviewHint(null);
+                }}
+                placeholder="+92 300 0000000"
+                className="mt-1.5 w-full rounded-xl border border-slate-300 dark:border-slate-700 bk-inset px-3.5 py-2 text-sm min-h-[42px]"
+              />
+              {otpChallengeToken && (
+                <div className="mt-2 space-y-1.5 rounded-xl border bk-primary-soft p-2.5">
+                  <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300">
+                    <span>Enter 6-digit OTP</span>
+                    {otpPreviewHint && (
+                      <span className="font-mono-tabular font-bold bk-primary-text">
+                        Code: {otpPreviewHint}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      maxLength={6}
+                      value={otpCodeInput}
+                      onChange={(e) => setOtpCodeInput(e.target.value.replace(/[^0-9]/g, ''))}
+                      placeholder="123456"
+                      className="bk-surface w-full rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 font-mono-tabular text-xs"
+                    />
+                    <button
+                      type="button"
+                      disabled={otpVerifying}
+                      onClick={() => void handleVerifyPhoneOtp()}
+                      className="bk-btn-primary px-3 py-1.5 text-xs font-semibold shrink-0 cursor-pointer"
+                    >
+                      {otpVerifying ? '...' : 'Confirm'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Seller Store (COD) Registration Box — Shown ONLY in Seller Mode */}
+          {!isBuyerRole ? (
+            <div className="bk-inset space-y-4 rounded-xl border border-slate-200 dark:border-slate-800 p-4">
+              <ToggleSwitch
+                checked={hasStore}
+                onChange={() => setHasStore((v) => !v)}
+                label="Register Seller Store (Cash on Delivery Products)"
+                description="Separate your business/retail Store (with COD shipping) from your personal used/new Classified Ads"
+                icon={<Store className="h-4 w-4 bk-accent-text" />}
+              />
+
+              {hasStore && (
+                <div className="grid grid-cols-1 gap-4 border-t border-slate-200 dark:border-slate-800 pt-4 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      Store Name
+                    </label>
+                    <input
+                      type="text"
+                      required={hasStore}
+                      maxLength={BLUEPRINT_LIMITS.STORE_NAME_MAX}
+                      value={storeName}
+                      onChange={(e) => setStoreName(e.target.value)}
+                      placeholder={`e.g. ${activeCity.name} Super Store`}
+                      className="bk-surface mt-1.5 w-full rounded-xl border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-sm min-h-[42px]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      Store Tagline & Delivery Policy
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={BLUEPRINT_LIMITS.STORE_TAGLINE_MAX}
+                      value={storeTagline}
+                      onChange={(e) => setStoreTagline(e.target.value)}
+                      placeholder="Cash on Delivery nationwide · 7-day check warranty"
+                      className="bk-surface mt-1.5 w-full rounded-xl border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-sm min-h-[42px]"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <ToggleSwitch
+                      checked={storeCodEnabled}
+                      onChange={() => setStoreCodEnabled((v) => !v)}
+                      label="Cash on Delivery (COD) Active for Store Products"
+                      description="Buyers can order your store products and pay cash on delivery"
+                      icon={<Truck className="h-4 w-4 bk-primary-text" />}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      Local City Delivery Fee ({currency})
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100000}
+                      step="any"
+                      value={localDeliveryFee}
+                      onChange={(e) => setLocalDeliveryFee(e.target.value)}
+                      placeholder="0 (Free local delivery)"
+                      className="bk-surface mt-1.5 w-full rounded-xl border border-slate-300 dark:border-slate-700 px-3.5 py-2 font-mono-tabular text-sm min-h-[42px]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      Nationwide Delivery Fee ({currency})
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100000}
+                      step="any"
+                      value={nationalDeliveryFee}
+                      onChange={(e) => setNationalDeliveryFee(e.target.value)}
+                      placeholder="e.g. 5"
+                      className="bk-surface mt-1.5 w-full rounded-xl border border-slate-300 dark:border-slate-700 px-3.5 py-2 font-mono-tabular text-sm min-h-[42px]"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="bk-inset flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 p-4">
+              <div>
+                <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                  Selling items or running a Cash on Delivery Store?
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Switch to Seller Mode to configure store name, COD delivery fees, and QR posters.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setWorkspaceRole('seller')}
+                className="bk-btn-accent px-3.5 py-2 text-xs font-semibold cursor-pointer shrink-0 min-h-[40px]"
+              >
+                Switch to Seller Mode
+              </button>
+            </div>
+          )}
+
+          <div>
+            <div className="flex items-center justify-between">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                Public Profile Bio
+              </label>
+              <span className="font-mono-tabular text-[11px] text-slate-400">
+                {bio.length}/{BLUEPRINT_LIMITS.BIO_MAX}
+              </span>
+            </div>
+            <textarea
+              rows={3}
+              maxLength={BLUEPRINT_LIMITS.BIO_MAX}
+              value={bio}
+              onChange={(e) => setBio(e.target.value)}
+              placeholder="Tell local buyers what you sell, meetup spots, or store hours..."
+              className="mt-1.5 w-full rounded-xl border border-slate-300 dark:border-slate-700 bk-inset px-3.5 py-2 text-sm"
+            />
+          </div>
+
+          <div className="space-y-2">
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+              Public Profile Photo / Store Avatar
+            </label>
+            <div className="flex flex-wrap items-center gap-3">
+              {activeAvatarSrc ? (
+                <img
+                  src={activeAvatarSrc}
+                  alt={displayName || 'Avatar preview'}
+                  referrerPolicy="no-referrer"
+                  className="h-12 w-12 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                />
+              ) : (
+                <div
+                  className="flex h-12 w-12 items-center justify-center rounded-xl text-sm font-bold text-white shrink-0"
+                  style={{ backgroundColor: 'var(--bk-primary)' }}
+                >
+                  {(displayName || 'B')[0]}
+                </div>
+              )}
+              <label className="bk-control inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 bk-inset px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 bk-hover-primary cursor-pointer min-h-[40px]">
+                {uploadingAvatar ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Camera className="h-3.5 w-3.5 bk-accent-text" />
+                )}
+                <span>{uploadingAvatar ? 'Uploading...' : 'Upload Photo'}</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  disabled={uploadingAvatar}
+                  onChange={(e) => void handleAvatarUpload(e)}
+                  className="hidden"
+                />
+              </label>
+              <input
+                type="url"
+                maxLength={500}
+                value={avatarUrl}
+                onChange={(e) => setAvatarUrl(e.target.value)}
+                placeholder="Or paste photo URL (https://...)"
+                className="bk-control min-w-[200px] flex-1 border border-slate-300 dark:border-slate-700 bk-inset px-3.5 py-2 text-sm min-h-[40px]"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+              Private Pickup / Delivery Street Address (Only visible to you)
+            </label>
+            <input
+              type="text"
+              maxLength={BLUEPRINT_LIMITS.ADDRESS_MAX}
+              value={address}
+              onChange={(e) => setAddress(e.target.value)}
+              placeholder="Optional landmark or safe meetup hub"
+              className="mt-1.5 w-full rounded-xl border border-slate-300 dark:border-slate-700 bk-inset px-3.5 py-2 text-sm"
+            />
+          </div>
+
+          <CascadingLocationSelector
+            mode="form"
+            countryCode={homeCountry.code}
+            lockCountry
+            title={`Country & Local Market: ${homeCountry.name} (${homeCountry.code})`}
+            stateName={stateName}
+            cityName={city}
+            villageName={village}
+            onChangeState={(nextS) => setStateName(nextS)}
+            onChangeCity={(nextC) => setCity(nextC)}
+            onChangeVillage={(nextV) => setVillage(nextV)}
+            onPickQuickMatch={(match) => {
+              const targetState =
+                homeCountry.states.find((s) => s.name === match.stateName) ||
+                homeCountry.states[0];
+              setStateName(targetState.name);
+              setCity(match.cityName !== 'ALL' ? match.cityName : targetState.cities[0]?.name || '');
+              setVillage(
+                match.villageName !== 'ALL'
+                  ? match.villageName
+                  : targetState.cities[0]?.villages[0]?.name || ''
+              );
+            }}
+            showIslandField
+            islandName={island}
+            onChangeIsland={setIsland}
+          />
+
+          <button
+            type="submit"
+            disabled={saving}
+            className="bk-btn-primary inline-flex items-center gap-2 px-6 py-2.5 text-sm font-semibold disabled:opacity-60 cursor-pointer min-h-[44px]"
+          >
+            {saving && <Loader2 className="h-4 w-4 animate-spin" />}
+            <span>Save &amp; Sync Profile</span>
+          </button>
+        </form>
+      )}
+
+      {/* TAB 2: MY STORE (COD) & CLASSIFIED ADS MANAGER (Seller) / WATCHLIST & PINNED (Buyer) */}
+      {activeTab === 'storefront' && (
+        <div className="space-y-8">
+          {!isBuyerRole && (
+          <section className="bk-surface border border-slate-200 dark:border-slate-800 p-6 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="inline-flex items-center gap-2 font-display text-lg font-semibold text-slate-900 dark:text-white">
+                  <Package className="h-5 w-5 bk-primary-text" />
+                  My Store Products (COD) &amp; Classified Ads ({filteredMyListings.length})
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Manage your Store inventory (Cash on Delivery) separately from your Used &amp; New Classified Ads.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={myListingFilter}
+                  onChange={(e) => setMyListingFilter(e.target.value as ListingStatus | 'all')}
+                  aria-label="Filter my listings"
+                  className="bk-inset rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-medium cursor-pointer min-h-[40px]"
+                >
+                  <option value="all">All Statuses</option>
+                  <option value="active">Active Live</option>
+                  <option value="pending_verification">Pending Review</option>
+                  <option value="sold">Sold</option>
+                  <option value="archived">Archived</option>
+                  <option value="rejected">Rejected</option>
+                </select>
+                {onOpenSell && (
+                  <>
+                    {storefrontCodAllowed && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenSell('store_product')}
+                        className="bk-btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold cursor-pointer min-h-[40px]"
+                      >
+                        <Store className="h-3.5 w-3.5" />
+                        Add Store Product (COD)
+                      </button>
+                    )}
+                    {classifiedsAllowed && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenSell('classified_ad')}
+                        className="bk-btn-accent inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold cursor-pointer min-h-[40px]"
+                      >
+                        <Plus className="h-4 w-4" />
+                        Post Used/New Ad
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* Plan Quota Summary Banner */}
+            <div className="bk-inset flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 px-4 py-3 text-xs">
+              <div className="flex flex-wrap items-center gap-4">
+                <span className="font-semibold text-slate-900 dark:text-white">
+                  Plan: {effectivePlan.name}
+                </span>
+                <span className="font-mono-tabular text-slate-600 dark:text-slate-300">
+                  Ads Posts: {usageQuota.activeAdPosts} /{' '}
+                  {usageQuota.maxAdPosts < 0 ? 'Unlimited' : usageQuota.maxAdPosts}
+                </span>
+                <span className="font-mono-tabular text-slate-600 dark:text-slate-300">
+                  COD Store Products: {usageQuota.activeStoreProducts} /{' '}
+                  {usageQuota.maxStoreProducts < 0 ? 'Unlimited' : usageQuota.maxStoreProducts}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveTab('trust')}
+                className="font-semibold bk-primary-text hover:underline cursor-pointer"
+              >
+                Manage Plan &amp; Quotas →
+              </button>
+            </div>
+
+            {/* Mode Switcher: All | Store Products (COD) | Ads Posts */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  { id: 'all' as const, label: 'All Items' },
+                  { id: 'store_product' as const, label: 'Store Products (COD)' },
+                  { id: 'classified_ad' as const, label: 'Ads Posts (Used & New)' },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setMyModeFilter(opt.id)}
+                    className={`bk-control px-3.5 py-1.5 text-xs font-semibold cursor-pointer transition-colors min-h-[38px] ${
+                      myModeFilter === opt.id
+                        ? 'bk-btn-primary'
+                        : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              {!userPublic?.hasStore && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('profile')}
+                  className="text-xs font-semibold bk-accent-text hover:underline cursor-pointer"
+                >
+                  Open a COD Seller Store in Profile Setup →
+                </button>
+              )}
+            </div>
+
+            {filteredMyListings.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+                No listings found under this filter.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {filteredMyListings.map((item) => {
+                  const menuOpen = openListingMenuId === item.id;
+                  const isStore = item.listingMode === 'store_product';
+                  return (
+                    <div
+                      key={item.id}
+                      className="bk-inset flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 dark:border-slate-800 p-4"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <p className="font-mono-tabular text-xs text-slate-500 dark:text-slate-400">
+                          {isStore
+                            ? `Store Product${item.codAvailable ? ' · COD' : ''}${
+                                item.stockQty ? ` · ${item.stockQty} stock` : ''
+                              }`
+                            : 'Classified Ad'}
+                          {' · '}
+                          {item.status.replace('_', ' ')} · {item.category} · {item.city} · {item.viewsCount} views
+                        </p>
+                        <h3 className="truncate font-display text-sm sm:text-base font-semibold text-slate-900 dark:text-white">
+                          {item.title}
+                        </h3>
+                      </div>
+
+                      <div className="flex items-center gap-3">
+                        <span className="font-mono-tabular text-sm font-bold text-slate-900 dark:text-white">
+                          {formatCurrency(item.price, item.currency, currency)}
+                        </span>
+
+                        <div data-profile-menu={item.id} className="relative">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOpenListingMenuId((cur) => (cur === item.id ? null : item.id))
+                            }
+                            aria-label="Manage listing"
+                            className="bk-surface inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer"
+                          >
+                            <MoreVertical className="h-4 w-4" />
+                          </button>
+
+                          {menuOpen && (
+                            <div
+                              role="menu"
+                              className="bk-surface absolute right-0 top-11 z-30 w-48 border border-slate-200 dark:border-slate-700 p-1.5 shadow-xl"
+                            >
+                              {onSelectListing && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onSelectListing(item);
+                                    setOpenListingMenuId(null);
+                                  }}
+                                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                >
+                                  <ExternalLink className="h-3.5 w-3.5" />
+                                  Open Listing
+                                </button>
+                              )}
+                              {onOpenCreateAd &&
+                                (selfServeAdsEnabled || isAdmin) &&
+                                item.status === 'active' && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onOpenCreateAd(item);
+                                    setOpenListingMenuId(null);
+                                  }}
+                                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium bk-primary-text hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                >
+                                  <Megaphone className="h-3.5 w-3.5" />
+                                  Boost / Promote Ad
+                                </button>
+                              )}
+                              {item.status === 'active' && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleUpdateMyListingStatus(item, 'sold')}
+                                    className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium bk-primary-text hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                  >
+                                    <CheckCircle2 className="h-3.5 w-3.5" />
+                                    Mark as Sold
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleUpdateMyListingStatus(item, 'archived')}
+                                    className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                  >
+                                    <Archive className="h-3.5 w-3.5" />
+                                    Archive Listing
+                                  </button>
+                                </>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteMyListing(item.id)}
+                                className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                Delete Listing
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+          )}
+
+          {/* Saved Watchlist & Pinned Areas */}
+          <div className={`grid grid-cols-1 gap-6 ${pinsEnabled ? 'md:grid-cols-2' : ''}`}>
+            <section className="bk-surface border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+              <h3 className="inline-flex items-center gap-2 font-display text-base font-semibold text-slate-900 dark:text-white">
+                <Bookmark className="h-4 w-4 bk-accent-text" />
+                Saved Watchlist ({savedListings.length})
+              </h3>
+              {savedListings.length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Bookmark any listing while browsing to save it across your synced devices.
+                </p>
+              ) : (
+                <div className="space-y-2.5">
+                  {savedListings.map((item) => (
+                    <div
+                      key={item.id}
+                      className="bk-inset flex items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 px-3.5 py-2.5"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onSelectListing?.(item)}
+                        className="min-w-0 flex-1 text-left cursor-pointer"
+                      >
+                        <p className="truncate text-xs font-semibold text-slate-900 dark:text-white">
+                          {item.title}
+                        </p>
+                        <p className="font-mono-tabular text-[11px] bk-primary-text">
+                          {formatCurrency(item.price, item.currency, currency)} · {item.city}
+                        </p>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void toggleSaveListing(item.id)}
+                        className="text-xs font-medium text-slate-400 hover:text-red-500 cursor-pointer"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {pinsEnabled && (
+              <section className="bk-surface border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+                <h3 className="inline-flex items-center gap-2 font-display text-base font-semibold text-slate-900 dark:text-white">
+                  <Pin className="h-4 w-4 bk-accent-text" />
+                  Pinned Area Filters ({pinnedFilters.length})
+                </h3>
+                {pinnedFilters.length === 0 ? (
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Pin areas from the marketplace toolbar to jump straight back into neighborhood feeds.
+                  </p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {pinnedFilters.map((preset) => (
+                      <div
+                        key={preset.id}
+                        className="bk-inset flex items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 px-3.5 py-2.5"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onApplyPinnedFilter?.(preset)}
+                          className="flex min-w-0 flex-1 items-center gap-2 text-left cursor-pointer"
+                        >
+                          <MapPin className="h-3.5 w-3.5 bk-accent-text shrink-0" />
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-semibold text-slate-900 dark:text-white">
+                              {preset.label}
+                            </p>
+                            <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                              {preset.vertical.replace('_', ' ')}
+                            </p>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => togglePinFilter(preset)}
+                          aria-label={`Unpin ${preset.label}`}
+                          className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                        >
+                          <PinOff className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
+          </div>
+
+          {/* Sponsored Campaigns (Seller Only) & Followed Sellers */}
+          <div className={`grid grid-cols-1 gap-6 ${!isBuyerRole && (selfServeAdsEnabled || isAdmin || myAds.length > 0) ? 'md:grid-cols-2' : ''}`}>
+            {!isBuyerRole && (selfServeAdsEnabled || isAdmin || myAds.length > 0) && (
+            <section className="bk-surface border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="inline-flex items-center gap-2 font-display text-base font-semibold text-slate-900 dark:text-white">
+                  <Megaphone className="h-4 w-4 bk-accent-text" />
+                  My Promoted Ads ({myAds.length})
+                </h3>
+                {onOpenCreateAd && (selfServeAdsEnabled || isAdmin) && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenCreateAd()}
+                    className="bk-btn-primary inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                  >
+                    <Plus className="h-3 w-3" />
+                    Promote
+                  </button>
+                )}
+              </div>
+              {myAds.length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Launch a sponsored highlight to pin your storefront listings to top category feeds.
+                </p>
+              ) : (
+                <div className="space-y-2.5">
+                  {myAds.map((ad) => {
+                    const stats = adMetrics[ad.id] || { impressions: 0, clicks: 0 };
+                    const ctr =
+                      stats.impressions > 0
+                        ? ((stats.clicks / stats.impressions) * 100).toFixed(1)
+                        : '0.0';
+                    return (
+                      <div
+                        key={ad.id}
+                        className="bk-inset flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 px-3.5 py-2.5"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs font-semibold text-slate-900 dark:text-white">
+                            {ad.title}
+                          </p>
+                          <p className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                            {ad.status.replace('_', ' ')} · {stats.impressions} views · {stats.clicks} clicks ({ctr}% CTR)
+                            {ad.promoBadge ? ` · ${ad.promoBadge}` : ''}
+                          </p>
+                          {ad.moderationNote && (
+                            <p className="mt-0.5 truncate text-[11px] text-amber-700 dark:text-amber-300">
+                              Note: {ad.moderationNote}
+                            </p>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2.5 shrink-0">
+                          {onPreviewAd && (
+                            <button
+                              type="button"
+                              onClick={() => onPreviewAd(ad)}
+                              className="text-xs font-medium text-slate-600 dark:text-slate-300 hover:underline cursor-pointer"
+                            >
+                              Preview
+                            </button>
+                          )}
+                          {onOpenCreateAd && (selfServeAdsEnabled || isAdmin) && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => onOpenCreateAd(undefined, undefined, ad)}
+                                className="text-xs font-medium text-slate-600 dark:text-slate-300 hover:underline cursor-pointer"
+                              >
+                                Clone
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onOpenCreateAd(undefined, ad)}
+                                className="text-xs font-semibold bk-primary-text hover:underline cursor-pointer"
+                              >
+                                Edit
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+            )}
+
+            <section className="bk-surface border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+              <h3 className="inline-flex items-center gap-2 font-display text-base font-semibold text-slate-900 dark:text-white">
+                <UserCheck className="h-4 w-4 bk-primary-text" />
+                Followed Sellers ({followedSellerIds.length})
+              </h3>
+              {followedSellerIds.length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Follow trusted sellers on any ad detail page to inspect their storefront anytime.
+                </p>
+              ) : (
+                <div className="space-y-2.5">
+                  {followedSellerIds.map((sid) => {
+                    const match = listings.find((l) => l.sellerId === sid);
+                    const label = match?.sellerName || sid.slice(0, 14);
+                    return (
+                      <div
+                        key={sid}
+                        className="bk-inset flex items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 px-3.5 py-2.5"
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onViewProfile?.({
+                              userId: sid,
+                              displayName: label,
+                              verified: match?.sellerVerified,
+                              countryCode: match?.countryCode,
+                            })
+                          }
+                          className="text-xs font-semibold text-slate-800 dark:text-slate-100 hover:underline cursor-pointer"
+                        >
+                          {label}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => toggleFollowSeller(sid, label)}
+                          className="text-xs font-medium text-slate-400 hover:text-red-500 cursor-pointer"
+                        >
+                          Unfollow
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: PREFERENCES, LOCALIZATION, RADIUS SLIDER & ALERT SWITCHES */}
+      {activeTab === 'preferences' && (
+        <div className="bk-surface border border-slate-200 dark:border-slate-800 p-6 space-y-6">
+          <div>
+            <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+              Display, Currency, Radius &amp; Notification Preferences
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              All changes sync automatically with your Bikay profile across desktop, iPad, and mobile.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                <Globe className="h-3.5 w-3.5 bk-primary-text" />
+                Preferred Language ({LANGUAGES.length} supported)
+              </label>
+              <select
+                value={language}
+                onChange={(e) => void setLanguage(e.target.value as LanguageCode)}
+                className="bk-inset w-full rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2.5 text-sm min-h-[44px]"
+              >
+                {LANGUAGES.map((l) => (
+                  <option key={l.code} value={l.code}>
+                    {l.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {currencyEnabled && (
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  Preferred Display Currency ({CURRENCIES.length} supported)
+                </label>
+                <select
+                  value={currency}
+                  onChange={(e) => void setCurrency(e.target.value as CurrencyCode)}
+                  className="bk-inset w-full rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2.5 font-mono-tabular text-sm min-h-[44px]"
+                >
+                  {CURRENCIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+
+          <div className="bk-inset rounded-xl border border-slate-200 dark:border-slate-800 p-4">
+            <div className="flex items-center justify-between text-xs">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100">
+                <SlidersHorizontal className="h-3.5 w-3.5 bk-accent-text" />
+                Default Local Search Radius
+              </span>
+              <span className="font-mono-tabular font-semibold bk-primary-text">
+                {radiusKm >= 2500 ? 'Countrywide' : `${radiusKm} km`}
+              </span>
+            </div>
+            <input
+              type="range"
+              min={15}
+              max={2500}
+              step={25}
+              value={radiusKm}
+              onChange={(e) => setRadiusKm(Number(e.target.value))}
+              aria-label="Default search radius"
+              style={{ accentColor: 'var(--bk-primary)' }}
+              className="mt-2.5 h-1.5 w-full cursor-pointer"
+            />
+          </div>
+
+          <div className="space-y-3">
+            {darkModeEnabled && (
+              <ToggleSwitch
+                checked={darkMode}
+                onChange={() => void toggleDarkMode()}
+                label="Dark Mode Appearance"
+                description={darkMode ? 'Night surface active across devices' : 'Light surface active'}
+                icon={darkMode ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
+              />
+            )}
+            <ToggleSwitch
+              checked={Boolean(userPrivate?.pushEnabled)}
+              onChange={() => void handleTogglePush()}
+              label="Real-Time Browser Push Notifications"
+              description="Instant alerts for chat messages, escrow handovers & listing approvals"
+              icon={<Bell className="h-4 w-4 bk-accent-text" />}
+            />
+            <ToggleSwitch
+              checked={emailAlerts}
+              onChange={() => void handleToggleEmailAlerts()}
+              label="Email Transaction Summaries"
+              description="Receive escrow receipts and verification decisions by email"
+              icon={<ShieldCheck className="h-4 w-4 bk-primary-text" />}
+            />
+            {adsDisplayEnabled && (
+              <ToggleSwitch
+                checked={showAds}
+                onChange={toggleShowAds}
+                label="Sponsored Marketplace Highlights"
+                description="Show promoted local listings and verified partner spotlights"
+                icon={<Megaphone className="h-4 w-4 bk-accent-text" />}
+              />
+            )}
+            <ToggleSwitch
+              checked={dataSaverMode}
+              onChange={() => void toggleDataSaverMode()}
+              label="Data Saver Mode"
+              description="Use lightweight thumbnails to save mobile data on slower connections"
+              icon={<Wifi className="h-4 w-4 bk-primary-text" />}
+            />
+          </div>
+
+          <div className="bk-inset border border-slate-200 dark:border-slate-800 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-white">
+                Install Bikay App on Phone, iPad, Mac or Desktop
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Add Bikay directly to your home screen or desktop dock for full-screen launch and offline access.
+              </p>
+            </div>
+            <div className="shrink-0">
+              <PWAInstallButton />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: VERIFICATION TICKS, MEMBERSHIP PLANS & REVIEWS */}
+      {activeTab === 'trust' && (
+        <div className="space-y-6">
+          {/* Membership Plan & Usage Quotas — Seller Mode Only */}
+          {!isBuyerRole && (
+          <section className="bk-surface border border-slate-200 dark:border-slate-800 p-6 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+                  Membership Plan &amp; Posting Quotas
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Classified Ads Post limits and COD Storefront inventory limits adjust automatically with your membership tier.
+                </p>
+              </div>
+              <span
+                className="bk-control inline-flex items-center gap-1.5 border px-3 py-1.5 font-mono-tabular text-xs font-bold"
+                style={{ borderColor: effectivePlan.badgeColor, color: effectivePlan.badgeColor }}
+              >
+                Active Tier: {effectivePlan.name}
+              </span>
+            </div>
+
+            {/* Live Usage Meters */}
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-4 space-y-2">
+                <div className="flex items-center justify-between text-xs font-semibold">
+                  <span className="text-slate-700 dark:text-slate-200">
+                    Classified Ads Posts Used
+                  </span>
+                  <span className="font-mono-tabular bk-primary-text">
+                    {usageQuota.activeAdPosts} /{' '}
+                    {usageQuota.maxAdPosts < 0 ? 'Unlimited' : usageQuota.maxAdPosts}
+                  </span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                  <div
+                    className="h-full rounded-full transition-all"
+                    style={{
+                      backgroundColor: 'var(--bk-accent)',
+                      width: `${
+                        usageQuota.maxAdPosts <= 0
+                          ? 25
+                          : Math.min(100, Math.round((usageQuota.activeAdPosts / usageQuota.maxAdPosts) * 100))
+                      }%`,
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-4 space-y-2">
+                <div className="flex items-center justify-between text-xs font-semibold">
+                  <span className="text-slate-700 dark:text-slate-200">
+                    COD Storefront Products Used
+                  </span>
+                  <span className="font-mono-tabular bk-primary-text">
+                    {usageQuota.activeStoreProducts} /{' '}
+                    {usageQuota.maxStoreProducts < 0 ? 'Unlimited' : usageQuota.maxStoreProducts}
+                  </span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                  <div
+                    className="h-full rounded-full transition-all"
+                    style={{
+                      backgroundColor: 'var(--bk-primary)',
+                      width: `${
+                        usageQuota.maxStoreProducts <= 0
+                          ? 15
+                          : Math.min(
+                              100,
+                              Math.round((usageQuota.activeStoreProducts / usageQuota.maxStoreProducts) * 100)
+                            )
+                      }%`,
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Subscription Tier Cards */}
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              {subscriptionPlans.map((plan) => {
+                const isCurrent = effectivePlan.id === plan.id;
+                const includedTick = plan.grantedTickId
+                  ? tickDefinitions.find((t) => t.id === plan.grantedTickId)
+                  : undefined;
+                const pendingPlanReq = verificationRequests.some(
+                  (r) =>
+                    r.userId === user.uid &&
+                    r.requestKind === 'subscription_upgrade' &&
+                    r.requestedPlanId === plan.id &&
+                    r.status === 'pending'
+                );
+                return (
+                  <div
+                    key={plan.id}
+                    className={`flex flex-col justify-between rounded-xl border p-4 space-y-4 ${
+                      isCurrent
+                        ? 'bk-active-primary'
+                        : 'border-slate-200 dark:border-slate-800 bk-inset'
+                    }`}
+                  >
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                          {plan.name}
+                        </h3>
+                        {includedTick && (
+                          <span title={`Includes ${includedTick.label}`}>
+                            {renderTickIcon(includedTick.iconName, 'h-4 w-4', includedTick.colorHex)}
+                          </span>
+                        )}
+                      </div>
+                      <p className="font-mono-tabular text-xl font-bold text-slate-900 dark:text-white">
+                        {plan.monthlyPriceUsd === 0 ? 'Free' : `$${plan.monthlyPriceUsd}`}
+                        {plan.monthlyPriceUsd > 0 && (
+                          <span className="text-xs font-normal text-slate-500"> / mo</span>
+                        )}
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {plan.tagline}
+                      </p>
+                      <ul className="space-y-1 pt-1 text-[11px] text-slate-700 dark:text-slate-300">
+                        <li>
+                          • {plan.maxAdPosts < 0 ? 'Unlimited' : plan.maxAdPosts} Ads Posts
+                        </li>
+                        <li>
+                          • {plan.maxStoreProducts < 0 ? 'Unlimited' : plan.maxStoreProducts.toLocaleString()} Store Products (COD)
+                        </li>
+                        {plan.features.slice(0, 2).map((feat, idx) => (
+                          <li key={idx}>• {feat}</li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={
+                        isCurrent ||
+                        pendingPlanReq ||
+                        requestingPlanId === plan.id ||
+                        (plan.id !== 'free' && !subscriptionUpgradesAllowed)
+                      }
+                      onClick={() => void handleRequestPlanChange(plan)}
+                      className={`bk-control w-full py-2 text-xs font-semibold cursor-pointer transition-colors disabled:opacity-60 min-h-[38px] ${
+                        isCurrent
+                          ? 'bk-btn-primary'
+                          : 'border border-slate-300 dark:border-slate-700 bk-surface text-slate-800 dark:text-slate-100 bk-hover-primary'
+                      }`}
+                    >
+                      {isCurrent
+                        ? 'Current Active Plan'
+                        : pendingPlanReq
+                        ? 'Upgrade Pending Review'
+                        : requestingPlanId === plan.id
+                        ? 'Submitting...'
+                        : plan.id === 'free'
+                        ? 'Switch to Free'
+                        : !subscriptionUpgradesAllowed
+                        ? 'Paused in Area'
+                        : `Request ${plan.name}`}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+          )}
+
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+            {/* Multi-Tick Verification Application Card */}
+            <div className="bk-surface border border-slate-200 dark:border-slate-800 p-6 space-y-4 lg:col-span-6">
+              <div className="flex items-center justify-between">
+                <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+                  {isBuyerRole ? 'Buyer Identity & Trust Ticks' : 'Verification Ticks & Badges'}
+                </h2>
+                <span className="font-mono-tabular text-xs font-semibold bk-primary-text">
+                  {grantedTickSet.size} earned
+                </span>
+              </div>
+
+              {/* Graduated Trust Tier Readiness — Seller Mode Only */}
+              {!isBuyerRole && (
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between text-xs font-semibold">
+                  <span className="text-slate-800 dark:text-slate-100">
+                    Top Seller &amp; Gold Store Readiness
+                  </span>
+                  <span className="font-mono-tabular bk-primary-text">
+                    {(userPublic?.completedSales || 0) >= 3 && (userPublic?.ratingAvg || 0) >= 4.5
+                      ? 'Qualified'
+                      : 'In Progress'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300">
+                      <span>Completed Sales</span>
+                      <span className="font-mono-tabular font-semibold">
+                        {Math.min(3, userPublic?.completedSales || 0)} / 3
+                      </span>
+                    </div>
+                    <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                      <div
+                        className="h-full rounded-full transition-all"
+                        style={{
+                          backgroundColor: 'var(--bk-primary)',
+                          width: `${Math.min(100, Math.round(((userPublic?.completedSales || 0) / 3) * 100))}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300">
+                      <span>Average Rating</span>
+                      <span className="font-mono-tabular font-semibold">
+                        {(userPublic?.ratingAvg || 0).toFixed(1)} / 4.5
+                      </span>
+                    </div>
+                    <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                      <div
+                        className="h-full rounded-full transition-all"
+                        style={{
+                          backgroundColor: 'var(--bk-accent)',
+                          width: `${Math.min(100, Math.round(((userPublic?.ratingAvg || 0) / 4.5) * 100))}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+              )}
+
+              {/* Earned Ticks */}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-3.5 space-y-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Your Active Ticks &amp; Official Roles
+                </p>
+                {grantedTickSet.size > 0 || userPublic?.teamRoleTitle ? (
+                  <VerificationTicksBadge
+                    grantedTicks={userPublic?.grantedTicks}
+                    legacyVerified={userPublic?.verificationStatus === 'verified'}
+                    teamRoleTitle={userPublic?.teamRoleTitle}
+                    subscriptionTier={userPublic?.subscriptionTier}
+                    showLabels
+                    maxVisible={12}
+                  />
+                ) : (
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    No ticks earned yet. Select a verification tick below to apply.
+                  </p>
+                )}
+              </div>
+
+              {/* Available User-Applicable Ticks Grid */}
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {userApplicableTicks
+                  .filter((tick) =>
+                    isBuyerRole ? tick.id === 'identity_tick' || tick.id === 'buyer_tick' : true
+                  )
+                  .map((tick) => {
+                  const hasTick = grantedTickSet.has(tick.id);
+                  const isPendingTick = verificationRequests.some(
+                    (r) =>
+                      r.userId === user.uid &&
+                      r.status === 'pending' &&
+                      (r.tickType || 'identity_tick') === tick.id &&
+                      r.requestKind !== 'subscription_upgrade'
+                  );
+                  const isSelected = selectedTickType === tick.id;
+                  return (
+                    <button
+                      key={tick.id}
+                      type="button"
+                      disabled={hasTick}
+                      onClick={() => setSelectedTickType(tick.id)}
+                      className={`bk-control flex items-start gap-2.5 border p-3 text-left transition-colors cursor-pointer disabled:opacity-75 ${
+                        isSelected && !hasTick
+                          ? 'bk-active-primary'
+                          : 'border-slate-200 dark:border-slate-800 bk-inset'
+                      }`}
+                    >
+                      <span className="mt-0.5 shrink-0">
+                        {renderTickIcon(tick.iconName, 'h-4 w-4', tick.colorHex)}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="truncate text-xs font-semibold text-slate-900 dark:text-white">
+                            {tick.shortLabel}
+                          </span>
+                          <span className="font-mono-tabular text-[10px] font-semibold bk-primary-text">
+                            {hasTick ? 'Granted' : isPendingTick ? 'Pending' : 'Apply'}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 line-clamp-2 text-[11px] text-slate-500 dark:text-slate-400">
+                          {tick.description}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {!tickApplicationsAllowed ? (
+                <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/60 dark:bg-amber-950/20 p-3 text-xs text-amber-800 dark:text-amber-300">
+                  New tick applications are currently paused by marketplace governance in your region.
+                </div>
+              ) : (
+                <form onSubmit={(e) => void handleSubmitVerification(e)} className="space-y-3 border-t border-slate-100 dark:border-slate-800 pt-3">
+                  {myVerificationReq?.reviewNote && myVerificationReq.status === 'rejected' && (
+                    <p className="rounded-xl border border-red-200 dark:border-red-900/50 bg-red-50/60 dark:bg-red-950/20 p-3 text-xs text-red-700 dark:text-red-300">
+                      Previous note: {myVerificationReq.reviewNote}
+                    </p>
+                  )}
+                  <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    Applying for:{' '}
+                    <span className="bk-primary-text">
+                      {tickDefinitions.find((t) => t.id === selectedTickType)?.label || selectedTickType}
+                    </span>
+                  </p>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <select
+                      value={docType}
+                      onChange={(e) =>
+                        setDocType(e.target.value as 'national_id' | 'passport' | 'driver_license')
+                      }
+                      className="bk-control w-full border border-slate-300 dark:border-slate-700 bk-inset px-3 py-2 text-xs"
+                    >
+                      <option value="national_id">National ID</option>
+                      <option value="passport">Passport</option>
+                      <option value="driver_license">Driver&apos;s License</option>
+                    </select>
+                    <input
+                      type="text"
+                      required
+                      maxLength={4}
+                      minLength={4}
+                      value={docLast4}
+                      onChange={(e) => setDocLast4(e.target.value)}
+                      placeholder="ID Last 4 chars (e.g. 4821)"
+                      className="bk-control w-full border border-slate-300 dark:border-slate-700 bk-inset px-3 py-2 font-mono-tabular text-xs"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={verifying || grantedTickSet.has(selectedTickType)}
+                    className="bk-btn-accent w-full py-2.5 text-xs font-semibold disabled:opacity-50 cursor-pointer min-h-[40px]"
+                  >
+                    {verifying
+                      ? 'Submitting...'
+                      : grantedTickSet.has(selectedTickType)
+                      ? 'Tick Already Granted'
+                      : 'Submit Tick Verification Request'}
+                  </button>
+                </form>
+              )}
+
+              {/* KYC & Plan Request Timeline */}
+              {myVerificationRequests.length > 0 && (
+                <div className="border-t border-slate-100 dark:border-slate-800 pt-3 space-y-2">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                    Verification &amp; Plan History ({myVerificationRequests.length})
+                  </p>
+                  <div className="space-y-1.5">
+                    {myVerificationRequests.slice(0, 4).map((req) => (
+                      <div
+                        key={req.id}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-800 bk-inset px-3 py-2 text-[11px]"
+                      >
+                        <span className="truncate font-medium text-slate-800 dark:text-slate-200">
+                          {req.requestKind === 'subscription_upgrade'
+                            ? `Plan: ${req.requestedPlanId || 'Upgrade'}`
+                            : req.reviewNote || req.tickType || 'Identity Tick'}
+                        </span>
+                        <span
+                          className={`font-mono-tabular font-semibold capitalize shrink-0 ${
+                            req.status === 'approved'
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : req.status === 'rejected'
+                                ? 'text-rose-600 dark:text-rose-400'
+                                : 'text-amber-600 dark:text-amber-400'
+                          }`}
+                        >
+                          {req.status}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Verified Buyer Reviews */}
+            <div className="bk-surface border border-slate-200 dark:border-slate-800 p-6 space-y-4 lg:col-span-6">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="inline-flex items-center gap-2 font-display text-lg font-semibold text-slate-900 dark:text-white">
+                  <Star className="h-5 w-5 text-amber-500" />
+                  Verified Buyer Reviews ({myReviews.length})
+                </h2>
+                {userPublic && userPublic.ratingCount > 0 && (
+                  <span className="font-mono-tabular text-sm font-bold bk-primary-text">
+                    {userPublic.ratingAvg.toFixed(1)} / 5.0
+                  </span>
+                )}
+              </div>
+
+              {myReviews.length > 0 && (
+                <div className="space-y-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-3.5">
+                  {myReviewBreakdown.map((row) => (
+                    <div key={row.stars} className="flex items-center gap-2 text-[11px]">
+                      <span className="w-8 font-mono-tabular font-semibold text-slate-700 dark:text-slate-300">
+                        {row.stars} ★
+                      </span>
+                      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                        <div
+                          className="h-full rounded-full bg-amber-500"
+                          style={{ width: `${row.pct}%` }}
+                        />
+                      </div>
+                      <span className="w-7 text-right font-mono-tabular text-slate-500 dark:text-slate-400">
+                        {row.count}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {!reviewsFeatureEnabled ? (
+                <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                  Seller reviews display is currently paused in your area.
+                </div>
+              ) : myReviews.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                  Completed escrow buyers can leave verified ratings and reviews on your profile after handover.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {myReviews.map((rev) => (
+                    <div
+                      key={rev.id}
+                      className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-4 space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-semibold text-slate-900 dark:text-white">
+                          {rev.reviewerName}
+                        </span>
+                        <span className="font-mono-tabular font-semibold text-amber-600 dark:text-amber-400">
+                          {rev.rating.toFixed(1)} / 5.0
+                        </span>
+                      </div>
+                      <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                        {rev.comment}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 5: PRIVACY, SECURITY & ACCOUNT DATA */}
+      {activeTab === 'privacy' && (
+        <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+          <div className="bk-surface border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+            <h2 className="inline-flex items-center gap-2 font-display text-lg font-semibold text-slate-900 dark:text-white">
+              <Shield className="h-5 w-5 bk-primary-text" />
+              Account &amp; Region Privacy
+            </h2>
+            <div className="space-y-2.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+              <p>
+                <strong>PII Isolation:</strong> Your email ({user.email}), phone number, and street address are stored in an owner-only private collection and never exposed on public listings.
+              </p>
+              <p>
+                <strong>Local Country Marketplace:</strong> Your account connects directly with verified local buyers and sellers across every province, city, and village in{' '}
+                <strong>{homeCountry.name} ({homeCountry.code})</strong>.
+              </p>
+              <p>
+                <strong>Offline Persistence:</strong> Saved items, conversations, and cached local listings remain accessible automatically during weak connectivity.
+              </p>
+            </div>
+          </div>
+
+          <div className="bk-surface border border-slate-200 dark:border-slate-800 p-6 space-y-3">
+            <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+              Account Data & Session Tools
+            </h2>
+
+            {supportEnabled && (
+              <button
+                type="button"
+                onClick={() => openSupportCenter({ initialTab: 'solutions', pageContext: 'profile' })}
+                className="bk-primary-soft bk-control flex w-full items-center justify-between border px-4 py-3 text-xs font-semibold hover:opacity-90 cursor-pointer min-h-[44px]"
+              >
+                <span>
+                  Help, Bug Reports &amp; Support Center (
+                  {mySupportTickets.filter((tk) => tk.status !== 'closed' && tk.status !== 'resolved').length}{' '}
+                  active)
+                </span>
+                <LifeBuoy className="h-4 w-4 bk-accent-text" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={handleDownloadAccountExport}
+              className="flex w-full items-center justify-between rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-3 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer min-h-[44px]"
+            >
+              <span>Download My Account Data (JSON Export)</span>
+              <Download className="h-4 w-4 bk-primary-text" />
+            </button>
+
+            <button
+              type="button"
+              onClick={handleClearPinnedLocalCache}
+              className="flex w-full items-center justify-between rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-3 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              <span>Clear Local Pinned Cache</span>
+              <PinOff className="h-4 w-4 text-slate-500" />
+            </button>
+
+            <button
+              type="button"
+              disabled={reportedListingIds.length === 0}
+              onClick={clearReportedListings}
+              className="flex w-full items-center justify-between rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-3 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+            >
+              <span>Restore Hidden / Reported Ads ({reportedListingIds.length})</span>
+              <RotateCcw className="h-4 w-4 text-slate-500" />
+            </button>
+
+            <button
+              type="button"
+              disabled={blockedSellerIds.length === 0}
+              onClick={clearBlockedSellers}
+              className="flex w-full items-center justify-between rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-3 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+            >
+              <span>Unmute Hidden Sellers / Stores ({blockedSellerIds.length})</span>
+              <RotateCcw className="h-4 w-4 text-slate-500" />
+            </button>
+
+            <button
+              type="button"
+              disabled={hiddenAdIds.length === 0}
+              onClick={clearHiddenAds}
+              className="flex w-full items-center justify-between rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-3 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+            >
+              <span>Restore Hidden Sponsored Ads ({hiddenAdIds.length})</span>
+              <RotateCcw className="h-4 w-4 text-slate-500" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void signOutUser()}
+              className="flex w-full items-center justify-between rounded-xl border border-red-300 dark:border-red-800 px-4 py-3 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+            >
+              <span>Sign Out of Bikay</span>
+              <LogOut className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
+        </div>
+      </div>
+
+      <StoreQrModal
+        isOpen={showStoreQr}
+        onClose={() => setShowStoreQr(false)}
+        storeName={userPublic?.storeName || userPublic?.displayName || user.displayName || 'My Bikay Store'}
+        username={userPublic?.username}
+        sellerUid={user.uid}
+        verified={userPublic?.verificationStatus === 'verified'}
+        tagline={userPublic?.storeTagline || userPublic?.bio}
+      />
+    </div>
+  );
+};
