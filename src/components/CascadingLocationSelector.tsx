@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import {
   ALL_WORLD_COUNTRIES,
+  getCountryIslands,
   getWorldCountry,
   searchGlobalLocationHierarchy,
   type LocationQuickMatch,
@@ -75,6 +76,7 @@ export const CascadingLocationSelector: React.FC<CascadingLocationSelectorProps>
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [manualCityMode, setManualCityMode] = useState(false);
   const [manualAreaMode, setManualAreaMode] = useState(false);
+  const [manualIslandMode, setManualIslandMode] = useState(false);
   const searchWrapRef = useRef<HTMLDivElement>(null);
 
   const country: WorldCountry = useMemo(() => getWorldCountry(countryCode), [countryCode]);
@@ -116,7 +118,12 @@ export const CascadingLocationSelector: React.FC<CascadingLocationSelectorProps>
     return merged;
   }, [activeCity, cities, extraDynamicVillages]);
 
-  // Quick search suggestions across countries/provinces/cities/villages/areas
+  const countryIslands = useMemo(
+    () => getCountryIslands(country.code, activeState?.name),
+    [country.code, activeState?.name]
+  );
+
+  // Quick search suggestions across countries/provinces/cities/villages/islands/areas
   const quickMatches = useMemo(() => {
     const q = quickSearch.trim();
     if (!q) return [];
@@ -160,18 +167,26 @@ export const CascadingLocationSelector: React.FC<CascadingLocationSelectorProps>
       onChangeVillage(
         mode === 'form' && match.villageName === 'ALL' ? '' : match.villageName
       );
+      if (onChangeIsland) {
+        onChangeIsland(match.islandName || (mode === 'explore' ? 'ALL' : ''));
+      }
     }
     setManualCityMode(false);
     setManualAreaMode(false);
+    setManualIslandMode(false);
     setQuickSearch('');
     setDropdownOpen(false);
   };
 
   const hasExploreFilter =
     mode === 'explore' &&
-    (stateName !== 'ALL' || cityName !== 'ALL' || villageName !== 'ALL');
+    (stateName !== 'ALL' ||
+      cityName !== 'ALL' ||
+      villageName !== 'ALL' ||
+      Boolean(islandName && islandName !== 'ALL'));
 
   const villageInList = villages.some((v) => v.name === villageName);
+  const islandInList = countryIslands.some((i) => i.name === islandName);
 
   return (
     <div
@@ -186,8 +201,8 @@ export const CascadingLocationSelector: React.FC<CascadingLocationSelectorProps>
           <span>
             {title ||
               (mode === 'explore'
-                ? 'Explore by Country, Province, City/Village & Nearest Area'
-                : `Exact Area in ${country.name} (${country.code})`)}
+                ? 'Explore by Country, Province, City, Village & Island'
+                : `Exact Area & Island in ${country.name} (${country.code})`)}
           </span>
         </div>
 
@@ -206,8 +221,8 @@ export const CascadingLocationSelector: React.FC<CascadingLocationSelectorProps>
                 }}
                 placeholder={
                   lockCountry
-                    ? `Search province, city, village or area in ${country.name}...`
-                    : 'Quick search any country, province, city, village or area...'
+                    ? `Search province, city, village or island in ${country.name}...`
+                    : 'Quick search country, province, city, village or island...'
                 }
                 aria-label="Quick search location"
                 className="w-full bg-transparent px-2 py-1.5 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
@@ -531,20 +546,94 @@ export const CascadingLocationSelector: React.FC<CascadingLocationSelectorProps>
         </div>
       </div>
 
-      {/* Optional Island / Coastal District Field (Form Mode Only when requested) */}
-      {showIslandField && onChangeIsland && (
+      {/* Island / Coastal District Selector (Directory + Manual Entry) */}
+      {(showIslandField || (mode === 'explore' && onChangeIsland)) && onChangeIsland && (
         <div>
-          <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-            Island / Coastal Area / Landmark (Optional)
-          </label>
-          <input
-            type="text"
-            maxLength={80}
-            value={islandName || ''}
-            onChange={(e) => onChangeIsland(e.target.value)}
-            placeholder="e.g. Manora Island, Clifton Block 4, Main Bazaar Chowk..."
-            className="bk-control mt-1 w-full border border-slate-300 dark:border-slate-700 bk-surface px-3 py-2 text-xs text-slate-900 dark:text-slate-100 min-h-[40px]"
-          />
+          <div className="flex items-center justify-between gap-1">
+            <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+              5. Island / Coastal Area {mode === 'form' ? '(Optional)' : ''}
+            </label>
+            <button
+              type="button"
+              onClick={() => {
+                const next = !manualIslandMode;
+                setManualIslandMode(next);
+                if (next && mode === 'explore' && islandName === 'ALL') {
+                  onChangeIsland('');
+                } else if (!next && mode === 'explore') {
+                  onChangeIsland('ALL');
+                }
+              }}
+              className="text-[10px] font-semibold bk-primary-text hover:underline cursor-pointer"
+            >
+              {manualIslandMode ? 'Pick from islands' : 'Type island manually'}
+            </button>
+          </div>
+          {manualIslandMode ||
+          countryIslands.length === 0 ||
+          (islandName && islandName !== 'ALL' && !islandInList) ? (
+            <div className="relative mt-1 flex items-center">
+              <input
+                type="text"
+                maxLength={80}
+                value={islandName === 'ALL' ? '' : islandName || ''}
+                onChange={(e) =>
+                  onChangeIsland(e.target.value || (mode === 'explore' ? 'ALL' : ''))
+                }
+                placeholder="e.g. Manora Island, Yas Island, Waikiki, Astola Island..."
+                aria-label="Enter Island or Coastal Area manually"
+                className="bk-control w-full border border-slate-300 dark:border-slate-700 bk-surface pl-3 pr-7 py-2 text-xs font-medium text-slate-900 dark:text-slate-100 min-h-[42px]"
+              />
+              {islandName && islandName !== 'ALL' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChangeIsland(mode === 'explore' ? 'ALL' : '');
+                    setManualIslandMode(false);
+                  }}
+                  className="absolute right-2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                  aria-label="Clear island"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="relative mt-1">
+              <select
+                value={islandName || (mode === 'explore' ? 'ALL' : '')}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val === '__MANUAL__') {
+                    setManualIslandMode(true);
+                    onChangeIsland('');
+                    return;
+                  }
+                  onChangeIsland(val);
+                  const matched = countryIslands.find((i) => i.name === val);
+                  if (matched && mode === 'form') {
+                    onChangeState(matched.stateName);
+                    onChangeCity(matched.cityName);
+                  }
+                }}
+                aria-label="Select Island or Coastal Area"
+                className="bk-control w-full appearance-none border border-slate-300 dark:border-slate-700 bk-surface pl-3 pr-8 py-2 text-xs font-semibold text-slate-900 dark:text-slate-100 cursor-pointer min-h-[42px]"
+              >
+                {mode === 'explore' ? (
+                  <option value="ALL">All Islands &amp; Mainland ({countryIslands.length})</option>
+                ) : (
+                  <option value="">Mainland / No Specific Island</option>
+                )}
+                {countryIslands.map((isl) => (
+                  <option key={isl.name} value={isl.name}>
+                    {isl.name} ({isl.cityName})
+                  </option>
+                ))}
+                <option value="__MANUAL__">+ Enter Island Manually...</option>
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-2.5 top-3 h-4 w-4 text-slate-400" />
+            </div>
+          )}
         </div>
       )}
     </div>

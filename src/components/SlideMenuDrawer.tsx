@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Compass,
   Globe,
@@ -8,7 +8,9 @@ import {
   Moon,
   Pin,
   PinOff,
+  Search,
   ShieldCheck,
+  ShoppingBag,
   SlidersHorizontal,
   Sun,
   UserPlus,
@@ -52,8 +54,8 @@ interface SlideMenuDrawerProps {
 
 /**
  * Easy-to-understand A-to-Z Navigation, Tools & Pin Menu Drawer:
- * Houses account status, wallet, quick actions, clear plain-language descriptions
- * for every marketplace section, pinned shortcuts, settings, and cross-device App Install.
+ * Houses instant menu search, account status, wallet, quick actions, clear plain-language
+ * descriptions for every marketplace section, pinned shortcuts, settings, and cross-device App Install.
  */
 export const SlideMenuDrawer: React.FC<SlideMenuDrawerProps> = ({
   open,
@@ -109,6 +111,8 @@ export const SlideMenuDrawer: React.FC<SlideMenuDrawerProps> = ({
     t,
   } = useBikay();
 
+  const [menuQuery, setMenuQuery] = useState('');
+
   const realEstateEnabled = isFeatureEnabled('real_estate_hub');
   const autoEnabled = isFeatureEnabled('auto_vehicles_hub');
   const darkModeEnabled = isFeatureEnabled('dark_mode_switching');
@@ -119,7 +123,10 @@ export const SlideMenuDrawer: React.FC<SlideMenuDrawerProps> = ({
   const pinsEnabled = isFeatureEnabled('saved_alerts_pins');
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setMenuQuery('');
+      return;
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
@@ -128,6 +135,10 @@ export const SlideMenuDrawer: React.FC<SlideMenuDrawerProps> = ({
   }, [open, onClose]);
 
   if (!open) return null;
+
+  const normalizedMenuQ = menuQuery.trim().toLowerCase();
+  const matchesMenu = (...texts: string[]) =>
+    !normalizedMenuQ || texts.some((txt) => txt.toLowerCase().includes(normalizedMenuQ));
 
   const pinnedListings = pinnedListingIds
     .map((id) => listings.find((l) => l.id === id))
@@ -244,7 +255,30 @@ export const SlideMenuDrawer: React.FC<SlideMenuDrawerProps> = ({
         </div>
 
         {/* Scrollable Sidebar Body */}
-        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-6">
+        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
+          {/* Quick Search Everything in Menu */}
+          <div className="bk-control bk-inset bk-focus-primary flex items-center gap-2 border border-slate-200 dark:border-slate-700 px-3 min-h-[42px]">
+            <Search className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+            <input
+              type="search"
+              value={menuQuery}
+              onChange={(e) => setMenuQuery(e.target.value)}
+              placeholder="Find menu, wallet, ads, theme, help..."
+              aria-label="Filter menu items and tools"
+              className="w-full bg-transparent text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
+            />
+            {menuQuery && (
+              <button
+                type="button"
+                onClick={() => setMenuQuery('')}
+                aria-label="Clear menu filter"
+                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
           {/* Account Card */}
           <div className="bk-inset border border-slate-200 dark:border-slate-800 p-3.5">
             {user ? (
@@ -311,72 +345,95 @@ export const SlideMenuDrawer: React.FC<SlideMenuDrawerProps> = ({
             )}
           </div>
 
-          {/* 2x2 Quick Start Shortcuts */}
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenSell();
-              }}
-              className="bk-inset bk-hover-accent flex items-center gap-2.5 border border-slate-200 dark:border-slate-800 px-3 py-2.5 text-left text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer min-h-[48px]"
-            >
-              <ThemeIcon slot="sell" withTile className="h-4 w-4 bk-accent-text shrink-0" />
-              <span className="truncate">Post Ad / Sell</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onNavigate('explore');
-                onClose();
-              }}
-              className="bk-inset bk-hover-primary flex items-center gap-2.5 border border-slate-200 dark:border-slate-800 px-3 py-2.5 text-left text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer min-h-[48px]"
-            >
-              <ThemeIcon slot="search" withTile className="h-4 w-4 bk-primary-text shrink-0" />
-              <span className="truncate">Explore &amp; Search</span>
-            </button>
-          </div>
+          {/* 3-Column Visual Quick Action Shortcuts */}
+          {matchesMenu('post ad sell cart store wallet chats') && (
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenSell();
+                }}
+                className="bk-inset bk-hover-accent flex flex-col items-center justify-center gap-1.5 border border-slate-200 dark:border-slate-800 px-2 py-2.5 text-center text-[11px] font-semibold text-slate-800 dark:text-slate-100 cursor-pointer min-h-[64px]"
+              >
+                <ThemeIcon slot="sell" withTile className="h-4 w-4 bk-accent-text" />
+                <span className="truncate max-w-full">Post Ad</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  setShowWalletModal(true);
+                }}
+                className="bk-inset bk-hover-primary flex flex-col items-center justify-center gap-1.5 border border-slate-200 dark:border-slate-800 px-2 py-2.5 text-center text-[11px] font-semibold text-slate-800 dark:text-slate-100 cursor-pointer min-h-[64px]"
+              >
+                <span className="bk-icon-tile p-1.5 inline-flex items-center justify-center">
+                  <Wallet className="h-4 w-4 bk-primary-text" />
+                </span>
+                <span className="truncate max-w-full">Wallet</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  setShowCartDrawer(true);
+                }}
+                className="bk-inset bk-hover-primary flex flex-col items-center justify-center gap-1.5 border border-slate-200 dark:border-slate-800 px-2 py-2.5 text-center text-[11px] font-semibold text-slate-800 dark:text-slate-100 cursor-pointer min-h-[64px]"
+              >
+                <span className="bk-icon-tile p-1.5 inline-flex items-center justify-center">
+                  <ShoppingBag className="h-4 w-4 bk-accent-text" />
+                </span>
+                <span className="truncate max-w-full">
+                  Cart{cartCount > 0 ? ` (${cartCount})` : ''}
+                </span>
+              </button>
+            </div>
+          )}
 
           {/* Wallet Quick Card */}
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              setShowWalletModal(true);
-            }}
-            className={`bk-control flex w-full items-center justify-between border px-3.5 py-3 text-left text-xs cursor-pointer min-h-[54px] ${
-              isWalletEnabled
-                ? 'bk-inset bk-hover-primary border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white'
-                : 'border-rose-200 dark:border-rose-900 bg-rose-50/70 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300'
-            }`}
-          >
-            <span className="flex items-center gap-2.5 min-w-0">
-              <Wallet className="h-4 w-4 bk-primary-text shrink-0" />
-              <span className="min-w-0">
-                <span className="block font-semibold">Marketplace Wallet</span>
-                <span className="block text-[11px] font-normal text-slate-500 dark:text-slate-400 truncate">
-                  Deposit, withdraw, pay &amp; send gifts
+          {matchesMenu('wallet balance deposit withdraw send gift rewards pay') && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                setShowWalletModal(true);
+              }}
+              className={`bk-control flex w-full items-center justify-between border px-3.5 py-3 text-left text-xs cursor-pointer min-h-[54px] ${
+                isWalletEnabled
+                  ? 'bk-inset bk-hover-primary border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white'
+                  : 'border-rose-200 dark:border-rose-900 bg-rose-50/70 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300'
+              }`}
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Wallet className="h-4 w-4 bk-primary-text shrink-0" />
+                <span className="min-w-0">
+                  <span className="block font-semibold">Marketplace Wallet</span>
+                  <span className="block text-[11px] font-normal text-slate-500 dark:text-slate-400 truncate">
+                    Deposit, withdraw, pay &amp; send gifts
+                  </span>
                 </span>
               </span>
-            </span>
-            <span className="font-mono-tabular font-semibold shrink-0 ml-2">
-              {!user
-                ? 'Sign in'
-                : isWalletEnabled
-                ? wallet?.hideBalanceInHeader
-                  ? `•••• ${wallet?.currency || homeCountry.currency}`
-                  : formatCurrency(wallet?.balance ?? 0, wallet?.currency || homeCountry.currency, currency)
-                : 'Off'}
-            </span>
-          </button>
+              <span className="font-mono-tabular font-semibold shrink-0 ml-2">
+                {!user
+                  ? 'Sign in'
+                  : isWalletEnabled
+                  ? wallet?.hideBalanceInHeader
+                    ? `•••• ${wallet?.currency || homeCountry.currency}`
+                    : formatCurrency(wallet?.balance ?? 0, wallet?.currency || homeCountry.currency, currency)
+                  : 'Off'}
+              </span>
+            </button>
+          )}
 
           {/* Workspace Role Switcher */}
-          <div>
-            <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Active Mode (Buyer / Seller)
-            </p>
-            <RoleSwitcher compact fullWidth />
-          </div>
+          {matchesMenu('role buyer seller mode switch') && (
+            <div>
+              <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Active Mode (Buyer / Seller)
+              </p>
+              <RoleSwitcher compact fullWidth />
+            </div>
+          )}
 
           {/* Primary App Sections with Plain-English Explanations */}
           <div>
@@ -384,58 +441,60 @@ export const SlideMenuDrawer: React.FC<SlideMenuDrawerProps> = ({
               Pages &amp; Tools
             </p>
             <div className="space-y-1.5">
-              {navItems.map((item) => {
-                const active = activeView === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      onNavigate(item.id);
-                      onClose();
-                    }}
-                    className={`bk-control flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors cursor-pointer min-h-[48px] ${
-                      active
-                        ? 'bk-btn-primary'
-                        : 'text-slate-800 dark:text-slate-100 hover:bg-slate-100/80 dark:hover:bg-slate-800/70'
-                    }`}
-                  >
-                    <span className="flex items-center gap-3 min-w-0">
-                      {item.slot ? (
-                        <ThemeIcon
-                          slot={item.slot}
-                          withTile={!active}
-                          className="h-4 w-4 shrink-0"
-                        />
-                      ) : item.id === 'team' ? (
-                        <Users className="h-4 w-4 shrink-0" />
-                      ) : (
-                        <ShieldCheck className="h-4 w-4 shrink-0" />
-                      )}
-                      <span className="min-w-0">
-                        <span className="block text-sm font-semibold truncate">{item.label}</span>
-                        <span
-                          className={`block text-[11px] truncate ${
-                            active ? 'text-white/80' : 'text-slate-500 dark:text-slate-400'
-                          }`}
-                        >
-                          {item.subtitle}
+              {navItems
+                .filter((item) => matchesMenu(item.label, item.subtitle, item.id))
+                .map((item) => {
+                  const active = activeView === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        onNavigate(item.id);
+                        onClose();
+                      }}
+                      className={`bk-control flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors cursor-pointer min-h-[48px] ${
+                        active
+                          ? 'bk-btn-primary'
+                          : 'text-slate-800 dark:text-slate-100 hover:bg-slate-100/80 dark:hover:bg-slate-800/70'
+                      }`}
+                    >
+                      <span className="flex items-center gap-3 min-w-0">
+                        {item.slot ? (
+                          <ThemeIcon
+                            slot={item.slot}
+                            withTile={!active}
+                            className="h-4 w-4 shrink-0"
+                          />
+                        ) : item.id === 'team' ? (
+                          <Users className="h-4 w-4 shrink-0" />
+                        ) : (
+                          <ShieldCheck className="h-4 w-4 shrink-0" />
+                        )}
+                        <span className="min-w-0">
+                          <span className="block text-sm font-semibold truncate">{item.label}</span>
+                          <span
+                            className={`block text-[11px] truncate ${
+                              active ? 'text-white/80' : 'text-slate-500 dark:text-slate-400'
+                            }`}
+                          >
+                            {item.subtitle}
+                          </span>
                         </span>
                       </span>
-                    </span>
-                    {typeof item.badge === 'number' && item.badge > 0 && (
-                      <span
-                        className={`font-mono-tabular text-xs font-semibold shrink-0 ${
-                          active ? 'text-white' : 'bk-accent-text'
-                        }`}
-                      >
-                        {item.badge}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-              {supportEnabled && (
+                      {typeof item.badge === 'number' && item.badge > 0 && (
+                        <span
+                          className={`font-mono-tabular text-xs font-semibold shrink-0 ${
+                            active ? 'text-white' : 'bk-accent-text'
+                          }`}
+                        >
+                          {item.badge}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              {supportEnabled && matchesMenu('help safety support bug ticket report') && (
                 <button
                   type="button"
                   onClick={() => {
@@ -466,6 +525,7 @@ export const SlideMenuDrawer: React.FC<SlideMenuDrawerProps> = ({
           </div>
 
           {/* Dedicated Marketplace Hubs */}
+          {matchesMenu('marketplace categories products motors vehicles auto property real estate homes') && (
           <div>
             <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               Marketplace Categories ({homeCountry.code})
@@ -507,9 +567,10 @@ export const SlideMenuDrawer: React.FC<SlideMenuDrawerProps> = ({
               })}
             </div>
           </div>
+          )}
 
           {/* Pin Menu Section */}
-          {pinsEnabled && (
+          {pinsEnabled && matchesMenu('pins saved areas shortcuts favorites') && (
             <div>
               <div className="mb-2 flex items-center justify-between">
                 <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -602,6 +663,7 @@ export const SlideMenuDrawer: React.FC<SlideMenuDrawerProps> = ({
           )}
 
           {/* Quick Controls */}
+          {matchesMenu('display filter dark mode theme verified compact grid ads sponsored data saver') && (
           <div className="space-y-2.5">
             <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -647,8 +709,10 @@ export const SlideMenuDrawer: React.FC<SlideMenuDrawerProps> = ({
               icon={<Wifi className="h-4 w-4 bk-primary-text" />}
             />
           </div>
+          )}
 
           {/* Locale & Currency Dropdowns */}
+          {matchesMenu('language currency english country locale translate') && (
           <div className={`grid gap-2.5 ${currencyEnabled ? 'grid-cols-2' : 'grid-cols-1'}`}>
             <div>
               <label className="mb-1 flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
@@ -688,6 +752,7 @@ export const SlideMenuDrawer: React.FC<SlideMenuDrawerProps> = ({
               </div>
             )}
           </div>
+          )}
         </div>
 
         {/* Sticky Drawer Footer with App Install & Primary Actions */}

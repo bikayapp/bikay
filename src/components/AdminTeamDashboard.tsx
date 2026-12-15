@@ -1,10 +1,13 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Award,
+  BarChart3,
   Bell,
   CheckCircle2,
   ClipboardCheck,
   Database,
+  Eye,
+  Flame,
   Globe,
   LayoutDashboard,
   LifeBuoy,
@@ -12,6 +15,8 @@ import {
   MapPin,
   Megaphone,
   Package,
+  Pencil,
+  Plus,
   RefreshCw,
   Search,
   ShieldAlert,
@@ -63,6 +68,12 @@ interface AdminTeamDashboardProps {
     countryCode?: string;
   }) => void;
   onSelectListing?: (listing: Listing) => void;
+  onOpenCreateAd?: (
+    listing?: Listing,
+    editingAd?: Advertisement,
+    duplicateFromAd?: Advertisement
+  ) => void;
+  onPreviewInterstitialAd?: (ad: Advertisement) => void;
 }
 
 const TEAM_POLICY_MACROS = [
@@ -70,6 +81,12 @@ const TEAM_POLICY_MACROS = [
   'Please upload sharper photos showing actual item condition.',
   'Incomplete specification details — please update and resubmit.',
   'Duplicate classified submission removed.',
+];
+
+const TEAM_AD_MACROS = [
+  'Approved · Meets ad guidelines.',
+  'Image blurry — please upload sharper banner.',
+  'Offer terms or link unclear.',
 ];
 
 /**
@@ -81,6 +98,8 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
   onSwitchToSuperAdmin,
   onViewProfile,
   onSelectListing,
+  onOpenCreateAd,
+  onPreviewInterstitialAd,
 }) => {
   const {
     user,
@@ -94,6 +113,7 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
     adminAllUsers,
     adminAllOrders,
     adminAllAds,
+    adMetrics,
     adminAllReports,
     adminAllSupportTickets,
     verificationRequests,
@@ -119,13 +139,20 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
   const [disputeNoteById, setDisputeNoteById] = useState<Record<string, string>>({});
   const [aiCheckingId, setAiCheckingId] = useState<string | null>(null);
   const [bulkApproving, setBulkApproving] = useState(false);
+  const [bulkApprovingAds, setBulkApprovingAds] = useState(false);
   const [seedingCatalog, setSeedingCatalog] = useState(false);
 
-  // Filters
+  // Filters & Quick-Find
+  const [teamQuickFind, setTeamQuickFind] = useState('');
+  const [teamQuickOpen, setTeamQuickOpen] = useState(false);
+  const teamQuickBoxRef = useRef<HTMLDivElement>(null);
+  const [modSearch, setModSearch] = useState('');
   const [catalogSearch, setCatalogSearch] = useState('');
   const [catalogStatus, setCatalogStatus] = useState<ListingStatus | 'all'>('all');
   const [adFilter, setAdFilter] = useState<AdStatus | 'all'>('pending_review');
+  const [adSearch, setAdSearch] = useState('');
   const [kycFilter, setKycFilter] = useState<'pending' | 'all'>('pending');
+  const [memberDirSearch, setMemberDirSearch] = useState('');
 
   // Team Notice Broadcast state
   const [noticeTarget, setNoticeTarget] = useState('ALL_SCOPED');
@@ -133,6 +160,16 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
   const [noticeTitle, setNoticeTitle] = useState('');
   const [noticeBody, setNoticeBody] = useState('');
   const [sendingNotice, setSendingNotice] = useState(false);
+
+  useEffect(() => {
+    const onOutside = (e: MouseEvent) => {
+      if (teamQuickBoxRef.current && !teamQuickBoxRef.current.contains(e.target as Node)) {
+        setTeamQuickOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, []);
 
   const matchesCountryScope = (countryCode?: string) => {
     const cc = (countryCode || '').toUpperCase();
@@ -150,6 +187,14 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
     [pendingModerationListings, countryScope, assignedCountries]
   );
 
+  const filteredPendingListings = useMemo(() => {
+    const q = modSearch.trim().toLowerCase();
+    if (!q) return scopedPendingListings;
+    return scopedPendingListings.filter((l) =>
+      `${l.title} ${l.sellerName} ${l.city} ${l.category} ${l.countryCode}`.toLowerCase().includes(q)
+    );
+  }, [scopedPendingListings, modSearch]);
+
   const scopedCatalog = useMemo(() => {
     const q = catalogSearch.trim().toLowerCase();
     return adminAllListings.filter((l) => {
@@ -163,18 +208,43 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
     });
   }, [adminAllListings, catalogSearch, catalogStatus, countryScope, assignedCountries]);
 
+  const scopedAllAds = useMemo(
+    () =>
+      adminAllAds.filter(
+        (a) => matchesCountryScope(a.countryCode) || a.countryCode === 'GLOBAL'
+      ),
+    [adminAllAds, countryScope, assignedCountries]
+  );
+
+  const scopedPendingAds = useMemo(
+    () => scopedAllAds.filter((a) => a.status === 'pending_review'),
+    [scopedAllAds]
+  );
+
   const scopedAds = useMemo(() => {
-    return adminAllAds.filter((a) => {
-      if (!matchesCountryScope(a.countryCode) && a.countryCode !== 'GLOBAL') return false;
+    const q = adSearch.trim().toLowerCase();
+    return scopedAllAds.filter((a) => {
       if (adFilter !== 'all' && a.status !== adFilter) return false;
+      if (q) {
+        const hay = `${a.title} ${a.sponsorName} ${a.tagline} ${a.targetCity || ''} ${a.countryCode}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
       return true;
     });
-  }, [adminAllAds, adFilter, countryScope, assignedCountries]);
+  }, [scopedAllAds, adFilter, adSearch]);
 
   const scopedUsers = useMemo(
     () => adminAllUsers.filter((u) => matchesCountryScope(u.countryCode)),
     [adminAllUsers, countryScope, assignedCountries]
   );
+
+  const filteredMemberDirectory = useMemo(() => {
+    const q = memberDirSearch.trim().toLowerCase();
+    if (!q) return scopedUsers.slice(0, 18);
+    return scopedUsers
+      .filter((u) => `${u.displayName} ${u.city || ''} ${u.countryCode} ${u.uid}`.toLowerCase().includes(q))
+      .slice(0, 24);
+  }, [scopedUsers, memberDirSearch]);
 
   const scopedVerifications = useMemo(() => {
     return verificationRequests.filter((v) => {
@@ -222,6 +292,28 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
     }
     return departmentMeta.defaultPermissions;
   }, [isSuperAdmin, currentAdminRecord?.permissions, departmentMeta.defaultPermissions]);
+
+  const teamQuickListings = useMemo(() => {
+    const q = teamQuickFind.trim().toLowerCase();
+    if (!q) return [];
+    return adminAllListings
+      .filter(
+        (l) =>
+          matchesCountryScope(l.countryCode) &&
+          `${l.title} ${l.category} ${l.city} ${l.sellerName}`.toLowerCase().includes(q)
+      )
+      .slice(0, 3);
+  }, [teamQuickFind, adminAllListings, countryScope, assignedCountries]);
+
+  const teamQuickMembers = useMemo(() => {
+    const q = teamQuickFind.trim().toLowerCase();
+    if (!q) return [];
+    return scopedUsers
+      .filter((u) =>
+        `${u.displayName} ${u.city || ''} ${u.countryCode} ${u.uid}`.toLowerCase().includes(q)
+      )
+      .slice(0, 3);
+  }, [teamQuickFind, scopedUsers]);
 
   if (!isTeamMember) {
     return (
@@ -421,6 +513,54 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
       showToast(`Ad marked ${nextStatus.replace('_', ' ')}`);
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `advertisements/${ad.id}`);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleBulkApproveScopedAds = async () => {
+    if (scopedPendingAds.length === 0) return;
+    setBulkApprovingAds(true);
+    try {
+      const batch = writeBatch(db);
+      scopedPendingAds.forEach((ad) => {
+        batch.update(doc(db, 'advertisements', ad.id), {
+          status: 'active',
+          updatedAt: serverTimestamp(),
+        });
+      });
+      await batch.commit();
+      await Promise.all(
+        scopedPendingAds.map((ad) =>
+          createNotification({
+            userId: ad.ownerId,
+            type: 'listing_approved',
+            title: 'Ad Campaign Approved',
+            body: `"${ad.title.slice(0, 48)}" is now active on Bikay.`,
+            linkTarget: 'activity',
+          })
+        )
+      );
+      showToast(`Approved ${scopedPendingAds.length} ad campaign(s)!`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'advertisements');
+    } finally {
+      setBulkApprovingAds(false);
+    }
+  };
+
+  const handleToggleListingBoost = async (item: Listing) => {
+    setBusyId(`boost_${item.id}`);
+    const currentlyBoosted = Boolean(item.boostTier && item.boostTier !== 'none');
+    try {
+      await updateDoc(doc(db, 'listings', item.id), {
+        boostTier: currentlyBoosted ? 'none' : 'featured_7d',
+        boostExpiresAt: currentlyBoosted ? 0 : Date.now() + 7 * 24 * 60 * 60 * 1000,
+        updatedAt: serverTimestamp(),
+      });
+      showToast(currentlyBoosted ? 'Boost removed' : 'Listing boosted (Featured 7d)!');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `listings/${item.id}`);
     } finally {
       setBusyId(null);
     }
@@ -634,6 +774,135 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
           </div>
         </div>
 
+        {/* Team Quick-Find Bar */}
+        <div ref={teamQuickBoxRef} className="relative mt-4">
+          <div className="bk-inset flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 px-3.5 min-h-[42px]">
+            <Search className="h-4 w-4 text-slate-400 shrink-0" />
+            <input
+              type="search"
+              value={teamQuickFind}
+              onFocus={() => setTeamQuickOpen(true)}
+              onChange={(e) => {
+                setTeamQuickFind(e.target.value);
+                setTeamQuickOpen(true);
+              }}
+              placeholder="Quick-Find queue, listing, seller, city, or ticket..."
+              aria-label="Team Quick-Find"
+              className="w-full bg-transparent py-2 text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
+            />
+            {teamQuickFind && (
+              <button
+                type="button"
+                onClick={() => {
+                  setTeamQuickFind('');
+                  setTeamQuickOpen(false);
+                }}
+                className="text-xs font-medium text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+
+          {teamQuickOpen && teamQuickFind.trim().length > 0 && (
+            <div className="bk-surface absolute left-0 right-0 top-full z-40 mt-2 max-h-[340px] overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 p-2 shadow-xl space-y-2">
+              {visibleTabs
+                .filter((t) => t.label.toLowerCase().includes(teamQuickFind.trim().toLowerCase()))
+                .map((t) => {
+                  const Icon = t.icon;
+                  return (
+                    <button
+                      key={`tqf-${t.id}`}
+                      type="button"
+                      onClick={() => {
+                        setActiveTab(t.id);
+                        setTeamQuickFind('');
+                        setTeamQuickOpen(false);
+                      }}
+                      className="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Icon className="h-4 w-4 bk-primary-text shrink-0" />
+                        <span className="truncate">{t.label}</span>
+                      </span>
+                      {typeof t.badge === 'number' && t.badge > 0 && (
+                        <span className="font-mono-tabular font-bold bk-accent-text">
+                          {t.badge}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+
+              {teamQuickListings.length > 0 && hasTeamPermission('catalog') && (
+                <div className="border-t border-slate-100 dark:border-slate-800 pt-1.5">
+                  <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Matching Scoped Listings
+                  </p>
+                  {teamQuickListings.map((l) => (
+                    <button
+                      key={`tql-${l.id}`}
+                      type="button"
+                      onClick={() => {
+                        setCatalogSearch(l.title.slice(0, 32));
+                        setActiveTab('catalog');
+                        setTeamQuickFind('');
+                        setTeamQuickOpen(false);
+                      }}
+                      className="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      <span className="truncate font-semibold">
+                        {l.title} <span className="font-normal text-slate-500">· {l.city}</span>
+                      </span>
+                      <span className="text-[11px] font-semibold bk-primary-text shrink-0">
+                        Open →
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {teamQuickMembers.length > 0 && (
+                <div className="border-t border-slate-100 dark:border-slate-800 pt-1.5">
+                  <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Matching Members
+                  </p>
+                  {teamQuickMembers.map((u) => (
+                    <button
+                      key={`tqm-${u.uid}`}
+                      type="button"
+                      onClick={() => {
+                        if (hasTeamPermission('broadcast')) {
+                          setNoticeTarget(u.uid);
+                          setActiveTab('notices');
+                        } else if (onViewProfile) {
+                          onViewProfile({
+                            userId: u.uid,
+                            displayName: u.displayName,
+                            verified: u.verificationStatus === 'verified',
+                            countryCode: u.countryCode,
+                          });
+                        }
+                        setTeamQuickFind('');
+                        setTeamQuickOpen(false);
+                      }}
+                      className="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      <span className="truncate font-semibold">
+                        {u.displayName}{' '}
+                        <span className="font-normal text-slate-500">· {u.city || u.countryCode}</span>
+                      </span>
+                      <span className="text-[11px] font-semibold bk-primary-text shrink-0">
+                        View →
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
         {/* Active Permissions Strip */}
         <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-100 dark:border-slate-800 pt-3 text-xs text-slate-500 dark:text-slate-400">
           <span className="font-semibold text-slate-700 dark:text-slate-200">
@@ -781,25 +1050,74 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
           {/* TAB 1: SHIFT TRIAGE HOME */}
           {activeTab === 'triage' && (
             <section className="space-y-5">
+              {/* Instant Shift Triage Strip */}
+              {((hasTeamPermission('moderation') && scopedPendingListings.length > 0) ||
+                (hasTeamPermission('ads') && scopedPendingAds.length > 0)) && (
+                <div className="rounded-2xl border bk-active-accent p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <p className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                      Instant Shift Triage
+                    </p>
+                    <p className="font-mono-tabular text-xs text-slate-600 dark:text-slate-300">
+                      {scopedPendingListings.length} listings · {scopedPendingAds.length} ads ready for 1-click approval
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {hasTeamPermission('moderation') && scopedPendingListings.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={bulkApproving}
+                        onClick={() => void handleBulkApprovePending()}
+                        className="inline-flex items-center gap-1.5 rounded-xl bk-btn-primary px-3.5 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Approve {scopedPendingListings.length} Listings
+                      </button>
+                    )}
+                    {hasTeamPermission('ads') && scopedPendingAds.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={bulkApprovingAds}
+                        onClick={() => void handleBulkApproveScopedAds()}
+                        className="inline-flex items-center gap-1.5 rounded-xl bk-btn-accent px-3.5 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                      >
+                        <Megaphone className="h-3.5 w-3.5" />
+                        Approve {scopedPendingAds.length} Ads
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bk-surface p-6 space-y-4">
-                <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
-                  Daily Operations Checklist
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {departmentMeta.description}
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+                      Today&apos;s Operations Checklist (Sorted by Urgent Queue Count)
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      {departmentMeta.description}
+                    </p>
+                  </div>
+                </div>
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  {visibleTabs
+                  {[...visibleTabs]
                     .filter((t) => t.id !== 'triage')
+                    .sort((a, b) => (b.badge ?? 0) - (a.badge ?? 0))
                     .map((t) => {
                       const Icon = t.icon;
+                      const count = t.badge ?? 0;
                       return (
                         <button
                           key={t.id}
                           type="button"
                           onClick={() => setActiveTab(t.id)}
-                          className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-4 text-left bk-hover-primary cursor-pointer transition-colors"
+                          className={`flex items-center justify-between gap-3 rounded-xl border p-4 text-left bk-hover-primary cursor-pointer transition-colors ${
+                            count > 0 && t.id !== 'catalog'
+                              ? 'border-amber-300/80 dark:border-amber-800/70 bg-amber-50/40 dark:bg-amber-950/15'
+                              : 'border-slate-200 dark:border-slate-800 bk-inset'
+                          }`}
                         >
                           <div className="flex items-center gap-3 min-w-0">
                             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bk-primary-soft bk-primary-text">
@@ -810,12 +1128,16 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
                                 {t.label}
                               </p>
                               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                                Open operational queue
+                                {count > 0 && t.id !== 'catalog' ? 'Needs shift attention' : 'Queue clean / Ready'}
                               </p>
                             </div>
                           </div>
                           {typeof t.badge === 'number' && (
-                            <span className="font-mono-tabular text-base font-bold bk-accent-text shrink-0">
+                            <span
+                              className={`font-mono-tabular text-base font-bold shrink-0 ${
+                                count > 0 ? 'bk-accent-text' : 'text-slate-400'
+                              }`}
+                            >
                               {t.badge}
                             </span>
                           )}
@@ -832,26 +1154,40 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
             <section className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
-                  Moderation Queue ({scopedPendingListings.length})
+                  Moderation Queue ({filteredPendingListings.length})
                 </h2>
-                {scopedPendingListings.length > 0 && (
-                  <button
-                    type="button"
-                    disabled={bulkApproving}
-                    onClick={() => void handleBulkApprovePending()}
-                    className="inline-flex items-center gap-1.5 rounded-xl bk-btn-primary px-4 py-2 text-xs font-semibold cursor-pointer"
-                  >
-                    {bulkApproving ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                    )}
-                    Approve All Pending ({scopedPendingListings.length})
-                  </button>
-                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  {scopedPendingListings.length > 0 && (
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+                      <input
+                        type="search"
+                        value={modSearch}
+                        onChange={(e) => setModSearch(e.target.value)}
+                        placeholder="Filter queue..."
+                        className="rounded-xl border border-slate-300 dark:border-slate-700 bk-surface pl-8 pr-3 py-2 text-xs"
+                      />
+                    </div>
+                  )}
+                  {scopedPendingListings.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={bulkApproving}
+                      onClick={() => void handleBulkApprovePending()}
+                      className="inline-flex items-center gap-1.5 rounded-xl bk-btn-primary px-4 py-2 text-xs font-semibold cursor-pointer"
+                    >
+                      {bulkApproving ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                      )}
+                      Approve All Pending ({scopedPendingListings.length})
+                    </button>
+                  )}
+                </div>
               </div>
 
-              {scopedPendingListings.length === 0 ? (
+              {filteredPendingListings.length === 0 ? (
                 <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bk-surface p-10 text-center">
                   <CheckCircle2 className="mx-auto h-9 w-9 text-emerald-500" />
                   <p className="mt-3 text-sm font-semibold text-slate-900 dark:text-white">
@@ -859,7 +1195,7 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
                   </p>
                 </div>
               ) : (
-                scopedPendingListings.map((item) => (
+                filteredPendingListings.map((item) => (
                   <div
                     key={item.id}
                     className="rounded-2xl border border-slate-200 dark:border-slate-800 bk-surface p-5 space-y-4"
@@ -919,6 +1255,16 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
                         placeholder="Optional moderation note..."
                         className="flex-1 min-w-[200px] rounded-xl border border-slate-300 dark:border-slate-700 bk-inset px-3 py-2 text-xs"
                       />
+                      {onSelectListing && (
+                        <button
+                          type="button"
+                          onClick={() => onSelectListing(item)}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                          View
+                        </button>
+                      )}
                       <button
                         type="button"
                         disabled={aiCheckingId === item.id}
@@ -1054,11 +1400,23 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
 
               {/* Quick Member Directory inside Team View */}
               <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bk-surface p-5 space-y-3">
-                <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
-                  Verified &amp; Registered Members ({scopedUsers.length})
-                </h3>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                    Verified &amp; Registered Members ({scopedUsers.length})
+                  </h3>
+                  <div className="relative w-full sm:w-64">
+                    <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+                    <input
+                      type="search"
+                      value={memberDirSearch}
+                      onChange={(e) => setMemberDirSearch(e.target.value)}
+                      placeholder="Search member name or city..."
+                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bk-inset pl-8 pr-3 py-1.5 text-xs"
+                    />
+                  </div>
+                </div>
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  {scopedUsers.slice(0, 12).map((u: UserPublic) => (
+                  {filteredMemberDirectory.map((u: UserPublic) => (
                     <div
                       key={u.uid}
                       className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bk-inset px-3.5 py-2.5"
@@ -1089,7 +1447,7 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
                               countryCode: u.countryCode,
                             })
                           }
-                          className="rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-[11px] font-medium hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                          className="rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-[11px] font-medium hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
                         >
                           Profile
                         </button>
@@ -1105,20 +1463,78 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
           {activeTab === 'ads' && hasTeamPermission('ads') && (
             <section className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
-                  Sponsored Ad Campaigns Review ({scopedAds.length})
-                </h2>
-                <select
-                  value={adFilter}
-                  onChange={(e) => setAdFilter(e.target.value as AdStatus | 'all')}
-                  className="rounded-xl border border-slate-300 dark:border-slate-700 bk-surface px-3 py-2 text-xs font-semibold cursor-pointer"
-                >
-                  <option value="pending_review">Pending Review</option>
-                  <option value="active">Live Active</option>
-                  <option value="paused">Paused</option>
-                  <option value="rejected">Rejected</option>
-                  <option value="all">All Statuses</option>
-                </select>
+                <div>
+                  <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+                    Sponsored Ad Campaigns Review ({scopedAds.length})
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Review headlines, banners, placement &amp; metrics across your assigned markets.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {scopedPendingAds.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={bulkApprovingAds}
+                      onClick={() => void handleBulkApproveScopedAds()}
+                      className="inline-flex items-center gap-1.5 rounded-xl bk-btn-primary px-3.5 py-2 text-xs font-semibold cursor-pointer"
+                    >
+                      {bulkApprovingAds ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                      )}
+                      Approve All Pending ({scopedPendingAds.length})
+                    </button>
+                  )}
+                  {onOpenCreateAd && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenCreateAd()}
+                      className="inline-flex items-center gap-1.5 rounded-xl bk-btn-accent px-3.5 py-2 text-xs font-semibold cursor-pointer"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      New Ad Campaign
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Quick Status Filter Pills + Search */}
+              <div className="space-y-2.5">
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+                  {[
+                    { id: 'pending_review' as const, label: 'Pending Review', count: scopedPendingAds.length },
+                    { id: 'active' as const, label: 'Live Active', count: scopedAllAds.filter((a) => a.status === 'active').length },
+                    { id: 'paused' as const, label: 'Paused', count: scopedAllAds.filter((a) => a.status === 'paused').length },
+                    { id: 'rejected' as const, label: 'Rejected', count: scopedAllAds.filter((a) => a.status === 'rejected').length },
+                    { id: 'all' as const, label: 'All', count: scopedAllAds.length },
+                  ].map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setAdFilter(tab.id)}
+                      className={`border px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[38px] ${
+                        adFilter === tab.id
+                          ? 'bk-btn-primary border-transparent'
+                          : 'bk-surface border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {tab.label} <span className="font-mono-tabular opacity-80">({tab.count})</span>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                  <input
+                    type="search"
+                    value={adSearch}
+                    onChange={(e) => setAdSearch(e.target.value)}
+                    placeholder="Search campaign title, sponsor, city..."
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bk-surface pl-9 pr-3 py-2 text-xs sm:text-sm"
+                  />
+                </div>
               </div>
 
               {scopedAds.length === 0 ? (
@@ -1126,61 +1542,126 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
                   No ad campaigns match this filter.
                 </div>
               ) : (
-                scopedAds.map((ad) => (
-                  <div
-                    key={ad.id}
-                    className="rounded-2xl border border-slate-200 dark:border-slate-800 bk-surface p-5 space-y-3"
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="space-y-1">
-                        <p className="text-xs font-semibold bk-accent-text">
-                          {ad.sponsorName} · {(ad.adFormat || 'picture').replace('_', ' ')} · {ad.countryCode}
-                        </p>
-                        <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
-                          {ad.title}
-                        </h3>
-                        <p className="text-xs text-slate-600 dark:text-slate-300">{ad.tagline}</p>
-                      </div>
-                      <span className="font-mono-tabular text-xs font-semibold uppercase text-slate-500">
-                        {ad.status.replace('_', ' ')}
-                      </span>
-                    </div>
+                scopedAds.map((ad) => {
+                  const stats = adMetrics[ad.id] || { impressions: 0, clicks: 0 };
+                  const ctr =
+                    stats.impressions > 0
+                      ? ((stats.clicks / stats.impressions) * 100).toFixed(1)
+                      : '0.0';
+                  return (
+                    <div
+                      key={ad.id}
+                      className="rounded-2xl border border-slate-200 dark:border-slate-800 bk-surface p-5 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="flex items-start gap-3 min-w-0 flex-1">
+                          {ad.imageUrl && (
+                            <img
+                              src={ad.imageUrl}
+                              alt={ad.title}
+                              referrerPolicy="no-referrer"
+                              className="h-16 w-20 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                            />
+                          )}
+                          <div className="space-y-1 min-w-0 flex-1">
+                            <p className="font-mono-tabular text-xs font-semibold bk-accent-text">
+                              {ad.sponsorName} · {(ad.adFormat || 'picture').replace('_', ' ')} ·{' '}
+                              {ad.placement.replace('_', ' ')} · {ad.countryCode}
+                              {ad.targetCity ? ` (${ad.targetCity})` : ''}
+                            </p>
+                            <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                              {ad.title}
+                            </h3>
+                            <p className="text-xs text-slate-600 dark:text-slate-300">{ad.tagline}</p>
+                            <p className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                              {stats.impressions.toLocaleString()} views · {stats.clicks.toLocaleString()} clicks ({ctr}% CTR)
+                              {typeof ad.dailyBudgetUsd === 'number' && ad.dailyBudgetUsd > 0
+                                ? ` · $${ad.dailyBudgetUsd}/day`
+                                : ''}
+                            </p>
+                          </div>
+                        </div>
 
-                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                      <input
-                        type="text"
-                        value={adNoteById[ad.id] ?? ''}
-                        onChange={(e) => setAdNoteById((prev) => ({ ...prev, [ad.id]: e.target.value }))}
-                        placeholder="Optional review note..."
-                        className="flex-1 min-w-[200px] rounded-xl border border-slate-300 dark:border-slate-700 bk-inset px-3 py-2 text-xs"
-                      />
-                      <button
-                        type="button"
-                        disabled={busyId === `ad_${ad.id}`}
-                        onClick={() => void handleModerateAd(ad, 'rejected')}
-                        className="rounded-xl border border-red-300 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 cursor-pointer"
-                      >
-                        Reject
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busyId === `ad_${ad.id}`}
-                        onClick={() => void handleModerateAd(ad, 'paused')}
-                        className="rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold cursor-pointer"
-                      >
-                        Pause
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busyId === `ad_${ad.id}`}
-                        onClick={() => void handleModerateAd(ad, 'active')}
-                        className="rounded-xl bk-btn-primary px-4 py-2 text-xs font-semibold cursor-pointer"
-                      >
-                        Approve Live
-                      </button>
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <span className="font-mono-tabular text-xs font-semibold uppercase text-slate-500">
+                            {ad.status.replace('_', ' ')}
+                          </span>
+                          {onPreviewInterstitialAd && (
+                            <button
+                              type="button"
+                              onClick={() => onPreviewInterstitialAd(ad)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                              Preview
+                            </button>
+                          )}
+                          {onOpenCreateAd && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenCreateAd(undefined, ad)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                              Edit
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {ad.status === 'pending_review' && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {TEAM_AD_MACROS.map((preset) => (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() =>
+                                setAdNoteById((prev) => ({ ...prev, [ad.id]: preset }))
+                              }
+                              className="rounded-lg border border-slate-200 dark:border-slate-700 bk-inset px-2.5 py-1 text-[11px] text-slate-600 dark:text-slate-300 bk-hover-primary cursor-pointer"
+                            >
+                              {preset}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                        <input
+                          type="text"
+                          value={adNoteById[ad.id] ?? ''}
+                          onChange={(e) => setAdNoteById((prev) => ({ ...prev, [ad.id]: e.target.value }))}
+                          placeholder="Optional review note..."
+                          className="flex-1 min-w-[200px] rounded-xl border border-slate-300 dark:border-slate-700 bk-inset px-3 py-2 text-xs"
+                        />
+                        <button
+                          type="button"
+                          disabled={busyId === `ad_${ad.id}`}
+                          onClick={() => void handleModerateAd(ad, 'rejected')}
+                          className="rounded-xl border border-red-300 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 cursor-pointer"
+                        >
+                          Reject
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyId === `ad_${ad.id}`}
+                          onClick={() => void handleModerateAd(ad, 'paused')}
+                          className="rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold cursor-pointer"
+                        >
+                          Pause
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyId === `ad_${ad.id}`}
+                          onClick={() => void handleModerateAd(ad, 'active')}
+                          className="rounded-xl bk-btn-primary px-4 py-2 text-xs font-semibold cursor-pointer"
+                        >
+                          {ad.status === 'active' ? 'Live' : 'Approve Live'}
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </section>
           )}
@@ -1229,7 +1710,9 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
               </div>
 
               <div className="space-y-2.5">
-                {scopedCatalog.slice(0, 40).map((item) => (
+                {scopedCatalog.slice(0, 40).map((item) => {
+                  const boosted = Boolean(item.boostTier && item.boostTier !== 'none');
+                  return (
                   <div
                     key={item.id}
                     className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 dark:border-slate-800 bk-surface p-4"
@@ -1248,11 +1731,12 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
                         <p className="font-mono-tabular text-xs text-slate-500 dark:text-slate-400">
                           {formatCurrency(item.price, item.currency, currency)} · {item.city} ({item.countryCode}) ·{' '}
                           <span className="uppercase">{item.status}</span>
+                          {boosted ? ` · ${item.boostTier?.replace(/_/g, ' ')}` : ''}
                         </p>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
                       {onSelectListing && (
                         <button
                           type="button"
@@ -1260,6 +1744,31 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
                           className="rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                         >
                           View
+                        </button>
+                      )}
+                      {hasTeamPermission('ads') && (
+                        <button
+                          type="button"
+                          disabled={busyId === `boost_${item.id}`}
+                          onClick={() => void handleToggleListingBoost(item)}
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold cursor-pointer ${
+                            boosted
+                              ? 'bk-active-accent'
+                              : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          <Flame className="h-3 w-3 bk-accent-text" />
+                          {boosted ? 'Unboost' : 'Boost 7d'}
+                        </button>
+                      )}
+                      {hasTeamPermission('ads') && onOpenCreateAd && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenCreateAd(item)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-xs font-semibold bk-accent-text hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                        >
+                          <Megaphone className="h-3 w-3" />
+                          Ad
                         </button>
                       )}
                       {item.status !== 'active' && (
@@ -1283,7 +1792,8 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
                       </button>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </section>
           )}

@@ -45,9 +45,11 @@ export const RegistrationLocationModal: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const [countryCode, setCountryCode] = useState(pendingRegistrationCountry.countryCode);
+
   const country = useMemo(
-    () => getWorldCountry(pendingRegistrationCountry.countryCode),
-    [pendingRegistrationCountry.countryCode]
+    () => getWorldCountry(countryCode),
+    [countryCode]
   );
 
   const brandName = siteTheme.brandName || 'Bikay';
@@ -77,7 +79,19 @@ export const RegistrationLocationModal: React.FC = () => {
   const [villageName, setVillageName] = useState(
     pendingRegistrationCountry.villageName || activeCity.villages[0]?.name || ''
   );
-  const [islandName, setIslandName] = useState('');
+  const [islandName, setIslandName] = useState(pendingRegistrationCountry.islandName || '');
+
+  const handleCountryChange = (nextCode: string) => {
+    const c = getWorldCountry(nextCode);
+    const s = c.states[0];
+    const ct = s.cities[0];
+    const vl = ct.villages[0]?.name || '';
+    setCountryCode(c.code);
+    setStateName(s.name);
+    setCityName(ct.name);
+    setVillageName(vl);
+    setIslandName(ct.villages[0]?.isIsland ? ct.villages[0].name : '');
+  };
 
   const handleGpsDetect = () => {
     setLocating(true);
@@ -86,11 +100,15 @@ export const RegistrationLocationModal: React.FC = () => {
         const c = getWorldCountry(detected.countryCode);
         const s = c.states.find((st) => st.name === detected.stateName) || c.states[0];
         const ct = s.cities.find((ci) => ci.name === detected.cityName) || s.cities[0];
-        const vl = ct.villages[0]?.name || '';
+        const vl = detected.villageName || ct.villages[0]?.name || '';
+        setCountryCode(c.code);
         setStateName(s.name);
         setCityName(ct.name);
         setVillageName(vl);
-        showToast(`Detected ${c.name} · ${s.name} · ${ct.name}`);
+        setIslandName(detected.islandName || '');
+        showToast(
+          `Detected ${c.name} · ${s.name} · ${ct.name}${detected.islandName ? ` · ${detected.islandName}` : ''}`
+        );
       })
       .finally(() => setLocating(false));
   };
@@ -277,11 +295,11 @@ export const RegistrationLocationModal: React.FC = () => {
             </div>
           </div>
 
-          {/* Exact Country -> Province -> City/Village -> Nearest Area (Searchable or Manual) */}
+          {/* Exact Country -> Province -> City/Village -> Nearest Area -> Island */}
           <CascadingLocationSelector
             mode="form"
             countryCode={country.code}
-            lockCountry
+            onChangeCountry={handleCountryChange}
             stateName={stateName}
             cityName={cityName}
             villageName={villageName}
@@ -289,8 +307,11 @@ export const RegistrationLocationModal: React.FC = () => {
             onChangeCity={(c) => setCityName(c)}
             onChangeVillage={(v) => setVillageName(v)}
             onPickQuickMatch={(match) => {
+              const targetCountry = getWorldCountry(match.countryCode);
+              setCountryCode(targetCountry.code);
               const targetState =
-                country.states.find((s) => s.name === match.stateName) || country.states[0];
+                targetCountry.states.find((s) => s.name === match.stateName) ||
+                targetCountry.states[0];
               setStateName(targetState.name);
               setCityName(
                 match.cityName !== 'ALL' ? match.cityName : targetState.cities[0]?.name || ''
@@ -300,6 +321,7 @@ export const RegistrationLocationModal: React.FC = () => {
                   ? match.villageName
                   : targetState.cities[0]?.villages[0]?.name || ''
               );
+              setIslandName(match.islandName || '');
             }}
             showIslandField
             islandName={islandName}

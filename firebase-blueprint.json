@@ -606,6 +606,56 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "kind", "senderId", "senderName", "recipientId", "amount", "currency", "note", "status", "createdAt", "updatedAt"]
+    },
+    "ServiceProvider": {
+      "title": "ServiceProvider",
+      "description": "Admin-managed multi-domain service provider configuration with Primary/Fallback/Standby roles and zero secret fields in Firestore.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-z0-9_]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "serviceDomain": { "type": "string", "enum": ["media_storage", "video_streaming", "database_search", "payments", "auth_messaging", "maps_geo", "moderation_ai"] },
+        "providerType": { "type": "string", "enum": ["builtin_default", "cloud_partner", "regional_partner"] },
+        "roleMode": { "type": "string", "enum": ["primary", "fallback", "standby"] },
+        "status": { "type": "string", "enum": ["active", "configured", "not_configured"] },
+        "enabledCountries": { "type": "array" },
+        "bucketOrZone": { "type": "string", "maxLength": 128 },
+        "region": { "type": "string", "maxLength": 64 },
+        "endpointUrl": { "type": "string", "maxLength": 300 },
+        "publicCdnUrl": { "type": "string", "maxLength": 300 },
+        "accountOrProjectId": { "type": "string", "maxLength": 128 },
+        "unsignedPreset": { "type": "string", "maxLength": 128 },
+        "directBrowserUpload": { "type": "boolean" },
+        "accessKeyHint": { "type": "string", "maxLength": 32 },
+        "hasSecretConfigured": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 240 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "serviceDomain", "providerType", "roleMode", "status", "enabledCountries", "directBrowserUpload", "hasSecretConfigured", "updatedAt"]
+    },
+    "PublicServiceRouting": {
+      "title": "PublicServiceRouting",
+      "description": "Publicly readable, Super-Admin-only non-secret active provider routing used for direct browser/Vercel uploads and feature provider resolution.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "active": { "type": "boolean" },
+        "mediaPrimaryId": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "mediaFallbackId": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "cloudinaryCloudName": { "type": "string", "maxLength": 80 },
+        "cloudinaryUploadPreset": { "type": "string", "maxLength": 128 },
+        "supabaseUrl": { "type": "string", "maxLength": 300 },
+        "supabaseBucket": { "type": "string", "maxLength": 128 },
+        "videoPrimaryId": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "videoFallbackId": { "type": "string", "maxLength": 64 },
+        "searchPrimaryId": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "mapsPrimaryId": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "paymentPrimaryId": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "messagingPrimaryId": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "moderationPrimaryId": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "active", "mediaPrimaryId", "mediaFallbackId", "videoPrimaryId", "searchPrimaryId", "mapsPrimaryId", "paymentPrimaryId", "messagingPrimaryId", "moderationPrimaryId", "updatedAt"]
     }
   },
   "firestore": {
@@ -700,6 +750,14 @@
     "/walletTransfers/{transferId}": {
       "schema": { "$ref": "#/entities/WalletTransfer" },
       "description": "Claimable P2P transfers, payment requests, and gift vouchers between wallet holders."
+    },
+    "/serviceProviders/{providerId}": {
+      "schema": { "$ref": "#/entities/ServiceProvider" },
+      "description": "Admin-managed service providers across media, video, search, payments, OTP/email, maps, and AI moderation (non-secret metadata only)."
+    },
+    "/publicServiceRouting/{routingId}": {
+      "schema": { "$ref": "#/entities/PublicServiceRouting" },
+      "description": "Publicly readable non-secret routing pointers so direct browser/Vercel uploads and maps/payments resolve the active Primary and Fallback providers."
     }
   }
 }

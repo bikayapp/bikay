@@ -1,8 +1,12 @@
 node_modules/
 build/
 dist/
+dev-dist/
+uploads/
 coverage/
 .DS_Store
 *.log
 .env*
 !.env.example
+public/assets/aistudio/Screen_Recording_*
+public/assets/aistudio/Screenshot_*

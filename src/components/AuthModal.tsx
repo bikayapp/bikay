@@ -15,17 +15,20 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
+import { LANGUAGES } from '../data/localization';
 import { useBikay } from '../context/BikayContext';
+import type { LanguageCode } from '../types/marketplace';
 
 function formatAuthError(err: unknown): string {
   const code = (err as { code?: string })?.code || '';
+  const host = typeof window !== 'undefined' ? window.location.hostname : 'bikay.vercel.app';
   switch (code) {
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
     case 'auth/user-not-found':
-      return 'Incorrect email or password. Double-check your details or reset your password.';
+      return 'Incorrect email or password. Double-check your details or tap "Forgot password?" below.';
     case 'auth/email-already-in-use':
-      return 'An account with this email already exists. Switch to Sign In instead.';
+      return 'An account with this email already exists. Switch to the Sign In tab above.';
     case 'auth/weak-password':
       return 'Please choose a stronger password with at least 6 characters.';
     case 'auth/invalid-email':
@@ -34,6 +37,15 @@ function formatAuthError(err: unknown): string {
       return 'Too many attempts. Wait a minute before trying again.';
     case 'auth/network-request-failed':
       return 'Network issue while connecting. Check your internet connection and retry.';
+    case 'auth/unauthorized-domain':
+      return `Sign-in is not enabled on "${host}" yet. Add "${host}" (e.g. bikay.vercel.app) under Firebase Console → Authentication → Settings → Authorized domains, then retry.`;
+    case 'auth/unauthorized-continue-uri':
+    case 'auth/invalid-continue-uri':
+      return `Email redirect domain "${host}" needs to be listed under Firebase Console → Authentication → Settings → Authorized domains.`;
+    case 'auth/popup-blocked':
+      return 'Your browser blocked the Google popup. Allow popups for this site or try again — automatic redirect will start.';
+    case 'auth/account-exists-with-different-credential':
+      return 'An account with this email already exists using Email & Password. Sign in with your email and password above.';
     case 'auth/operation-not-allowed':
       return 'Email/password sign-in is not yet enabled on this project. Use Continue with Google above, or enable Email/Password in Firebase Console.';
     case 'auth/user-disabled':
@@ -67,6 +79,8 @@ export const AuthModal: React.FC = () => {
     signOutUser,
     homeCountry,
     siteTheme,
+    language,
+    setLanguage,
   } = useBikay();
 
   const [mode, setMode] = useState<'login' | 'register'>(authModalState.mode);
@@ -224,16 +238,37 @@ export const AuthModal: React.FC = () => {
             </div>
           </div>
 
-          {!waitingEmailVerification && (
-            <button
-              type="button"
-              onClick={closeAuthModal}
-              aria-label="Close sign in window"
-              className="bk-control inline-flex h-9 w-9 items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          )}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <label className="bk-control bk-inset inline-flex items-center gap-1 border border-slate-200 dark:border-slate-700 px-2 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 min-h-[36px] cursor-pointer">
+              <Globe className="h-3 w-3 bk-primary-text shrink-0" />
+              <select
+                value={language}
+                onChange={(e) => void setLanguage(e.target.value as LanguageCode)}
+                aria-label="Switch language"
+                className="bg-transparent text-[11px] font-semibold text-slate-800 dark:text-slate-100 focus:outline-none cursor-pointer max-w-[76px]"
+              >
+                {LANGUAGES.map((lang) => (
+                  <option
+                    key={lang.code}
+                    value={lang.code}
+                    className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                  >
+                    {lang.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {!waitingEmailVerification && (
+              <button
+                type="button"
+                onClick={closeAuthModal}
+                aria-label="Close sign in window"
+                className="bk-control inline-flex h-9 w-9 items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Body */}

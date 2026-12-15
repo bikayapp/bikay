@@ -1,18 +1,23 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Archive,
+  ArrowLeft,
   AtSign,
   Bell,
   Bookmark,
   Camera,
   Check,
   CheckCircle2,
+  ChevronRight,
   Clock,
   Copy,
+  CreditCard,
   Download,
   ExternalLink,
   Eye,
   Globe,
+  Heart,
+  LayoutGrid,
   LifeBuoy,
   Loader2,
   LogOut,
@@ -30,12 +35,16 @@ import {
   RotateCcw,
   Shield,
   ShieldCheck,
+  ShoppingBag,
+  ShoppingCart,
   SlidersHorizontal,
+  Sparkles,
   Star,
   Store,
   Sun,
   Trash2,
   Truck,
+  User,
   UserCheck,
   Wallet,
   Wifi,
@@ -78,12 +87,22 @@ interface ProfileSettingsViewProps {
     duplicateFromAd?: Advertisement
   ) => void;
   onPreviewAd?: (ad: Advertisement) => void;
+  onOpenActivity?: (target: 'my_ads' | 'orders' | 'saved' | 'packages' | 'alerts') => void;
+  onNavigateExplore?: () => void;
+  onNavigateAdmin?: () => void;
 }
 
-type ProfileTab = 'profile' | 'storefront' | 'preferences' | 'trust' | 'privacy';
+type ProfileTab =
+  | 'hub'
+  | 'profile_menu'
+  | 'profile'
+  | 'storefront'
+  | 'preferences'
+  | 'trust'
+  | 'privacy';
 
 /**
- * Comprehensive User Profile, Seller Studio, Preferences & Account Security Center.
+ * Comprehensive User Profile, Account Hub, Seller Studio, Preferences & Account Security Center.
  */
 export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
   onSelectListing,
@@ -92,6 +111,8 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
   onViewProfile,
   onOpenCreateAd,
   onPreviewAd,
+  onOpenActivity,
+  onNavigateAdmin,
 }) => {
   const {
     user,
@@ -149,10 +170,14 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
     wallet,
     isWalletEnabled,
     setShowWalletModal,
+    cartCount,
+    setShowCartDrawer,
+    unreadNotificationCount,
+    isSuperAdmin,
     showToast,
   } = useBikay();
 
-  const [activeTab, setActiveTab] = useState<ProfileTab>('profile');
+  const [activeTab, setActiveTab] = useState<ProfileTab>('hub');
   const [displayName, setDisplayName] = useState('');
   const [username, setUsername] = useState('');
   const [avatarUrl, setAvatarUrl] = useState('');
@@ -776,19 +801,29 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
 
   const profileTabs: { id: ProfileTab; label: string; count?: number }[] = isBuyerRole
     ? [
-        { id: 'profile', label: 'Buyer Profile & Delivery' },
+        { id: 'hub', label: 'Account Hub' },
+        { id: 'profile', label: 'Edit Profile & Address' },
         { id: 'storefront', label: 'Watchlist & Pinned', count: savedListings.length },
-        { id: 'preferences', label: 'Preferences & Alerts' },
-        { id: 'trust', label: 'Buyer Tick & Safety', count: grantedTickSet.size },
+        { id: 'preferences', label: 'Settings & Alerts' },
+        { id: 'trust', label: 'Verification & Safety', count: grantedTickSet.size },
         { id: 'privacy', label: 'Privacy & Data' },
       ]
     : [
-        { id: 'profile', label: 'Profile & Store Setup' },
+        { id: 'hub', label: 'Account Hub' },
+        { id: 'profile', label: 'Edit Profile & Store' },
         { id: 'storefront', label: 'Store (COD) & Ads', count: myListings.length },
-        { id: 'preferences', label: 'Preferences & Alerts' },
-        { id: 'trust', label: 'KYC, Ticks & Plans', count: grantedTickSet.size },
+        { id: 'preferences', label: 'Settings & Alerts' },
+        { id: 'trust', label: 'Plans, Boosts & Ticks', count: grantedTickSet.size },
         { id: 'privacy', label: 'Privacy & Data' },
       ];
+
+  const myOrdersTotalCount = orders.filter(
+    (o) => o.buyerId === user.uid || o.sellerId === user.uid
+  ).length;
+  const activeTabLabel =
+    activeTab === 'profile_menu'
+      ? 'Profile'
+      : profileTabs.find((t) => t.id === activeTab)?.label || 'Account Details';
 
   return (
     <div className="bk-container px-4 py-6 pb-24 sm:px-6 lg:px-8 space-y-6">
@@ -865,6 +900,24 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <RoleSwitcher compact />
+            {onOpenActivity && (
+              <button
+                type="button"
+                onClick={() => onOpenActivity('alerts')}
+                aria-label="Notifications and alerts"
+                className="bk-control bk-surface relative inline-flex h-10 w-10 items-center justify-center border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+              >
+                <Bell className="h-4 w-4 bk-primary-text" />
+                {unreadNotificationCount > 0 && (
+                  <span
+                    className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 font-mono-tabular text-[9px] font-bold text-white"
+                    style={{ backgroundColor: 'var(--bk-accent)' }}
+                  >
+                    {unreadNotificationCount > 9 ? '9+' : unreadNotificationCount}
+                  </span>
+                )}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setShowWalletModal(true)}
@@ -1070,39 +1123,382 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
           </div>
         </aside>
 
-        {/* Mobile/Tablet Segmented Tabs */}
-        <div
-          role="tablist"
-          aria-label="Profile sections"
-          className="bk-surface lg:hidden flex items-center gap-1.5 overflow-x-auto border border-slate-200 dark:border-slate-800 p-1.5 no-scrollbar"
-        >
-          {profileTabs.map((tab) => {
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setActiveTab(tab.id)}
-                className={`bk-control inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors min-h-[42px] ${
-                  active
-                    ? 'bk-btn-primary'
-                    : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
-                }`}
-              >
-                <span>{tab.label}</span>
-                {typeof tab.count === 'number' && (
-                  <span className={`font-mono-tabular text-xs ${active ? 'text-white/90' : 'text-slate-400'}`}>
-                    {tab.count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
+        {/* Mobile/Tablet Quick Sub-Navigation Bar when inside a sub-page */}
+        {activeTab !== 'hub' && (
+          <div className="lg:hidden flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveTab('hub')}
+              className="bk-control bk-surface inline-flex items-center gap-2 border border-slate-200 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-h-[44px]"
+            >
+              <ArrowLeft className="h-4 w-4 bk-primary-text" />
+              <span>Account</span>
+            </button>
+            <span className="text-xs font-semibold text-slate-600 dark:text-slate-300 truncate">
+              {activeTabLabel}
+            </span>
+          </div>
+        )}
 
         <div className="lg:col-span-9 min-w-0 space-y-6">
+
+      {/* TAB 0: CLEAN ACCOUNT HUB (1-Tap Visual Quick Tiles + Chevron Settings List) */}
+      {activeTab === 'hub' && (
+        <div className="space-y-5">
+          {/* Top Visual Quick Tiles: Orders, Favourites, Cart, Wallet */}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <button
+              type="button"
+              onClick={() =>
+                onOpenActivity ? onOpenActivity('orders') : setActiveTab('storefront')
+              }
+              className="bk-surface bk-hover-primary flex flex-col items-start gap-2 border border-slate-200 dark:border-slate-800 p-4 text-left transition-all active:scale-[0.98] cursor-pointer min-h-[88px]"
+            >
+              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-50 dark:bg-sky-950/40 text-sky-600 dark:text-sky-300">
+                <ShoppingBag className="h-5 w-5" />
+              </span>
+              <div className="min-w-0 w-full">
+                <p className="text-sm font-bold text-slate-900 dark:text-white">Orders</p>
+                <p className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                  {myOrdersTotalCount} active &amp; past
+                </p>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                onOpenActivity ? onOpenActivity('saved') : setActiveTab('storefront')
+              }
+              className="bk-surface bk-hover-accent flex flex-col items-start gap-2 border border-slate-200 dark:border-slate-800 p-4 text-left transition-all active:scale-[0.98] cursor-pointer min-h-[88px]"
+            >
+              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-300">
+                <Heart className="h-5 w-5" />
+              </span>
+              <div className="min-w-0 w-full">
+                <p className="text-sm font-bold text-slate-900 dark:text-white">Favourites</p>
+                <p className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                  {savedListingIds.length} saved items
+                </p>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowCartDrawer(true)}
+              className="bk-surface bk-hover-primary flex flex-col items-start gap-2 border border-slate-200 dark:border-slate-800 p-4 text-left transition-all active:scale-[0.98] cursor-pointer min-h-[88px]"
+            >
+              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-300">
+                <ShoppingCart className="h-5 w-5" />
+              </span>
+              <div className="min-w-0 w-full">
+                <p className="text-sm font-bold text-slate-900 dark:text-white">Cart</p>
+                <p className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                  {cartCount} {cartCount === 1 ? 'item' : 'items'} in cart
+                </p>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowWalletModal(true)}
+              className="bk-surface bk-hover-primary flex flex-col items-start gap-2 border border-slate-200 dark:border-slate-800 p-4 text-left transition-all active:scale-[0.98] cursor-pointer min-h-[88px]"
+            >
+              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-300">
+                <Wallet className="h-5 w-5" />
+              </span>
+              <div className="min-w-0 w-full">
+                <p className="text-sm font-bold text-slate-900 dark:text-white">Wallet</p>
+                <p className="font-mono-tabular truncate text-[11px] text-slate-500 dark:text-slate-400">
+                  {isWalletEnabled
+                    ? wallet?.hideBalanceInHeader
+                      ? 'Balance hidden'
+                      : formatCurrency(
+                          wallet?.balance ?? 0,
+                          wallet?.currency || homeCountry.currency,
+                          currency
+                        )
+                    : 'Paused'}
+                </p>
+              </div>
+            </button>
+          </div>
+
+          {/* Highlighted Promo Banner: Buy Discounted Packages */}
+          <button
+            type="button"
+            onClick={() =>
+              onOpenActivity ? onOpenActivity('packages') : setActiveTab('trust')
+            }
+            className="bk-surface bk-active-accent flex w-full items-center justify-between gap-4 border p-4 sm:p-5 text-left transition-all hover:opacity-95 active:scale-[0.99] cursor-pointer min-h-[72px]"
+          >
+            <div className="flex items-center gap-3.5 min-w-0">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bk-btn-accent shadow-sm">
+                <Sparkles className="h-5 w-5" />
+              </span>
+              <div className="min-w-0">
+                <p className="font-display text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                  Buy Discounted Packages
+                </p>
+                <p className="text-xs text-slate-600 dark:text-slate-300 truncate">
+                  Save more on Spotlight Ad Boosts, Pro Store plans &amp; featured listings
+                </p>
+              </div>
+            </div>
+            <ChevronRight className="h-5 w-5 shrink-0 bk-accent-text" />
+          </button>
+
+          {/* Clean 1-Tap Chevron Menu List */}
+          <div className="bk-surface divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 overflow-hidden">
+            {[
+              {
+                id: 'profile_menu',
+                title: 'Profile',
+                subtitle: 'Edit profile, photo, @username & view your public profile',
+                icon: User,
+                tone: 'bg-sky-50 dark:bg-sky-950/40 text-sky-600 dark:text-sky-300',
+                onClick: () => setActiveTab('profile_menu'),
+              },
+              {
+                id: 'my_ads',
+                title: 'My Ads & Store Inventory',
+                subtitle: `${myListings.length} posted · manage status, price drops & boosts`,
+                icon: LayoutGrid,
+                tone: 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-300',
+                onClick: () =>
+                  onOpenActivity ? onOpenActivity('my_ads') : setActiveTab('storefront'),
+              },
+              {
+                id: 'orders_packages',
+                title: 'Orders & Bought Packages',
+                subtitle: `${myOrdersTotalCount} delivery orders · view active ad boosts & plans`,
+                icon: Package,
+                tone: 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-300',
+                onClick: () =>
+                  onOpenActivity ? onOpenActivity('orders') : setActiveTab('storefront'),
+              },
+              {
+                id: 'notifications',
+                title: 'Notifications & Price Drops',
+                subtitle:
+                  unreadNotificationCount > 0
+                    ? `${unreadNotificationCount} unread alerts waiting for you`
+                    : 'All order updates, messages & watchlist alerts',
+                icon: Bell,
+                tone: 'bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-300',
+                onClick: () =>
+                  onOpenActivity ? onOpenActivity('alerts') : setActiveTab('preferences'),
+              },
+              {
+                id: 'payments',
+                title: 'Wallet & Payment Options',
+                subtitle: 'Balance, top-up history, COD & escrow protection',
+                icon: CreditCard,
+                tone: 'bg-teal-50 dark:bg-teal-950/40 text-teal-600 dark:text-teal-300',
+                onClick: () => setShowWalletModal(true),
+              },
+              {
+                id: 'addresses',
+                title: 'Addresses & Local Market',
+                subtitle:
+                  [island, activeCity.name, activeState.name, homeCountry.name]
+                    .filter(Boolean)
+                    .join(', ') || 'Set your city, village or island',
+                icon: MapPin,
+                tone: 'bg-orange-50 dark:bg-orange-950/40 text-orange-600 dark:text-orange-300',
+                onClick: () => setActiveTab('profile'),
+              },
+              {
+                id: 'verification',
+                title: 'Verification, Ticks & Membership Plans',
+                subtitle: `${effectivePlan.name} · ${grantedTickSet.size} earned trust tick(s)`,
+                icon: ShieldCheck,
+                tone: 'bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-300',
+                onClick: () => setActiveTab('trust'),
+              },
+              {
+                id: 'settings',
+                title: 'Settings & Preferences',
+                subtitle: `Language (${language.toUpperCase()}), Currency (${currency}), Radius (${radiusKm >= 2500 ? 'Countrywide' : `${radiusKm}km`}) & Theme`,
+                icon: SlidersHorizontal,
+                tone: 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200',
+                onClick: () => setActiveTab('preferences'),
+              },
+              {
+                id: 'privacy',
+                title: 'Privacy & Account Data',
+                subtitle: 'Download JSON export, restore hidden ads & security',
+                icon: Shield,
+                tone: 'bg-purple-50 dark:bg-purple-950/40 text-purple-600 dark:text-purple-300',
+                onClick: () => setActiveTab('privacy'),
+              },
+              ...(supportEnabled
+                ? [
+                    {
+                      id: 'help',
+                      title: 'Feedback & Help Center',
+                      subtitle: 'Safety tips, order help & support tickets',
+                      icon: LifeBuoy,
+                      tone: 'bg-cyan-50 dark:bg-cyan-950/40 text-cyan-600 dark:text-cyan-300',
+                      onClick: () =>
+                        openSupportCenter({ initialTab: 'solutions', pageContext: 'profile' }),
+                    },
+                  ]
+                : []),
+              ...(onNavigateAdmin
+                ? [
+                    {
+                      id: 'admin',
+                      title: isSuperAdmin ? 'Super Admin Control Panel' : 'Team Operations Dashboard',
+                      subtitle: 'Manage listings, countries, themes, templates & users',
+                      icon: ShieldCheck,
+                      tone: 'bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-300',
+                      onClick: onNavigateAdmin,
+                    },
+                  ]
+                : []),
+            ].map((row) => {
+              const Icon = row.icon;
+              return (
+                <button
+                  key={row.id}
+                  type="button"
+                  onClick={row.onClick}
+                  className="flex w-full items-center justify-between gap-3 px-4 sm:px-5 py-3.5 text-left hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors cursor-pointer min-h-[60px]"
+                >
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <span
+                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${row.tone}`}
+                    >
+                      <Icon className="h-5 w-5" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                        {row.title}
+                      </p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                        {row.subtitle}
+                      </p>
+                    </div>
+                  </div>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Quick Install App + Sign Out Footer Row */}
+          <div className="bk-surface border border-slate-200 dark:border-slate-800 p-4 flex flex-wrap items-center justify-between gap-3">
+            <PWAInstallButton />
+            <button
+              type="button"
+              onClick={() => void signOutUser()}
+              className="bk-control inline-flex items-center gap-2 border border-rose-200 dark:border-rose-900 px-4 py-2 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer min-h-[44px]"
+            >
+              <LogOut className="h-4 w-4" />
+              <span>Sign Out</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* SUB-MENU: PROFILE CHOOSER (Edit Profile vs Public Profile) */}
+      {activeTab === 'profile_menu' && (
+        <div className="bk-surface border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden">
+          <div className="flex items-center justify-between gap-3 px-5 py-4">
+            <div>
+              <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+                Profile Options
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Choose whether to update your profile details or preview how buyers see you.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('hub')}
+              className="hidden lg:inline-flex items-center gap-1.5 text-xs font-semibold bk-primary-text hover:underline cursor-pointer"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Account Hub</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('profile')}
+            className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors cursor-pointer min-h-[64px]"
+          >
+            <div className="flex items-center gap-3.5 min-w-0">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-50 dark:bg-sky-950/40 text-sky-600 dark:text-sky-300">
+                <User className="h-5 w-5" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                  Edit Profile &amp; Local Address
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Update name, photo, @username, phone OTP, COD store &amp; area
+                </p>
+              </div>
+            </div>
+            <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+          </button>
+
+          {onViewProfile && (
+            <button
+              type="button"
+              onClick={() =>
+                onViewProfile({
+                  userId: user.uid,
+                  displayName: userPublic?.displayName || user.displayName || 'Member',
+                  verified: userPublic?.verificationStatus === 'verified',
+                  countryCode: userPublic?.countryCode || homeCountry.code,
+                })
+              }
+              className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors cursor-pointer min-h-[64px]"
+            >
+              <div className="flex items-center gap-3.5 min-w-0">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-300">
+                  <Eye className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                    Public Profile
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Preview your storefront, published ads, trust badges &amp; buyer reviews
+                  </p>
+                </div>
+              </div>
+              <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+            </button>
+          )}
+
+          {!isBuyerRole && (
+            <button
+              type="button"
+              onClick={() => setShowStoreQr(true)}
+              className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors cursor-pointer min-h-[64px]"
+            >
+              <div className="flex items-center gap-3.5 min-w-0">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-300">
+                  <QrCode className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                    Store QR Poster &amp; Direct Link
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Print or share your storefront QR code with walk-in buyers
+                  </p>
+                </div>
+              </div>
+              <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+            </button>
+          )}
+        </div>
+      )}
 
       {/* TAB 1: PROFILE & LOCAL ADDRESS */}
       {activeTab === 'profile' && (

@@ -15,6 +15,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  Flame,
   Globe,
   HardDrive,
   KeyRound,
@@ -95,6 +96,7 @@ import {
   type VerificationRequest,
 } from '../types/marketplace';
 import { AdminCountryControlsTab } from './AdminCountryControlsTab';
+import { AdminServiceProvidersTab } from './AdminServiceProvidersTab';
 import { AdminSupportReportsTab } from './AdminSupportReportsTab';
 import { AdminTeamManagementTab } from './AdminTeamManagementTab';
 import { AdminTemplatesTab } from './AdminTemplatesTab';
@@ -112,6 +114,7 @@ type AdminTab =
   | 'team'
   | 'governance'
   | 'templates'
+  | 'service_providers'
   | 'cloud_storage'
   | 'orders'
   | 'tools';
@@ -193,11 +196,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   } = useBikay();
 
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
+  const [adminQuickJump, setAdminQuickJump] = useState('');
+  const [quickFindOpen, setQuickFindOpen] = useState(false);
+  const quickFindRef = useRef<HTMLInputElement>(null);
+  const quickFindBoxRef = useRef<HTMLDivElement>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [noteById, setNoteById] = useState<Record<string, string>>({});
   const [seeding, setSeeding] = useState(false);
   const [seedingAds, setSeedingAds] = useState(false);
   const [bulkApproving, setBulkApproving] = useState(false);
+  const [bulkApprovingAds, setBulkApprovingAds] = useState(false);
   const [aiCheckingId, setAiCheckingId] = useState<string | null>(null);
 
   // Catalog tab filters
@@ -293,12 +301,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   useEffect(() => {
     const onOutside = (e: MouseEvent) => {
+      const target = e.target as Node;
       if (openMenuId && !(e.target as HTMLElement | null)?.closest(`[data-admin-menu="${openMenuId}"]`)) {
         setOpenMenuId(null);
       }
+      if (quickFindBoxRef.current && !quickFindBoxRef.current.contains(target)) {
+        setQuickFindOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        quickFindRef.current?.focus();
+        setQuickFindOpen(true);
+      } else if (e.key === 'Escape') {
+        setQuickFindOpen(false);
+      }
     };
     document.addEventListener('mousedown', onOutside);
-    return () => document.removeEventListener('mousedown', onOutside);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      document.removeEventListener('keydown', onKeyDown);
+    };
   }, [openMenuId]);
 
   const pendingUsers = useMemo(
@@ -637,6 +662,60 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     } finally {
       setBusyId(null);
       setOpenMenuId(null);
+    }
+  };
+
+  const handleToggleListingBoost = async (item: Listing) => {
+    setBusyId(item.id);
+    const currentlyBoosted = Boolean(item.boostTier && item.boostTier !== 'none');
+    try {
+      await updateDoc(doc(db, 'listings', item.id), {
+        boostTier: currentlyBoosted ? 'none' : 'featured_7d',
+        boostExpiresAt: currentlyBoosted ? 0 : Date.now() + 7 * 24 * 60 * 60 * 1000,
+        updatedAt: serverTimestamp(),
+      });
+      showToast(
+        currentlyBoosted
+          ? 'Removed listing boost'
+          : 'Listing boosted (Featured 7d)!'
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `listings/${item.id}`);
+    } finally {
+      setBusyId(null);
+      setOpenMenuId(null);
+    }
+  };
+
+  const handleBulkApprovePendingAds = async () => {
+    if (pendingAds.length === 0) return;
+    setBulkApprovingAds(true);
+    try {
+      const batch = writeBatch(db);
+      for (const ad of pendingAds) {
+        const ref = doc(db, 'advertisements', ad.id);
+        batch.update(ref, {
+          status: 'active',
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+      await Promise.all(
+        pendingAds.map((ad) =>
+          createNotification({
+            userId: ad.ownerId,
+            type: 'listing_approved',
+            title: 'Sponsored Ad Approved Live',
+            body: `"${ad.title.slice(0, 48)}" is now active across Bikay.`,
+            linkTarget: 'activity',
+          })
+        )
+      );
+      showToast(`Approved ${pendingAds.length} pending ad campaign(s)!`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'advertisements');
+    } finally {
+      setBulkApprovingAds(false);
     }
   };
 
@@ -1775,75 +1854,162 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const tabs: {
     id: AdminTab;
     label: string;
+    group: 'daily' | 'growth' | 'rules' | 'system';
     icon: React.ComponentType<{ className?: string }>;
     badge?: number;
   }[] = [
-    { id: 'overview', label: 'Executive Overview', icon: LayoutDashboard },
+    { id: 'overview', label: 'Executive Overview', group: 'daily', icon: LayoutDashboard },
     {
       id: 'moderation',
       label: 'Moderation Queue',
+      group: 'daily',
       icon: ShieldCheck,
       badge: pendingModerationListings.length,
     },
     {
       id: 'support',
       label: 'Support & Reports',
+      group: 'daily',
       icon: LifeBuoy,
       badge: openSupportAndReportsCount,
     },
-    { id: 'catalog', label: 'Catalog Manager', icon: Package, badge: adminAllListings.length },
+    {
+      id: 'orders',
+      label: 'Escrow & Orders',
+      group: 'daily',
+      icon: Wallet,
+      badge: openDisputesCount > 0 ? openDisputesCount : adminAllOrders.length,
+    },
+    { id: 'catalog', label: 'Catalog Manager', group: 'growth', icon: Package, badge: adminAllListings.length },
     {
       id: 'ads',
       label: 'Ads & Campaigns',
+      group: 'growth',
       icon: Megaphone,
       badge: pendingAds.length > 0 ? pendingAds.length : adminAllAds.length,
     },
-    { id: 'users', label: 'KYC, Ticks & Users', icon: Users, badge: pendingUsers.length },
+    { id: 'users', label: 'KYC, Ticks & Users', group: 'growth', icon: Users, badge: pendingUsers.length },
     {
       id: 'country_controls',
       label: 'Global & User Switches',
+      group: 'rules',
       icon: Globe,
       badge: featureToggleRules.length,
     },
     {
       id: 'team',
       label: 'Admin Team & Roles',
+      group: 'rules',
       icon: UserCheck,
       badge: adminRecords.filter((r) => r.active !== false).length,
     },
     {
       id: 'governance',
       label: 'Ticks & Membership Plans',
+      group: 'rules',
       icon: Sliders,
     },
     {
       id: 'templates',
       label: 'Templates & Design',
+      group: 'system',
       icon: LayoutTemplate,
     },
     {
-      id: 'cloud_storage',
-      label: 'Cloud Storage',
-      icon: Cloud,
+      id: 'service_providers',
+      label: 'Service Providers Hub',
+      group: 'system',
+      icon: Server,
     },
     {
-      id: 'orders',
-      label: 'Escrow & Orders',
-      icon: Wallet,
-      badge: openDisputesCount > 0 ? openDisputesCount : adminAllOrders.length,
+      id: 'cloud_storage',
+      label: 'Cloud Storage Vault',
+      group: 'system',
+      icon: Cloud,
     },
-    { id: 'tools', label: 'Tools & Broadcast', icon: Bell },
+    { id: 'tools', label: 'Tools & Broadcast', group: 'system', icon: Bell },
   ];
+
+  const tabGroups: { id: 'daily' | 'growth' | 'rules' | 'system'; label: string }[] = [
+    { id: 'daily', label: 'Daily Operations' },
+    { id: 'growth', label: 'Catalog, Ads & Users' },
+    { id: 'rules', label: 'Platform Controls' },
+    { id: 'system', label: 'Design, Storage & Tools' },
+  ];
+
+  const filteredQuickTabs = useMemo(() => {
+    const q = adminQuickJump.trim().toLowerCase();
+    if (!q) return tabs;
+    return tabs.filter((t) => t.label.toLowerCase().includes(q) || t.id.toLowerCase().includes(q));
+  }, [adminQuickJump, pendingModerationListings.length, openSupportAndReportsCount, openDisputesCount, adminAllOrders.length, adminAllListings.length, pendingAds.length, adminAllAds.length, pendingUsers.length, featureToggleRules.length, adminRecords]);
 
   const totalVerticalCount = Math.max(
     1,
     verticalBreakdown.products + verticalBreakdown.real_estate + verticalBreakdown.auto
   );
 
+  const quickFindKeywords: Record<AdminTab, string> = {
+    overview: 'home today dashboard stats kpi summary',
+    moderation: 'approve pending listings review queue safety check',
+    support: 'tickets help abuse reports spam bugs contact messages',
+    orders: 'escrow payouts cod disputes refunds orders verification code',
+    catalog: 'products real estate auto cars property items inventory search',
+    ads: 'sponsored banners interstitial ad spaces promote boost ctr',
+    users: 'members kyc ticks verification badges wallet balance adjust',
+    country_controls: 'switches toggles features country global pause enable wallet cod maps ai',
+    team: 'moderators roles permissions staff invite access scopes',
+    governance: 'ticks badges membership plans pricing limits free pro vip',
+    templates: 'design theme branding logo colors fonts layout card style hero',
+    service_providers: 'providers media hosting cloud database auth maps payments push email failover',
+    cloud_storage: 's3 r2 cloudinary supabase firebase storage bucket cdn keys',
+    tools: 'broadcast announcement notify csv export sample seed data',
+  };
+
+  const quickFindMatches = useMemo(() => {
+    const q = adminQuickJump.trim().toLowerCase();
+    if (!q) return { tabs: [], users: [], listings: [] };
+    const matchedTabs = tabs.filter((t) =>
+      `${t.label} ${t.id} ${quickFindKeywords[t.id] || ''}`.toLowerCase().includes(q)
+    );
+    const matchedUsers = adminAllUsers
+      .filter((u) =>
+        `${u.displayName} ${u.username || ''} ${u.city || ''} ${u.countryCode} ${u.uid}`
+          .toLowerCase()
+          .includes(q)
+      )
+      .slice(0, 3);
+    const matchedListings = adminAllListings
+      .filter((l) =>
+        `${l.title} ${l.category} ${l.city} ${l.sellerName}`.toLowerCase().includes(q)
+      )
+      .slice(0, 3);
+    return { tabs: matchedTabs.slice(0, 5), users: matchedUsers, listings: matchedListings };
+  }, [
+    adminQuickJump,
+    adminAllUsers,
+    adminAllListings,
+    pendingModerationListings.length,
+    openSupportAndReportsCount,
+    openDisputesCount,
+    adminAllOrders.length,
+    pendingAds.length,
+    adminAllAds.length,
+    pendingUsers.length,
+    featureToggleRules.length,
+    adminRecords,
+  ]);
+
+  const urgentFocusTotal =
+    openDisputesCount +
+    openSupportAndReportsCount +
+    pendingModerationListings.length +
+    pendingAds.length +
+    pendingUsers.length;
+
   return (
     <div ref={menuRootRef} className="mx-auto max-w-7xl px-4 py-6 pb-24 sm:px-6 lg:px-8 space-y-6">
-      {/* Executive Header & Quick Actions */}
-      <div className="bk-surface border border-slate-200 dark:border-slate-800 p-5 sm:p-6">
+      {/* Executive Header, Universal Quick-Find & Quick Actions */}
+      <div className="bk-surface border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="min-w-0">
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider bk-primary-text">
@@ -1854,7 +2020,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               Super Admin Control Console
             </h1>
             <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-              Active Market: <span className="font-semibold text-slate-800 dark:text-slate-200">{homeCountry.name} ({homeCountry.code})</span> · Global, country &amp; per-user ON/OFF controls ({FEATURE_CATALOG.length} switches), wallet limits, team roster, templates &amp; cloud storage.
+              Active Market: <span className="font-semibold text-slate-800 dark:text-slate-200">{homeCountry.name} ({homeCountry.code})</span> · Easy command console for listings, ads, KYC, payouts, switches &amp; design.
             </p>
           </div>
 
@@ -1909,6 +2075,147 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Universal Admin Quick-Find Bar (Works on Mobile + Desktop) */}
+        <div ref={quickFindBoxRef} className="relative">
+          <div className="bk-control bk-inset bk-focus-primary flex items-center gap-2 border border-slate-200 dark:border-slate-700 px-3.5 min-h-[44px]">
+            <Search className="h-4 w-4 text-slate-400 shrink-0" />
+            <input
+              ref={quickFindRef}
+              type="search"
+              value={adminQuickJump}
+              onFocus={() => setQuickFindOpen(true)}
+              onChange={(e) => {
+                setAdminQuickJump(e.target.value);
+                setQuickFindOpen(true);
+              }}
+              placeholder="Quick-Find any setting, user, listing, ticket, cloud provider, or switch (Ctrl+K)..."
+              aria-label="Quick-Find any admin tool, user, or listing"
+              className="w-full bg-transparent py-2 text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
+            />
+            {adminQuickJump && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAdminQuickJump('');
+                  setQuickFindOpen(false);
+                }}
+                className="text-xs font-medium text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+
+          {quickFindOpen && adminQuickJump.trim().length > 0 && (
+            <div className="bk-surface absolute left-0 right-0 top-full z-40 mt-2 max-h-[380px] overflow-y-auto border border-slate-200 dark:border-slate-700 p-2 shadow-xl space-y-2">
+              {quickFindMatches.tabs.length === 0 &&
+              quickFindMatches.users.length === 0 &&
+              quickFindMatches.listings.length === 0 ? (
+                <p className="px-3 py-4 text-center text-xs text-slate-500">
+                  No matching admin tools, users, or listings found for “{adminQuickJump}”.
+                </p>
+              ) : (
+                <>
+                  {quickFindMatches.tabs.length > 0 && (
+                    <div>
+                      <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Admin Sections &amp; Controls
+                      </p>
+                      {quickFindMatches.tabs.map((tab) => {
+                        const Icon = tab.icon;
+                        return (
+                          <button
+                            key={`qf-tab-${tab.id}`}
+                            type="button"
+                            onClick={() => {
+                              setActiveTab(tab.id);
+                              setQuickFindOpen(false);
+                              setAdminQuickJump('');
+                            }}
+                            className="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                          >
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <Icon className="h-4 w-4 bk-primary-text shrink-0" />
+                              <span className="truncate">{tab.label}</span>
+                            </span>
+                            {typeof tab.badge === 'number' && tab.badge > 0 && (
+                              <span className="font-mono-tabular text-xs font-bold bk-accent-text">
+                                {tab.badge}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {quickFindMatches.users.length > 0 && (
+                    <div className="border-t border-slate-100 dark:border-slate-800 pt-1.5">
+                      <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Matching Members
+                      </p>
+                      {quickFindMatches.users.map((u) => (
+                        <button
+                          key={`qf-usr-${u.uid}`}
+                          type="button"
+                          onClick={() => {
+                            setUserSearch(u.displayName || u.uid);
+                            setActiveTab('users');
+                            setQuickFindOpen(false);
+                            setAdminQuickJump('');
+                          }}
+                          className="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                        >
+                          <span className="truncate font-semibold">
+                            {u.displayName}{' '}
+                            <span className="font-normal text-slate-500">
+                              · {u.city || u.countryCode}
+                            </span>
+                          </span>
+                          <span className="text-[11px] font-semibold bk-primary-text shrink-0">
+                            Open Member →
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {quickFindMatches.listings.length > 0 && (
+                    <div className="border-t border-slate-100 dark:border-slate-800 pt-1.5">
+                      <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Matching Listings
+                      </p>
+                      {quickFindMatches.listings.map((l) => (
+                        <button
+                          key={`qf-lst-${l.id}`}
+                          type="button"
+                          onClick={() => {
+                            setCatalogSearch(l.title.slice(0, 32));
+                            setActiveTab('catalog');
+                            setQuickFindOpen(false);
+                            setAdminQuickJump('');
+                          }}
+                          className="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                        >
+                          <span className="truncate font-semibold">
+                            {l.title}{' '}
+                            <span className="font-normal text-slate-500">
+                              · {l.category} · {l.city}
+                            </span>
+                          </span>
+                          <span className="text-[11px] font-semibold bk-primary-text shrink-0">
+                            Open Catalog →
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* 4-Column Operational Scorecard */}
@@ -1931,17 +2238,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
         <button
           type="button"
-          onClick={() => setActiveTab('catalog')}
+          onClick={() => {
+            if (pendingAds.length > 0) setAdStatusFilter('pending_review');
+            setActiveTab('ads');
+          }}
           className="bk-surface bk-hover-primary text-left border border-slate-200 dark:border-slate-800 p-4 sm:p-5 transition-colors cursor-pointer"
         >
           <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-            Firestore Catalog
+            Ads &amp; Boosts
           </p>
           <p className="mt-1.5 font-mono-tabular text-2xl font-bold bk-primary-text">
-            {adminAllListings.length}
+            {adTotals.activeCount} live
+            {pendingAds.length > 0 && (
+              <span className="ml-2 text-sm font-semibold bk-accent-text">
+                +{pendingAds.length}
+              </span>
+            )}
           </p>
           <p className="mt-1 font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
-            {activeCatalogCount} live · {verticalBreakdown.products} Prod · {verticalBreakdown.real_estate} RE · {verticalBreakdown.auto} Auto
+            {adTotals.impressions.toLocaleString()} views · {adTotals.ctr}% CTR
           </p>
         </button>
 
@@ -2024,41 +2339,63 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {/* Responsive Desktop Sidebar Rail + Main Operations Viewport */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
         <aside className="hidden lg:block lg:col-span-3 sticky top-20 space-y-4">
-          <nav
-            aria-label="Admin sidebar navigation"
-            className="bk-surface border border-slate-200 dark:border-slate-800 p-2.5 space-y-1"
-          >
-            {tabs.map((tab) => {
-              const Icon = tab.icon;
-              const active = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`bk-control flex w-full items-center justify-between gap-2.5 px-3.5 py-2.5 text-xs font-semibold transition-colors cursor-pointer min-h-[42px] ${
-                    active
-                      ? 'bk-btn-primary'
-                      : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  <span className="flex items-center gap-2.5 min-w-0">
-                    <Icon className="h-4 w-4 shrink-0" />
-                    <span className="truncate">{tab.label}</span>
-                  </span>
-                  {typeof tab.badge === 'number' && tab.badge > 0 && (
-                    <span
-                      className={`font-mono-tabular text-xs shrink-0 ${
-                        active ? 'text-white/90' : 'bk-accent-text'
-                      }`}
-                    >
-                      {tab.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
+          <div className="bk-surface border border-slate-200 dark:border-slate-800 p-2.5 space-y-3">
+            {/* Quick Jump Filter */}
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-slate-400" />
+              <input
+                type="search"
+                value={adminQuickJump}
+                onChange={(e) => setAdminQuickJump(e.target.value)}
+                placeholder="Jump to tool or queue..."
+                className="bk-control bk-inset w-full border border-slate-200 dark:border-slate-700 pl-8 pr-2.5 py-2 text-xs"
+              />
+            </div>
+
+            <nav aria-label="Admin sidebar navigation" className="space-y-3">
+              {tabGroups.map((grp) => {
+                const groupItems = filteredQuickTabs.filter((t) => t.group === grp.id);
+                if (groupItems.length === 0) return null;
+                return (
+                  <div key={grp.id} className="space-y-1">
+                    <p className="px-2.5 pt-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                      {grp.label}
+                    </p>
+                    {groupItems.map((tab) => {
+                      const Icon = tab.icon;
+                      const active = activeTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setActiveTab(tab.id)}
+                          className={`bk-control flex w-full items-center justify-between gap-2.5 px-3 py-2 text-xs font-semibold transition-colors cursor-pointer min-h-[40px] ${
+                            active
+                              ? 'bk-btn-primary'
+                              : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2.5 min-w-0">
+                            <Icon className="h-4 w-4 shrink-0" />
+                            <span className="truncate">{tab.label}</span>
+                          </span>
+                          {typeof tab.badge === 'number' && tab.badge > 0 && (
+                            <span
+                              className={`font-mono-tabular text-xs shrink-0 ${
+                                active ? 'text-white/90' : 'bk-accent-text'
+                              }`}
+                            >
+                              {tab.badge}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </nav>
+          </div>
 
           {/* Compact Triage Summary */}
           <div className="bk-surface border border-slate-200 dark:border-slate-800 p-4 space-y-2.5">
@@ -2093,9 +2430,145 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </aside>
 
         <div className="lg:col-span-9 min-w-0 space-y-6">
-          {/* TAB 0: EXECUTIVE OVERVIEW */}
+          {/* TAB 0: EXECUTIVE OVERVIEW — TODAY'S FOCUS + PRIORITY QUEUES */}
           {activeTab === 'overview' && (
             <section className="space-y-6">
+              {/* Today's Focus Strip (Ordered by Urgency, or Calm All-Clear State) */}
+              {urgentFocusTotal > 0 ? (
+                <div className="bk-surface border border-amber-300/70 dark:border-amber-800/70 bg-amber-50/60 dark:bg-amber-950/20 p-4 sm:p-5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="font-display text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                        Today&apos;s Focus · {urgentFocusTotal} item{urgentFocusTotal === 1 ? '' : 's'} waiting
+                      </p>
+                      <p className="text-xs text-slate-600 dark:text-slate-300">
+                        Jump straight to what needs your review right now — ordered by priority.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {pendingModerationListings.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={bulkApproving}
+                          onClick={() => void handleBulkApprovePending()}
+                          className="bk-btn-primary inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          Approve {pendingModerationListings.length} Listings
+                        </button>
+                      )}
+                      {pendingAds.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={bulkApprovingAds}
+                          onClick={() => void handleBulkApprovePendingAds()}
+                          className="bk-btn-accent inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                        >
+                          <Megaphone className="h-3.5 w-3.5" />
+                          Approve {pendingAds.length} Ads
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {openDisputesCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenDisputesOnly(true);
+                          setActiveTab('orders');
+                        }}
+                        className="bk-control inline-flex items-center gap-1.5 border border-red-300 dark:border-red-800 bg-white dark:bg-[#121C1B] px-3 py-1.5 text-xs font-semibold text-red-700 dark:text-red-300 cursor-pointer"
+                      >
+                        <ShieldAlert className="h-3.5 w-3.5" />
+                        {openDisputesCount} Open Disputes →
+                      </button>
+                    )}
+                    {openSupportAndReportsCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('support')}
+                        className="bk-control inline-flex items-center gap-1.5 border border-amber-300 dark:border-amber-700 bg-white dark:bg-[#121C1B] px-3 py-1.5 text-xs font-semibold text-amber-800 dark:text-amber-200 cursor-pointer"
+                      >
+                        <LifeBuoy className="h-3.5 w-3.5" />
+                        {openSupportAndReportsCount} Support &amp; Reports →
+                      </button>
+                    )}
+                    {pendingModerationListings.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('moderation')}
+                        className="bk-control inline-flex items-center gap-1.5 border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer"
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5 bk-primary-text" />
+                        {pendingModerationListings.length} Listings Waiting →
+                      </button>
+                    )}
+                    {pendingAds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAdStatusFilter('pending_review');
+                          setActiveTab('ads');
+                        }}
+                        className="bk-control inline-flex items-center gap-1.5 border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer"
+                      >
+                        <Megaphone className="h-3.5 w-3.5 bk-accent-text" />
+                        {pendingAds.length} Ads Waiting →
+                      </button>
+                    )}
+                    {pendingUsers.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('users')}
+                        className="bk-control inline-flex items-center gap-1.5 border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer"
+                      >
+                        <UserCheck className="h-3.5 w-3.5 bk-primary-text" />
+                        {pendingUsers.length} KYC / Plan Requests →
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="bk-surface border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/50 dark:bg-emerald-950/20 p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <CheckCircle2 className="h-5 w-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <div>
+                      <p className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                        All Caught Up Today
+                      </p>
+                      <p className="text-xs text-slate-600 dark:text-slate-300">
+                        Zero pending listings, ads, KYC requests, tickets, or disputes right now.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('service_providers')}
+                      className="bk-control border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                    >
+                      Service Providers
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('country_controls')}
+                      className="bk-control border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                    >
+                      Feature Switches
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('templates')}
+                      className="bk-control border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                    >
+                      Design &amp; Theme
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Priority Action Queues */}
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div className="bk-surface border border-slate-200 dark:border-slate-800 p-5 flex flex-col justify-between gap-4">
@@ -2361,11 +2834,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setActiveTab('cloud_storage')}
+                    onClick={() => setActiveTab('service_providers')}
                     className="bk-control bk-active-primary inline-flex items-center gap-1.5 border px-3 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
                   >
+                    <Server className="h-3.5 w-3.5" />
+                    Service Providers Hub
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('cloud_storage')}
+                    className="bk-control inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
                     <Cloud className="h-3.5 w-3.5" />
-                    Cloud Storage ({getCloudProviderCatalogItem(activeCloudProvider.id).shortName})
+                    Media Engine ({getCloudProviderCatalogItem(activeCloudProvider.id).shortName})
                   </button>
                   <button
                     type="button"
@@ -2440,56 +2921,78 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   className="bk-surface border border-slate-200 dark:border-slate-800 p-5 space-y-4"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-4">
-                    <div className="space-y-1">
-                      <p className="font-mono-tabular text-xs text-slate-500 dark:text-slate-400">
-                        {item.vertical.replace('_', ' ')} · {item.category} · {item.condition} ·{' '}
-                        {item.village ? `${item.village}, ` : ''}
-                        {item.city}, {item.state} ({item.countryCode}) · Seller:{' '}
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onViewProfile?.({
-                              userId: item.sellerId,
-                              displayName: item.sellerName,
-                              verified: item.sellerVerified,
-                              countryCode: item.countryCode,
-                            })
-                          }
-                          className="font-semibold bk-primary-text hover:underline cursor-pointer"
-                        >
-                          {item.sellerName}
-                        </button>
-                      </p>
-                      <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-                        {item.title}
-                      </h3>
-                      <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                        {item.description}
-                      </p>
-                      {item.moderationNote && (
-                        <p className="pt-1 text-xs font-medium bk-primary-text">
-                          {item.moderationNote}
-                        </p>
+                    <div className="flex items-start gap-3.5 min-w-0 flex-1">
+                      {item.imageUrls[0] && (
+                        <img
+                          src={item.imageUrls[0]}
+                          alt={item.title}
+                          referrerPolicy="no-referrer"
+                          className="h-20 w-24 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                        />
                       )}
+                      <div className="space-y-1 min-w-0 flex-1">
+                        <p className="font-mono-tabular text-xs text-slate-500 dark:text-slate-400">
+                          {item.vertical.replace('_', ' ')} · {item.category} · {item.condition} ·{' '}
+                          {item.village ? `${item.village}, ` : ''}
+                          {item.city}, {item.state} ({item.countryCode}) · Seller:{' '}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onViewProfile?.({
+                                userId: item.sellerId,
+                                displayName: item.sellerName,
+                                verified: item.sellerVerified,
+                                countryCode: item.countryCode,
+                              })
+                            }
+                            className="font-semibold bk-primary-text hover:underline cursor-pointer"
+                          >
+                            {item.sellerName}
+                          </button>
+                        </p>
+                        <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                          {item.title}
+                        </h3>
+                        <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300 line-clamp-2">
+                          {item.description}
+                        </p>
+                        {item.moderationNote && (
+                          <p className="pt-1 text-xs font-medium bk-primary-text">
+                            {item.moderationNote}
+                          </p>
+                        )}
+                      </div>
                     </div>
 
-                    <div className="text-right">
+                    <div className="text-right shrink-0 space-y-1.5">
                       <p className="font-mono-tabular text-lg font-bold text-slate-900 dark:text-white">
                         {formatCurrency(item.price, item.currency, currency)}
                       </p>
-                      <button
-                        type="button"
-                        disabled={aiCheckingId === item.id}
-                        onClick={() => void handleRunAiReview(item)}
-                        className="bk-control mt-2 inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                      >
-                        {aiCheckingId === item.id ? (
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                        ) : (
-                          <Sparkles className="h-3 w-3 bk-accent-text" />
+                      <div className="flex flex-col items-end gap-1.5">
+                        {onSelectListing && (
+                          <button
+                            type="button"
+                            onClick={() => onSelectListing(item)}
+                            className="bk-control inline-flex items-center gap-1 border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                          >
+                            <Eye className="h-3 w-3" />
+                            Inspect Full Ad
+                          </button>
                         )}
-                        Run AI Safety Check
-                      </button>
+                        <button
+                          type="button"
+                          disabled={aiCheckingId === item.id}
+                          onClick={() => void handleRunAiReview(item)}
+                          className="bk-control inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                        >
+                          {aiCheckingId === item.id ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Sparkles className="h-3 w-3 bk-accent-text" />
+                          )}
+                          Run AI Safety Check
+                        </button>
+                      </div>
                     </div>
                   </div>
 
@@ -2734,6 +3237,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 <Award className="h-3.5 w-3.5" />
                                 {item.sellerVerified ? 'Remove Verified Tag' : 'Mark Seller Verified'}
                               </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleToggleListingBoost(item)}
+                                className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium bk-accent-text hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                              >
+                                <Flame className="h-3.5 w-3.5" />
+                                {item.boostTier && item.boostTier !== 'none'
+                                  ? 'Remove Featured Boost'
+                                  : 'Quick Boost (Featured 7d)'}
+                              </button>
                               {onOpenCreateAd && (
                                 <button
                                   type="button"
@@ -2786,6 +3299,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              {pendingAds.length > 0 && (
+                <button
+                  type="button"
+                  disabled={bulkApprovingAds}
+                  onClick={() => void handleBulkApprovePendingAds()}
+                  className="bk-btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold cursor-pointer"
+                >
+                  {bulkApprovingAds ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                  )}
+                  Approve All Pending ({pendingAds.length})
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => void refreshAdMetrics()}
@@ -2856,50 +3384,61 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
           </div>
 
-          {/* Ads Filter Bar */}
-          <div className="bk-surface grid grid-cols-1 gap-3 border border-slate-200 dark:border-slate-800 p-4 md:grid-cols-12">
-            <div className="relative md:col-span-6">
-              <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-              <input
-                type="search"
-                value={adSearch}
-                onChange={(e) => setAdSearch(e.target.value)}
-                placeholder="Search sponsor, headline, country, vertical..."
-                className="bk-control bk-inset w-full border border-slate-300 dark:border-slate-700 pl-9 pr-3 py-2 text-xs sm:text-sm"
-              />
+          {/* Quick Status Filter Tabs + Search */}
+          <div className="space-y-3">
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+              {[
+                { id: 'all' as const, label: 'All Campaigns', count: adminAllAds.length },
+                { id: 'pending_review' as const, label: 'Pending Review', count: pendingAds.length },
+                { id: 'active' as const, label: 'Active Live', count: adminAllAds.filter((a) => a.status === 'active').length },
+                { id: 'paused' as const, label: 'Paused', count: adminAllAds.filter((a) => a.status === 'paused').length },
+                { id: 'rejected' as const, label: 'Rejected', count: adminAllAds.filter((a) => a.status === 'rejected').length },
+              ].map((st) => (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => setAdStatusFilter(st.id)}
+                  className={`bk-control border px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[38px] ${
+                    adStatusFilter === st.id
+                      ? 'bk-btn-primary border-transparent'
+                      : 'bk-surface border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {st.label} <span className="font-mono-tabular opacity-80">({st.count})</span>
+                </button>
+              ))}
             </div>
-            <div className="md:col-span-3">
-              <select
-                value={adPlacementFilter}
-                onChange={(e) => setAdPlacementFilter(e.target.value as AdPlacement | 'all')}
-                aria-label="Filter by placement"
-                className="bk-control bk-inset w-full border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-medium cursor-pointer"
-              >
-                <option value="all">All Placements</option>
-                <option value="top_banner">Hero Top Banner</option>
-                <option value="feed_spotlight">Feed Spotlight</option>
-                <option value="in_feed_native">In-Feed Native</option>
-                <option value="detail_banner">Detail Page Banner</option>
-                <option value="detail_sidebar">Detail Sidebar</option>
-                <option value="footer_banner">Footer Banner</option>
-                <option value="popup_modal">Popup Modal</option>
-                <option value="full_page_interstitial">Full-Page Skip Interstitial</option>
-                <option value="custom_slot">Custom Ad Space</option>
-              </select>
-            </div>
-            <div className="md:col-span-3">
-              <select
-                value={adStatusFilter}
-                onChange={(e) => setAdStatusFilter(e.target.value as AdStatus | 'all')}
-                aria-label="Filter by ad status"
-                className="bk-control bk-inset w-full border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-medium cursor-pointer"
-              >
-                <option value="all">All Statuses</option>
-                <option value="pending_review">Pending Review</option>
-                <option value="active">Active Live</option>
-                <option value="paused">Paused</option>
-                <option value="rejected">Rejected</option>
-              </select>
+
+            <div className="bk-surface grid grid-cols-1 gap-3 border border-slate-200 dark:border-slate-800 p-4 md:grid-cols-12">
+              <div className="relative md:col-span-8">
+                <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                <input
+                  type="search"
+                  value={adSearch}
+                  onChange={(e) => setAdSearch(e.target.value)}
+                  placeholder="Search sponsor, headline, country, vertical..."
+                  className="bk-control bk-inset w-full border border-slate-300 dark:border-slate-700 pl-9 pr-3 py-2 text-xs sm:text-sm"
+                />
+              </div>
+              <div className="md:col-span-4">
+                <select
+                  value={adPlacementFilter}
+                  onChange={(e) => setAdPlacementFilter(e.target.value as AdPlacement | 'all')}
+                  aria-label="Filter by placement"
+                  className="bk-control bk-inset w-full border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-medium cursor-pointer"
+                >
+                  <option value="all">All Placements</option>
+                  <option value="top_banner">Hero Top Banner</option>
+                  <option value="feed_spotlight">Feed Spotlight</option>
+                  <option value="in_feed_native">In-Feed Native</option>
+                  <option value="detail_banner">Detail Page Banner</option>
+                  <option value="detail_sidebar">Detail Sidebar</option>
+                  <option value="footer_banner">Footer Banner</option>
+                  <option value="popup_modal">Popup Modal</option>
+                  <option value="full_page_interstitial">Full-Page Skip Interstitial</option>
+                  <option value="custom_slot">Custom Ad Space</option>
+                </select>
+              </div>
             </div>
           </div>
 
@@ -3085,7 +3624,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </div>
 
                     {ad.status === 'pending_review' && (
-                      <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 dark:border-slate-800 pt-2.5">
+                      <div className="space-y-2 border-t border-slate-100 dark:border-slate-800 pt-2.5">
+                        <div className="flex flex-wrap gap-1.5">
+                          {[
+                            'Approved · Meets ad guidelines',
+                            'Image blurry — upload sharper banner',
+                            'Destination URL or offer unclear',
+                          ].map((preset) => (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() =>
+                                setAdModNoteById((prev) => ({ ...prev, [ad.id]: preset }))
+                              }
+                              className="rounded-lg border border-slate-200 dark:border-slate-700 bk-inset px-2.5 py-1 text-[11px] text-slate-600 dark:text-slate-300 bk-hover-primary cursor-pointer"
+                            >
+                              {preset}
+                            </button>
+                          ))}
+                        </div>
                         <input
                           type="text"
                           maxLength={240}
@@ -3094,7 +3651,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             setAdModNoteById((prev) => ({ ...prev, [ad.id]: e.target.value }))
                           }
                           placeholder="Optional moderation note for seller (e.g. reason if declined)..."
-                          className="bk-control bk-inset flex-1 min-w-[200px] border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs"
+                          className="bk-control bk-inset w-full border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs"
                         />
                       </div>
                     )}
@@ -4913,6 +5470,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           )}
         </section>
       )}
+
+      {/* TAB: UNIFIED SERVICE PROVIDERS HUB */}
+      {activeTab === 'service_providers' && <AdminServiceProvidersTab />}
 
       {/* TAB: CLOUD STORAGE & MEDIA PROVIDERS */}
       {activeTab === 'cloud_storage' && (

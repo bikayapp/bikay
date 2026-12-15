@@ -1,13 +1,12 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import { getStorage } from 'firebase/storage';
 import {
   doc,
   getDocFromServer,
   getFirestore,
   initializeFirestore,
   memoryLocalCache,
-  persistentLocalCache,
-  persistentMultipleTabManager,
   type Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -15,35 +14,27 @@ import firebaseConfig from '../../firebase-applet-config.json';
 const app = initializeApp(firebaseConfig);
 
 let firestoreInstance: Firestore;
+const isBrowserRuntime = typeof window !== 'undefined';
 try {
   firestoreInstance = initializeFirestore(
     app,
     {
-      experimentalAutoDetectLongPolling: true,
-      localCache: persistentLocalCache({
-        tabManager: persistentMultipleTabManager(),
-      }),
+      ...(isBrowserRuntime ? { experimentalAutoDetectLongPolling: true } : {}),
+      localCache: memoryLocalCache(),
     },
     firebaseConfig.firestoreDatabaseId
   );
 } catch {
-  try {
-    firestoreInstance = initializeFirestore(
-      app,
-      {
-        experimentalAutoDetectLongPolling: true,
-        localCache: memoryLocalCache(),
-      },
-      firebaseConfig.firestoreDatabaseId
-    );
-  } catch {
-    firestoreInstance = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-  }
+  firestoreInstance = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 }
 
 export const db = firestoreInstance;
 export const auth = getAuth(app);
+export const storage = getStorage(app);
+storage.maxUploadRetryTime = 5000;
+storage.maxOperationRetryTime = 5000;
 export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export const ADMIN_EMAIL = 'bikayapp@gmail.com';
 
@@ -120,10 +111,39 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+async function isFirestoreEndpointConfigured(): Promise<boolean> {
+  if (
+    !firebaseConfig.projectId ||
+    !firebaseConfig.firestoreDatabaseId ||
+    !firebaseConfig.apiKey
+  ) {
+    return false;
+  }
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      firebaseConfig.projectId
+    )}/databases/${encodeURIComponent(
+      firebaseConfig.firestoreDatabaseId
+    )}/documents/test/connection?key=${encodeURIComponent(firebaseConfig.apiKey)}`;
+    const res = await fetch(url, {
+      method: 'GET',
+      signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(5000) : undefined,
+    });
+    if (res.status === 400 || res.status === 404) {
+      return false;
+    }
+    return true;
+  } catch {
+    // Network blockage or device offline is not a Firebase project configuration mistake.
+    return true;
+  }
+}
+
 /**
  * Validates initial Firestore server connectivity on application boot.
  */
 export async function testConnection(): Promise<void> {
+  if (!isBrowserRuntime) return;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return;
   }
@@ -135,7 +155,7 @@ export async function testConnection(): Promise<void> {
     await runCheck();
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      // Allow long-polling auto-detection a brief grace window before reporting a config error.
+      // Allow long-polling auto-detection a brief grace window before checking endpoint health.
       await new Promise((resolve) => setTimeout(resolve, 2000));
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         return;
@@ -147,7 +167,10 @@ export async function testConnection(): Promise<void> {
           retryError instanceof Error &&
           retryError.message.includes('the client is offline')
         ) {
-          console.error('Please check your Firebase configuration.');
+          const configured = await isFirestoreEndpointConfigured();
+          if (!configured) {
+            console.error('Please check your Firebase configuration.');
+          }
         }
       }
     }

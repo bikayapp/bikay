@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
-  ArrowRight,
   Building2,
   Camera,
   Car,
@@ -12,12 +11,12 @@ import {
   Copy,
   Film,
   Globe,
-  Layers,
   LifeBuoy,
   Loader2,
   MapPin,
   Megaphone,
   Package,
+  Plus,
   RefreshCw,
   Search,
   ShieldAlert,
@@ -29,7 +28,6 @@ import {
   Upload,
   Wand2,
   X,
-  Zap,
 } from 'lucide-react';
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
@@ -80,13 +78,51 @@ interface AIVerifyResult {
   moderationNotes: string;
 }
 
-type PostFlowMode = 'express' | 'guided';
+interface SavedSellDraft {
+  listingMode: ListingMode;
+  vertical: MarketplaceVertical;
+  category: ListingCategory;
+  subcategory: string;
+  title: string;
+  description: string;
+  price: string;
+  condition: ListingCondition;
+  priceType: 'negotiable' | 'fixed-price';
+  handoverMode: 'local-meetup' | 'delivery-available';
+  storeName: string;
+  stockQty: string;
+  codAvailable: boolean;
+  imageUrls: string[];
+  listingIntent: 'For Sale' | 'For Rent';
+  bedrooms: string;
+  areaSqFt: string;
+  makeModel: string;
+  modelYear: string;
+  mileageKm: string;
+  fuelType: 'Petrol' | 'Diesel' | 'Electric' | 'Hybrid';
+  updatedAt: number;
+}
+
+const SELL_DRAFT_STORAGE_KEY = 'bikay_sell_draft_v1';
+
+function readSellDraft(): SavedSellDraft | null {
+  try {
+    const raw = window.localStorage.getItem(SELL_DRAFT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedSellDraft>;
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (!parsed.title?.trim() && !parsed.price?.trim() && !parsed.description?.trim()) return null;
+    return parsed as SavedSellDraft;
+  } catch {
+    return null;
+  }
+}
 
 /**
- * Ultra-Easy Posting Studio:
- * - Express 1-Page Mode (default): Drop/snap photos, type title (auto-picks category & subcategory),
- *   tap price/condition, auto-write description, and submit in seconds — with location pre-filled.
- * - Guided 2-Step Mode: Optional step-by-step category explorer for browsing all hubs & subcategories.
+ * 15-Second "Snap & Sell" Studio:
+ * - Default single-screen canvas: Snap/upload photos -> Title (auto-picks category) -> Price & Condition -> Publish.
+ * - Optional category browser, location editor, and pro extras (description, delivery, safe zone, video, AI check)
+ *   stay neatly collapsed unless needed.
  */
 export const SellListingModal: React.FC<SellListingModalProps> = ({
   initialMode = 'classified_ad',
@@ -137,8 +173,8 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
   const initCategory = initCategories[0];
   const initSubcategory = getSubcategoriesForCategory(initCategory)[0] || '';
 
-  const [flowMode, setFlowMode] = useState<PostFlowMode>('express');
-  const [step, setStep] = useState<1 | 2>(1);
+  const [showCategoryPicker, setShowCategoryPicker] = useState(false);
+  const [showClonePicker, setShowClonePicker] = useState(false);
   const [listingMode, setListingMode] = useState<ListingMode>(initialMode);
   const [storeName, setStoreName] = useState<string>(userPublic?.storeName || '');
   const [codAvailable, setCodAvailable] = useState<boolean>(userPublic?.storeCodEnabled ?? true);
@@ -148,9 +184,8 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
   const [category, setCategory] = useState<ListingCategory>(initCategory);
   const [subcategory, setSubcategory] = useState<string>(initSubcategory);
   const [categoryManuallyLocked, setCategoryManuallyLocked] = useState(false);
-  const [autoMatchNotice, setAutoMatchNotice] = useState<string | null>(null);
+  const [autoMatched, setAutoMatched] = useState(false);
   const [categorySearch, setCategorySearch] = useState('');
-  const [showManualCategoryEditor, setShowManualCategoryEditor] = useState(false);
 
   const [title, setTitle] = useState('');
   const [titlePlaceholderOverride, setTitlePlaceholderOverride] = useState<string | null>(null);
@@ -205,15 +240,16 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
   const [mileageKm, setMileageKm] = useState('25000');
   const [fuelType, setFuelType] = useState<'Petrol' | 'Diesel' | 'Electric' | 'Hybrid'>('Petrol');
 
-  // Price & Handover Options + Optional Extras
+  // Price & Handover Options + Optional Extras (collapsed by default for 15-sec posting)
   const [priceType, setPriceType] = useState<'negotiable' | 'fixed-price'>('negotiable');
   const [handoverMode, setHandoverMode] = useState<'local-meetup' | 'delivery-available'>('local-meetup');
-  const [showOptionalExtras, setShowOptionalExtras] = useState(false);
+  const [showMoreDetails, setShowMoreDetails] = useState(false);
   const [variantsText, setVariantsText] = useState('');
   const [safeZoneLabel, setSafeZoneLabel] = useState('');
   const [autoRelist, setAutoRelist] = useState(false);
 
-  const [imageUrls, setImageUrls] = useState<string[]>([PRESET_LISTING_IMAGES[1].url]);
+  const [imageUrls, setImageUrls] = useState<string[]>([]);
+  const [showPresetPhotos, setShowPresetPhotos] = useState(false);
   const [customImageUrl, setCustomImageUrl] = useState('');
   const [uploadingPhotos, setUploadingPhotos] = useState(false);
   const [isDragOverPhotos, setIsDragOverPhotos] = useState(false);
@@ -225,6 +261,114 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [keepOpenAfterSubmit, setKeepOpenAfterSubmit] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [pendingDraft, setPendingDraft] = useState<SavedSellDraft | null>(() => readSellDraft());
+
+  // Persist meaningful unfinished drafts automatically so mobile users never lose progress
+  useEffect(() => {
+    const hasMeaningfulInput =
+      title.trim().length >= 2 ||
+      price.trim().length > 0 ||
+      description.trim().length >= 4 ||
+      imageUrls.length > 0;
+    if (!hasMeaningfulInput) return;
+
+    const timer = window.setTimeout(() => {
+      try {
+        const draft: SavedSellDraft = {
+          listingMode,
+          vertical,
+          category,
+          subcategory,
+          title,
+          description,
+          price,
+          condition,
+          priceType,
+          handoverMode,
+          storeName,
+          stockQty,
+          codAvailable,
+          imageUrls: imageUrls.slice(0, BLUEPRINT_LIMITS.MAX_IMAGES),
+          listingIntent,
+          bedrooms,
+          areaSqFt,
+          makeModel,
+          modelYear,
+          mileageKm,
+          fuelType,
+          updatedAt: Date.now(),
+        };
+        window.localStorage.setItem(SELL_DRAFT_STORAGE_KEY, JSON.stringify(draft));
+      } catch {
+        // Ignore private-browsing quota issues
+      }
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [
+    listingMode,
+    vertical,
+    category,
+    subcategory,
+    title,
+    description,
+    price,
+    condition,
+    priceType,
+    handoverMode,
+    storeName,
+    stockQty,
+    codAvailable,
+    imageUrls,
+    listingIntent,
+    bedrooms,
+    areaSqFt,
+    makeModel,
+    modelYear,
+    mileageKm,
+    fuelType,
+  ]);
+
+  const handleResumeDraft = () => {
+    if (!pendingDraft) return;
+    if (pendingDraft.listingMode) setListingMode(pendingDraft.listingMode);
+    if (pendingDraft.vertical && allowedVerticals.includes(pendingDraft.vertical)) {
+      setVertical(pendingDraft.vertical);
+    }
+    if (pendingDraft.category) setCategory(pendingDraft.category);
+    if (pendingDraft.subcategory !== undefined) setSubcategory(pendingDraft.subcategory);
+    setTitle(pendingDraft.title || '');
+    setDescription(pendingDraft.description || '');
+    setPrice(pendingDraft.price || '');
+    if (pendingDraft.condition) setCondition(pendingDraft.condition);
+    if (pendingDraft.priceType) setPriceType(pendingDraft.priceType);
+    if (pendingDraft.handoverMode) setHandoverMode(pendingDraft.handoverMode);
+    if (pendingDraft.storeName !== undefined) setStoreName(pendingDraft.storeName);
+    if (pendingDraft.stockQty !== undefined) setStockQty(pendingDraft.stockQty);
+    if (typeof pendingDraft.codAvailable === 'boolean') setCodAvailable(pendingDraft.codAvailable);
+    if (Array.isArray(pendingDraft.imageUrls) && pendingDraft.imageUrls.length > 0) {
+      setImageUrls(pendingDraft.imageUrls);
+    }
+    if (pendingDraft.listingIntent) setListingIntent(pendingDraft.listingIntent);
+    if (pendingDraft.bedrooms) setBedrooms(pendingDraft.bedrooms);
+    if (pendingDraft.areaSqFt) setAreaSqFt(pendingDraft.areaSqFt);
+    if (pendingDraft.makeModel) setMakeModel(pendingDraft.makeModel);
+    if (pendingDraft.modelYear) setModelYear(pendingDraft.modelYear);
+    if (pendingDraft.mileageKm) setMileageKm(pendingDraft.mileageKm);
+    if (pendingDraft.fuelType) setFuelType(pendingDraft.fuelType);
+    if (pendingDraft.description?.trim()) setShowMoreDetails(true);
+    setCategoryManuallyLocked(true);
+    setPendingDraft(null);
+    showToast('Draft restored — review and tap Publish.');
+  };
+
+  const handleDiscardDraft = () => {
+    setPendingDraft(null);
+    try {
+      window.localStorage.removeItem(SELL_DRAFT_STORAGE_KEY);
+    } catch {
+      // Ignore
+    }
+  };
 
   const verticalCategoriesMeta = useMemo(
     () => getCategoriesMetaForVertical(vertical),
@@ -287,7 +431,7 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [listingMode, adsPostingAllowed, storeCodAllowed, vertical, realEstateAllowed, autoAllowed]);
 
-  // Smart auto-detection as user types title (until user manually chooses a category)
+  // Smart auto-detection as user types title (until user manually picks a category)
   useEffect(() => {
     if (categoryManuallyLocked || title.trim().length < 3) return;
     const match = detectCategoryFromText(title, allowedVerticals);
@@ -301,7 +445,7 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
       setVertical(match.vertical);
       setCategory(match.category);
       setSubcategory(match.subcategory);
-      setAutoMatchNotice(`Auto-matched: ${match.category} › ${match.subcategory}`);
+      setAutoMatched(true);
     }
   }, [title, categoryManuallyLocked, allowedVerticals, listingMode, vertical, category, subcategory]);
 
@@ -323,7 +467,7 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
 
   const handleSelectVertical = (next: MarketplaceVertical, lockManual = true) => {
     if (lockManual) setCategoryManuallyLocked(true);
-    setAutoMatchNotice(null);
+    setAutoMatched(false);
     if (listingMode === 'store_product' && next === 'real_estate') {
       setListingMode('classified_ad');
     }
@@ -337,10 +481,24 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
 
   const handleSelectCategory = (nextCat: ListingCategory, lockManual = true) => {
     if (lockManual) setCategoryManuallyLocked(true);
-    setAutoMatchNotice(null);
+    setAutoMatched(false);
     setCategory(nextCat);
     const subs = getSubcategoriesForCategory(nextCat);
     setSubcategory(subs[0] || '');
+  };
+
+  const switchToStoreMode = () => {
+    if (!storeCodAllowed) return;
+    setListingMode('store_product');
+    if (vertical === 'real_estate') {
+      handleSelectVertical('products', false);
+    }
+    setCondition('New');
+    setHandoverMode('delivery-available');
+    setPriceType('fixed-price');
+    if (!storeName && userPublic?.storeName) {
+      setStoreName(userPublic.storeName);
+    }
   };
 
   const applyQuickTemplate = (tpl: QuickPostTemplate) => {
@@ -357,10 +515,8 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
     setCondition(tpl.condition);
     setTitlePlaceholderOverride(tpl.titleHint);
     setCategoryManuallyLocked(true);
-    setAutoMatchNotice(`Template applied: ${tpl.category} › ${tpl.subcategory}`);
-    if (flowMode === 'guided') {
-      setStep(2);
-    }
+    setAutoMatched(false);
+    setShowCategoryPicker(false);
   };
 
   const clonePreviousListing = (prev: Listing) => {
@@ -378,9 +534,9 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
     if (prev.village) setVillageName(prev.village);
     if (prev.safeZoneLabel) setSafeZoneLabel(prev.safeZoneLabel);
     setCategoryManuallyLocked(true);
-    setAutoMatchNotice(`Cloned settings from "${prev.title.slice(0, 32)}"`);
-    if (flowMode === 'guided') setStep(2);
-    showToast('Copied category, location & delivery settings — just enter new title, price & photos!');
+    setAutoMatched(false);
+    setShowClonePicker(false);
+    showToast('Copied settings from past listing — just add photos, title & price.');
   };
 
   const handleAutoWriteDescription = () => {
@@ -427,14 +583,9 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
         uploaded.push(uploadedUrl);
       }
       if (uploaded.length > 0) {
-        // If only the single starter preset placeholder was present, replace it with the user's real photo first!
-        setImageUrls((prev) => {
-          const isOnlyDefaultPreset =
-            prev.length === 1 && prev[0] === PRESET_LISTING_IMAGES[1].url;
-          const base = isOnlyDefaultPreset ? [] : prev;
-          return [...base, ...uploaded].slice(0, BLUEPRINT_LIMITS.MAX_IMAGES);
-        });
-        showToast(`Uploaded ${uploaded.length} photo${uploaded.length > 1 ? 's' : ''}`);
+        setImageUrls((prev) => [...prev, ...uploaded].slice(0, BLUEPRINT_LIMITS.MAX_IMAGES));
+        setShowPresetPhotos(false);
+        showToast(`Added ${uploaded.length} photo${uploaded.length > 1 ? 's' : ''}`);
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Photo upload failed';
@@ -507,10 +658,29 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
       setFormError('Enter a clear title (at least 3 characters) before AI check.');
       return;
     }
-    if (description.trim().length < BLUEPRINT_LIMITS.DESCRIPTION_MIN) {
-      setFormError('Enter or Auto-Write a description of at least 10 characters.');
-      return;
-    }
+    const checkDesc =
+      description.trim().length >= BLUEPRINT_LIMITS.DESCRIPTION_MIN
+        ? description.trim()
+        : buildSmartDescription({
+            title: title.trim(),
+            vertical,
+            category,
+            subcategory,
+            condition,
+            listingMode,
+            codAvailable,
+            city: cityName.trim() || activeCity.name,
+            state: activeState.name,
+            priceType,
+            handoverMode,
+            listingIntent,
+            bedrooms,
+            areaSqFt,
+            makeModel,
+            modelYear,
+            mileageKm,
+            fuelType,
+          });
     if (!Number.isFinite(numPrice) || numPrice <= 0) {
       setFormError('Enter a valid positive price.');
       return;
@@ -523,7 +693,7 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           title: title.trim(),
-          description: description.trim(),
+          description: checkDesc,
           category,
           condition,
           price: numPrice,
@@ -571,7 +741,6 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
     }
 
     const cleanTitle = title.trim().slice(0, BLUEPRINT_LIMITS.TITLE_MAX);
-    // If seller left description blank or ultra-short, generate a clean fallback only if <10 chars? Better: guide them cleanly or auto-fill if >=3 char title? Wait — let's auto-populate only if description was empty AND they hit Auto-Write, or make a 1-tap auto-fill in validation? Let's keep explicit validation if <10 chars OR auto-assist: actually auto-generating when empty removes the #1 blocker for mobile sellers! Wait: let's check if blueprint requires >= 10 chars. Yes! If description.trim().length === 0, automatically building from `buildSmartDescription` when cleanTitle >= 3 makes posting literally 10 seconds ("Title + Price + Submit") while still keeping custom description fully editable! Let's only auto-fill if completely blank, or show a clear error if they typed 1-9 chars.
     const rawDesc =
       description.trim().length === 0 && cleanTitle.length >= BLUEPRINT_LIMITS.TITLE_MIN
         ? buildSmartDescription({
@@ -603,7 +772,8 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
       return;
     }
     if (cleanDesc.length < BLUEPRINT_LIMITS.DESCRIPTION_MIN) {
-      setFormError('Description must be at least 10 characters (or tap Auto-Write).');
+      setShowMoreDetails(true);
+      setFormError('Description must be at least 10 characters (or leave it empty to auto-write).');
       return;
     }
     if (!Number.isFinite(numPrice) || numPrice <= 0 || numPrice > 1000000000) {
@@ -787,6 +957,12 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
       }
 
       await setDoc(doc(db, 'listings', listingId), payload);
+      try {
+        window.localStorage.removeItem(SELL_DRAFT_STORAGE_KEY);
+      } catch {
+        // Ignore
+      }
+      setPendingDraft(null);
       showToast(
         listingMode === 'store_product'
           ? 'Store product submitted! Buyers can order with COD once verified.'
@@ -799,9 +975,9 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
         setPrice('');
         setAiResult(null);
         setVideoUrl('');
-        setImageUrls([PRESET_LISTING_IMAGES[1].url]);
+        setImageUrls([]);
         setCategoryManuallyLocked(false);
-        setAutoMatchNotice(null);
+        setAutoMatched(false);
       } else {
         onClose();
       }
@@ -821,73 +997,88 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
       ? 'Real Estate'
       : vertical === 'auto'
       ? 'Auto & Vehicles'
-      : 'Products & Goods';
+      : 'Products';
 
   const parsedNumericPrice = Number(price);
-  const titleReady = title.trim().length >= BLUEPRINT_LIMITS.TITLE_MIN;
   const priceReady = Number.isFinite(parsedNumericPrice) && parsedNumericPrice > 0;
-  const photoReady = imageUrls.length > 0;
-  const formReady = titleReady && priceReady && photoReady;
 
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Post a Classified Listing"
+      aria-label="Sell on Bikay"
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 backdrop-blur-sm sm:items-center sm:p-6"
     >
-      <div className="bk-surface flex h-[100dvh] sm:h-auto sm:max-h-[92dvh] w-full max-w-3xl flex-col overflow-hidden rounded-none border-0 sm:border border-slate-200 dark:border-slate-800">
-        {/* Header + Flow Mode Switcher */}
-        <div className="shrink-0 border-b border-slate-200 dark:border-slate-800 px-5 py-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <button
-                type="button"
-                onClick={flowMode === 'guided' && step === 2 ? () => setStep(1) : onClose}
-                aria-label={flowMode === 'guided' && step === 2 ? 'Back to Category Selection' : 'Go back'}
-                className="bk-control flex h-10 w-10 items-center justify-center border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0 sm:hidden"
-              >
-                <ArrowLeft className="h-4 w-4" />
-              </button>
+      <div className="bk-surface flex h-[100dvh] sm:h-auto sm:max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-none border-0 sm:border border-slate-200 dark:border-slate-800">
+        {/* Calm Header */}
+        <div className="shrink-0 border-b border-slate-200 dark:border-slate-800 px-5 py-4">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              {showCategoryPicker ? (
+                <button
+                  type="button"
+                  onClick={() => setShowCategoryPicker(false)}
+                  aria-label="Back to post"
+                  className="bk-control flex h-9 w-9 items-center justify-center border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="Close"
+                  className="bk-control flex h-9 w-9 items-center justify-center border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0 sm:hidden"
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                </button>
+              )}
+
               <div className="min-w-0">
                 <h2 className="truncate font-display text-lg font-bold text-slate-900 dark:text-white">
-                  Post in {homeCountry.name}
+                  {showCategoryPicker
+                    ? 'Choose Category'
+                    : listingMode === 'store_product'
+                    ? `Add Store Product · ${homeCountry.name}`
+                    : `Sell in ${homeCountry.name}`}
                 </h2>
                 <p className="truncate text-xs text-slate-500 dark:text-slate-400">
-                  {flowMode === 'express'
-                    ? 'Express 1-Page Post — just drop a photo, title & price'
-                    : 'Guided 2-Step Post — browse categories then add details'}
+                  {showCategoryPicker
+                    ? 'Search or tap a category — returns automatically'
+                    : 'Snap photos, enter title & price — the rest fills in automatically'}
                 </p>
               </div>
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              <div className="inline-flex rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-[#0B1211] p-0.5">
-                <button
-                  type="button"
-                  onClick={() => setFlowMode('express')}
-                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors min-h-[34px] ${
-                    flowMode === 'express'
-                      ? 'bg-white dark:bg-[#121C1B] text-[#0D4A47] dark:text-emerald-300 shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  <Zap className="h-3.5 w-3.5" />
-                  1-Page Express
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFlowMode('guided')}
-                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors min-h-[34px] ${
-                    flowMode === 'guided'
-                      ? 'bg-white dark:bg-[#121C1B] text-[#0D4A47] dark:text-emerald-300 shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  <Layers className="h-3.5 w-3.5" />
-                  2-Step Guide
-                </button>
-              </div>
+              {!showCategoryPicker && adsPostingAllowed && storeCodAllowed && (
+                <div className="inline-flex rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-[#0B1211] p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setListingMode('classified_ad')}
+                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors min-h-[34px] ${
+                      listingMode === 'classified_ad'
+                        ? 'bg-white dark:bg-[#121C1B] text-[#0D4A47] dark:text-emerald-300 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    <Megaphone className="h-3.5 w-3.5 hidden sm:inline" />
+                    Ad Post
+                  </button>
+                  <button
+                    type="button"
+                    onClick={switchToStoreMode}
+                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors min-h-[34px] ${
+                      listingMode === 'store_product'
+                        ? 'bg-white dark:bg-[#121C1B] text-[#0D4A47] dark:text-emerald-300 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    <Store className="h-3.5 w-3.5 hidden sm:inline" />
+                    Store Item
+                  </button>
+                </div>
+              )}
 
               <button
                 type="button"
@@ -899,55 +1090,51 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
               </button>
             </div>
           </div>
-
-          {flowMode === 'guided' && (
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => setStep(1)}
-                className={`bk-control flex items-center justify-center gap-2 border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer min-h-[40px] ${
-                  step === 1
-                    ? 'bk-active-primary'
-                    : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B1211] text-slate-700 dark:text-slate-200'
-                }`}
-              >
-                <span className="font-mono-tabular">1.</span>
-                <span>Type &amp; Category</span>
-                {step === 2 && <Check className="h-3.5 w-3.5 text-emerald-500" />}
-              </button>
-              <button
-                type="button"
-                onClick={() => setStep(2)}
-                className={`bk-control flex items-center justify-center gap-2 border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer min-h-[40px] ${
-                  step === 2
-                    ? 'bk-active-primary'
-                    : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B1211] text-slate-700 dark:text-slate-200'
-                }`}
-              >
-                <span className="font-mono-tabular">2.</span>
-                <span>Details, Price &amp; Photos</span>
-              </button>
-            </div>
-          )}
         </div>
 
         <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-1 flex-col overflow-hidden">
           <div className="flex-1 overflow-y-auto space-y-5 p-5 sm:p-6">
+            {pendingDraft && !showCategoryPicker && (
+              <div className="bk-control flex flex-wrap items-center justify-between gap-2.5 border border-[#0D4A47]/25 dark:border-emerald-700/40 bg-[#0D4A47]/5 dark:bg-emerald-950/25 px-3.5 py-2.5 text-xs">
+                <div className="min-w-0">
+                  <p className="font-semibold text-slate-900 dark:text-white truncate">
+                    Unfinished draft: {pendingDraft.title?.trim() || pendingDraft.category || 'Saved listing'}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleResumeDraft}
+                    className="bk-btn-primary px-3 py-1.5 text-xs font-semibold cursor-pointer min-h-[34px]"
+                  >
+                    Resume
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDiscardDraft}
+                    className="px-2 py-1.5 text-xs font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              </div>
+            )}
+
             {!user && (
-              <div className="bk-control flex flex-wrap items-center justify-between gap-3 border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-4 text-xs text-amber-900 dark:text-amber-200">
-                <span>Sign in or create a free account to verify your home country and publish listings.</span>
+              <div className="bk-control flex flex-wrap items-center justify-between gap-3 border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-3.5 text-xs text-amber-900 dark:text-amber-200">
+                <span>Sign in or create a free account to publish in {homeCountry.name}.</span>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => openAuthModal('login')}
-                    className="bk-btn-primary min-h-[38px] px-3.5 py-1.5 font-semibold cursor-pointer"
+                    className="bk-btn-primary min-h-[36px] px-3.5 py-1.5 font-semibold cursor-pointer"
                   >
                     Sign In
                   </button>
                   <button
                     type="button"
                     onClick={() => openAuthModal('register')}
-                    className="bk-control min-h-[38px] border border-amber-400/70 bg-white/80 dark:bg-slate-900/60 px-3.5 py-1.5 font-semibold text-amber-900 dark:text-amber-100 hover:bg-white cursor-pointer"
+                    className="bk-control min-h-[36px] border border-amber-400/70 bg-white/80 dark:bg-slate-900/60 px-3.5 py-1.5 font-semibold text-amber-900 dark:text-amber-100 hover:bg-white cursor-pointer"
                   >
                     Register Free
                   </button>
@@ -976,37 +1163,15 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                     className="inline-flex items-center gap-1 font-semibold underline underline-offset-2 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <LifeBuoy className="h-3.5 w-3.5" />
-                    Report Error / Get Help
+                    Get Help
                   </button>
                 )}
               </div>
             )}
 
-            {/* ==================== GUIDED STEP 1 VIEW ==================== */}
-            {flowMode === 'guided' && step === 1 ? (
+            {/* ==================== CATEGORY PICKER VIEW (ON DEMAND) ==================== */}
+            {showCategoryPicker ? (
               <div className="space-y-5">
-                {/* 1A. Quick-Start Templates */}
-                <div className="space-y-2">
-                  <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                    1-Tap Quick Templates (Jump Straight to Details)
-                  </label>
-                  <div className="flex flex-wrap gap-1.5">
-                    {QUICK_POST_TEMPLATES.filter((t) => allowedVerticals.includes(t.vertical)).map(
-                      (tpl) => (
-                        <button
-                          key={tpl.id}
-                          type="button"
-                          onClick={() => applyQuickTemplate(tpl)}
-                          className="bk-control bk-hover-primary border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B1211] px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]"
-                        >
-                          {tpl.label}
-                        </button>
-                      )
-                    )}
-                  </div>
-                </div>
-
-                {/* 1B. Search Any Category or Subcategory */}
                 <div className="space-y-2">
                   <div className="flex items-center rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0B1211] px-3 min-h-[44px]">
                     <Search className="h-4 w-4 text-slate-400 shrink-0" />
@@ -1015,7 +1180,7 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                       value={categorySearch}
                       onChange={(e) => setCategorySearch(e.target.value)}
                       placeholder="Search any category (e.g. iPhone, Solar, Flat, Hilux, Job)..."
-                      className="w-full bg-transparent px-2.5 py-2 text-xs sm:text-sm text-slate-900 dark:text-slate-100 focus:outline-none"
+                      className="w-full bg-transparent px-2.5 py-2 text-sm text-slate-900 dark:text-slate-100 focus:outline-none"
                     />
                   </div>
                   {searchableCategoryMatches.length > 0 && (
@@ -1029,375 +1194,160 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                             setCategory(m.category);
                             setSubcategory(m.subcategory);
                             setCategoryManuallyLocked(true);
+                            setAutoMatched(false);
                             setCategorySearch('');
-                            setStep(2);
+                            setShowCategoryPicker(false);
                           }}
-                          className="bk-control flex items-center justify-between gap-2 border border-[#0D4A47]/30 bg-[#0D4A47]/5 px-3 py-2 text-left text-xs font-semibold text-slate-900 dark:text-white cursor-pointer"
+                          className="bk-control flex items-center justify-between gap-2 border border-[#0D4A47]/30 bg-[#0D4A47]/5 px-3 py-2.5 text-left text-xs font-semibold text-slate-900 dark:text-white cursor-pointer"
                         >
                           <span className="truncate">
                             {m.category} › {m.subcategory}
                           </span>
-                          <ArrowRight className="h-3.5 w-3.5 shrink-0 bk-primary-text" />
+                          <Check className="h-3.5 w-3.5 shrink-0 bk-primary-text" />
                         </button>
                       ))}
                     </div>
                   )}
                 </div>
 
-                {/* 1C. Ads Post vs Store Product */}
-                <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                    Posting Format
-                  </label>
-                  <div className="mt-2 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                    <button
-                      type="button"
-                      disabled={!adsPostingAllowed}
-                      onClick={() => setListingMode('classified_ad')}
-                      className={`bk-control flex items-start gap-3 border p-3.5 text-left transition-colors ${
-                        !adsPostingAllowed
-                          ? 'opacity-50 cursor-not-allowed border-slate-200 dark:border-slate-800'
-                          : listingMode === 'classified_ad'
-                          ? 'bk-active-primary cursor-pointer'
-                          : 'border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer'
-                      }`}
-                    >
-                      <Megaphone className="mt-0.5 h-4 w-4 shrink-0 bk-accent-text" />
-                      <div>
-                        <p className="text-xs font-bold">
-                          Ads Post (Used, New, Property &amp; Auto){!adsPostingAllowed ? ' · Paused' : ''}
-                        </p>
-                        <p className="mt-0.5 text-[11px] opacity-80">
-                          Post any personal item, apartment, house, land, car, bike, or service.
-                        </p>
-                      </div>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={!storeCodAllowed}
-                      onClick={() => {
-                        setListingMode('store_product');
-                        if (vertical === 'real_estate') {
-                          handleSelectVertical('products', false);
-                        }
-                        setCondition('New');
-                        setHandoverMode('delivery-available');
-                        setPriceType('fixed-price');
-                        if (!storeName && userPublic?.storeName) {
-                          setStoreName(userPublic.storeName);
-                        }
-                      }}
-                      className={`bk-control flex items-start gap-3 border p-3.5 text-left transition-colors ${
-                        !storeCodAllowed
-                          ? 'opacity-50 cursor-not-allowed border-slate-200 dark:border-slate-800'
-                          : listingMode === 'store_product'
-                          ? 'bk-active-primary cursor-pointer'
-                          : 'border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer'
-                      }`}
-                    >
-                      <Store className="mt-0.5 h-4 w-4 shrink-0" />
-                      <div>
-                        <p className="text-xs font-bold">
-                          Store Product (Cash on Delivery){!storeCodAllowed ? ' · Paused' : ''}
-                        </p>
-                        <p className="mt-0.5 text-[11px] opacity-80">
-                          Sell retail inventory with stock tracking &amp; COD delivery.
-                        </p>
-                      </div>
-                    </button>
-                  </div>
-                </div>
-
-                {/* 1D. Marketplace Section */}
-                <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                    Marketplace Section
-                  </label>
-                  <div className="mt-2 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                    {[
-                      {
-                        id: 'products' as MarketplaceVertical,
-                        label: 'Products & Goods',
-                        sub: 'Electronics, Home, Fashion',
-                        icon: Package,
-                        enabled: true,
-                      },
-                      {
-                        id: 'real_estate' as MarketplaceVertical,
-                        label: 'Real Estate',
-                        sub: 'Flats, Houses, Land, Rooms',
-                        icon: Building2,
-                        enabled: realEstateAllowed,
-                      },
-                      {
-                        id: 'auto' as MarketplaceVertical,
-                        label: 'Auto & Vehicles',
-                        sub: 'Cars, Bikes, EVs, Parts',
-                        icon: Car,
-                        enabled: autoAllowed,
-                      },
-                    ]
-                      .filter((opt) => opt.enabled)
-                      .map((opt) => {
-                        const Icon = opt.icon;
-                        const active = vertical === opt.id;
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() => handleSelectVertical(opt.id)}
-                            className={`bk-control flex flex-col items-start gap-1 border p-3 text-left transition-colors cursor-pointer min-h-[68px] ${
-                              active
-                                ? 'bk-active-primary'
-                                : 'border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
-                            }`}
-                          >
-                            <div className="flex items-center gap-2">
-                              <Icon className="h-4 w-4 shrink-0" />
-                              <span className="text-xs sm:text-sm font-bold">{opt.label}</span>
-                            </div>
-                            <span
-                              className={`text-[11px] line-clamp-1 ${
-                                active ? 'opacity-90' : 'text-slate-500 dark:text-slate-400'
-                              }`}
-                            >
-                              {opt.sub}
-                            </span>
-                          </button>
-                        );
-                      })}
-                  </div>
-                </div>
-
-                {/* 1E. Category & Subcategory Cards */}
-                <div className="bk-surface border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B1211] p-4 space-y-4">
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                        Category
-                      </label>
-                      <select
-                        value={category}
-                        onChange={(e) => handleSelectCategory(e.target.value as ListingCategory)}
-                        aria-label="Select Category"
-                        className="bk-control mt-1.5 w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3.5 py-2.5 text-sm font-medium text-slate-900 dark:text-slate-100 cursor-pointer min-h-[44px]"
-                      >
-                        {verticalCategoriesMeta.map((c) => (
-                          <option key={c.category} value={c.category}>
-                            {c.category}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                        Subcategory
-                      </label>
-                      <select
-                        value={subcategory}
-                        onChange={(e) => {
-                          setCategoryManuallyLocked(true);
-                          setSubcategory(e.target.value);
-                        }}
-                        aria-label="Select Subcategory"
-                        className="bk-control mt-1.5 w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3.5 py-2.5 text-sm font-medium text-slate-900 dark:text-slate-100 cursor-pointer min-h-[44px]"
-                      >
-                        {activeSubcategories.map((sub) => (
-                          <option key={sub} value={sub}>
-                            {sub}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  <div>
-                    <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                      Or Tap a {verticalLabel} Category
-                    </p>
-                    <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
-                      {verticalCategoriesMeta.map((meta) => {
-                        const selected = category === meta.category;
-                        return (
-                          <button
-                            key={meta.category}
-                            type="button"
-                            onClick={() => handleSelectCategory(meta.category)}
-                            className={`bk-control border px-3 py-2.5 text-left transition-colors cursor-pointer min-h-[48px] ${
-                              selected
-                                ? 'bk-active-primary'
-                                : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121C1B] text-slate-800 dark:text-slate-200 hover:border-slate-300 dark:hover:border-slate-700'
-                            }`}
-                          >
-                            <p className="text-xs font-semibold leading-tight">{meta.category}</p>
-                            <p className={`mt-0.5 text-[11px] line-clamp-1 ${selected ? 'opacity-90' : 'text-slate-500 dark:text-slate-400'}`}>
-                              {meta.shortDesc}
-                            </p>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {activeSubcategories.length > 0 && (
-                    <div className="border-t border-slate-200 dark:border-slate-800 pt-3">
-                      <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                        Exact Subcategory under {category}
-                      </p>
-                      <div className="mt-2 flex flex-wrap gap-1.5">
-                        {activeSubcategories.map((sub) => {
-                          const selected = subcategory === sub;
-                          return (
-                            <button
-                              key={sub}
-                              type="button"
-                              onClick={() => {
-                                setCategoryManuallyLocked(true);
-                                setSubcategory(sub);
-                              }}
-                              className={`bk-control bk-hover-primary border px-3 py-2 text-xs font-medium transition-colors cursor-pointer min-h-[38px] ${
-                                selected
-                                  ? 'bk-active-accent'
-                                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#121C1B] text-slate-700 dark:text-slate-200'
-                              }`}
-                            >
-                              {sub}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-            ) : (
-              /* ==================== EXPRESS 1-PAGE OR GUIDED STEP 2 DETAILS ==================== */
-              <div className="space-y-5">
-                {/* Express Top Controls: Format Switch + Quick Templates + Clone Previous */}
-                {flowMode === 'express' && (
-                  <div className="space-y-3">
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        disabled={!adsPostingAllowed}
-                        onClick={() => setListingMode('classified_ad')}
-                        className={`bk-control flex items-center justify-center gap-2 border px-3 py-2.5 text-xs font-semibold transition-colors min-h-[42px] ${
-                          !adsPostingAllowed
-                            ? 'opacity-50 cursor-not-allowed border-slate-200 dark:border-slate-800'
-                            : listingMode === 'classified_ad'
-                            ? 'bk-active-primary cursor-pointer'
-                            : 'border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 cursor-pointer'
-                        }`}
-                      >
-                        <Megaphone className="h-3.5 w-3.5 shrink-0" />
-                        <span>Ads Post (Item / Auto / Property)</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!storeCodAllowed}
-                        onClick={() => {
-                          setListingMode('store_product');
-                          if (vertical === 'real_estate') {
-                            handleSelectVertical('products', false);
-                          }
-                          setCondition('New');
-                          setHandoverMode('delivery-available');
-                          setPriceType('fixed-price');
-                          if (!storeName && userPublic?.storeName) {
-                            setStoreName(userPublic.storeName);
-                          }
-                        }}
-                        className={`bk-control flex items-center justify-center gap-2 border px-3 py-2.5 text-xs font-semibold transition-colors min-h-[42px] ${
-                          !storeCodAllowed
-                            ? 'opacity-50 cursor-not-allowed border-slate-200 dark:border-slate-800'
-                            : listingMode === 'store_product'
-                            ? 'bk-active-primary cursor-pointer'
-                            : 'border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 cursor-pointer'
-                        }`}
-                      >
-                        <Store className="h-3.5 w-3.5 shrink-0" />
-                        <span>Store Product (COD)</span>
-                      </button>
-                    </div>
-
-                    {/* Quick 1-Tap Category Presets */}
-                    <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-                      <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0 pr-1">
-                        Quick Start:
-                      </span>
-                      {QUICK_POST_TEMPLATES.filter((t) => allowedVerticals.includes(t.vertical)).map(
-                        (tpl) => {
-                          const isCurrent =
-                            category === tpl.category && subcategory === tpl.subcategory;
-                          return (
-                            <button
-                              key={tpl.id}
-                              type="button"
-                              onClick={() => applyQuickTemplate(tpl)}
-                              className={`bk-control border px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors min-h-[34px] ${
-                                isCurrent
-                                  ? 'bk-active-accent'
-                                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B1211] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
-                              }`}
-                            >
-                              {tpl.label}
-                            </button>
-                          );
-                        }
-                      )}
-                    </div>
-
-                    {/* Clone Previous Listing if returning seller */}
-                    {myListings.length > 0 && (
-                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B1211] px-3.5 py-2 text-xs">
-                        <span className="inline-flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-200">
-                          <Copy className="h-3.5 w-3.5 bk-primary-text" />
-                          Clone settings from an earlier listing:
-                        </span>
-                        <select
-                          defaultValue=""
-                          onChange={(e) => {
-                            const found = myListings.find((l) => l.id === e.target.value);
-                            if (found) clonePreviousListing(found);
-                            e.target.value = '';
-                          }}
-                          aria-label="Clone settings from a previous listing"
-                          className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-2.5 py-1 text-xs font-medium text-slate-800 dark:text-slate-100 cursor-pointer max-w-[230px]"
+                <div className="space-y-2">
+                  <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    Popular Presets
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {QUICK_POST_TEMPLATES.filter((tpl) => allowedVerticals.includes(tpl.vertical)).map(
+                      (tpl) => (
+                        <button
+                          key={tpl.id}
+                          type="button"
+                          onClick={() => applyQuickTemplate(tpl)}
+                          className="bk-control bk-hover-primary border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B1211] px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 whitespace-nowrap cursor-pointer min-h-[38px]"
                         >
-                          <option value="">Choose previous item...</option>
-                          {myListings.slice(0, 12).map((l) => (
-                            <option key={l.id} value={l.id}>
-                              {l.title.slice(0, 36)} ({l.category})
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                          {tpl.label}
+                        </button>
+                      )
                     )}
                   </div>
-                )}
+                </div>
 
-                {/* Store Product Settings */}
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  {[
+                    {
+                      id: 'products' as MarketplaceVertical,
+                      label: 'Products & Goods',
+                      icon: Package,
+                      enabled: true,
+                    },
+                    {
+                      id: 'real_estate' as MarketplaceVertical,
+                      label: 'Real Estate',
+                      icon: Building2,
+                      enabled: realEstateAllowed,
+                    },
+                    {
+                      id: 'auto' as MarketplaceVertical,
+                      label: 'Auto & Vehicles',
+                      icon: Car,
+                      enabled: autoAllowed,
+                    },
+                  ]
+                    .filter((opt) => opt.enabled)
+                    .map((opt) => {
+                      const Icon = opt.icon;
+                      const active = vertical === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => handleSelectVertical(opt.id)}
+                          className={`bk-control flex items-center gap-2 border p-3 text-left text-xs font-bold transition-colors cursor-pointer min-h-[44px] ${
+                            active
+                              ? 'bk-active-primary'
+                              : 'border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          <Icon className="h-4 w-4 shrink-0" />
+                          <span>{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {verticalCategoriesMeta.map((meta) => {
+                    const selected = category === meta.category;
+                    return (
+                      <button
+                        key={meta.category}
+                        type="button"
+                        onClick={() => handleSelectCategory(meta.category)}
+                        className={`bk-control border px-3 py-2.5 text-left transition-colors cursor-pointer min-h-[46px] ${
+                          selected
+                            ? 'bk-active-primary'
+                            : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1211] text-slate-800 dark:text-slate-200 hover:border-slate-300 dark:hover:border-slate-700'
+                        }`}
+                      >
+                        <p className="text-xs font-semibold leading-tight">{meta.category}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {activeSubcategories.length > 0 && (
+                  <div className="border-t border-slate-200 dark:border-slate-800 pt-3">
+                    <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                      Subcategory ({category})
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {activeSubcategories.map((sub) => {
+                        const selected = subcategory === sub;
+                        return (
+                          <button
+                            key={sub}
+                            type="button"
+                            onClick={() => {
+                              setCategoryManuallyLocked(true);
+                              setAutoMatched(false);
+                              setSubcategory(sub);
+                              setShowCategoryPicker(false);
+                            }}
+                            className={`bk-control bk-hover-primary border px-3 py-2 text-xs font-medium transition-colors cursor-pointer min-h-[38px] ${
+                              selected
+                                ? 'bk-active-accent'
+                                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B1211] text-slate-700 dark:text-slate-200'
+                            }`}
+                          >
+                            {sub}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              /* ==================== MAIN 15-SECOND SNAP & SELL CANVAS ==================== */
+              <div className="space-y-5">
+                {/* Store Bar (Only shown when selling a Store Item) */}
                 {listingMode === 'store_product' && (
-                  <div className="bk-control grid grid-cols-1 gap-3 border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B1211] p-4 sm:grid-cols-12">
+                  <div className="bk-control grid grid-cols-1 gap-3 border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B1211] p-3.5 sm:grid-cols-12">
                     <div className="sm:col-span-6">
                       <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                        Store Name
+                        Store Name *
                       </label>
                       <input
                         type="text"
-                        required={listingMode === 'store_product'}
+                        required
                         maxLength={BLUEPRINT_LIMITS.STORE_NAME_MAX}
                         value={storeName}
                         onChange={(e) => setStoreName(e.target.value)}
                         placeholder="e.g. City Tech Store"
-                        className="bk-control mt-1 w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-2 text-xs text-slate-900 dark:text-slate-100 min-h-[42px]"
+                        className="bk-control mt-1 w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-2 text-xs text-slate-900 dark:text-slate-100 min-h-[40px]"
                       />
                     </div>
                     <div className="sm:col-span-2">
                       <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                        Stock Qty
+                        Stock
                       </label>
                       <input
                         type="number"
@@ -1405,26 +1355,26 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                         max={10000}
                         value={stockQty}
                         onChange={(e) => setStockQty(e.target.value)}
-                        className="bk-control mt-1 w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-2 font-mono-tabular text-xs text-slate-900 dark:text-slate-100 min-h-[42px]"
+                        className="bk-control mt-1 w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-2 font-mono-tabular text-xs text-slate-900 dark:text-slate-100 min-h-[40px]"
                       />
                     </div>
                     <div className="sm:col-span-4 flex items-end">
                       <button
                         type="button"
                         onClick={() => setCodAvailable((v) => !v)}
-                        className={`bk-control w-full border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer min-h-[42px] ${
+                        className={`bk-control w-full border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer min-h-[40px] ${
                           codAvailable
                             ? 'bk-active-primary'
                             : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300'
                         }`}
                       >
-                        {codAvailable ? 'COD Available ✓' : 'Prepaid / Meetup Only'}
+                        {codAvailable ? 'Cash on Delivery ✓' : 'Prepaid / Pickup Only'}
                       </button>
                     </div>
                   </div>
                 )}
 
-                {/* Photos Dropzone + Camera Snap (Right near top in Express flow!) */}
+                {/* 1. PHOTOS — Clean Dropzone / Camera Snap */}
                 <div
                   onDragOver={(e) => {
                     e.preventDefault();
@@ -1432,282 +1382,294 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                   }}
                   onDragLeave={() => setIsDragOverPhotos(false)}
                   onDrop={(e) => void handleDropPhotos(e)}
-                  className={`rounded-2xl border-2 border-dashed p-4 space-y-3 transition-colors ${
+                  className={`rounded-2xl border-2 border-dashed p-4 transition-colors ${
                     isDragOverPhotos
                       ? 'border-[#0D4A47] bg-[#0D4A47]/5 dark:border-emerald-400'
                       : 'border-slate-300 dark:border-slate-700 bg-slate-50/50 dark:bg-[#0B1211]'
                   }`}
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <p className="text-xs font-semibold text-slate-900 dark:text-white">
-                        1. Photos ({imageUrls.length}/{BLUEPRINT_LIMITS.MAX_IMAGES})
-                      </p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        Drag &amp; drop, browse gallery, take a live photo, or tap a preset below.
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <label
-                        className={`bk-control bk-btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold cursor-pointer min-h-[38px] whitespace-nowrap shrink-0 ${
-                          uploadingPhotos || imageUrls.length >= BLUEPRINT_LIMITS.MAX_IMAGES
-                            ? 'opacity-60 pointer-events-none'
-                            : ''
-                        }`}
-                      >
-                        {uploadingPhotos ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <Upload className="h-3.5 w-3.5" />
-                        )}
-                        {uploadingPhotos ? 'Uploading...' : 'Add Photos'}
-                        <input
-                          type="file"
-                          accept="image/*"
-                          multiple
-                          onChange={(e) => void handlePhotoFilesUpload(e)}
-                          className="hidden"
-                        />
-                      </label>
-                      <label
-                        className={`bk-control inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer min-h-[38px] whitespace-nowrap shrink-0 ${
-                          uploadingPhotos || imageUrls.length >= BLUEPRINT_LIMITS.MAX_IMAGES
-                            ? 'opacity-60 pointer-events-none'
-                            : ''
-                        }`}
-                      >
-                        <Camera className="h-3.5 w-3.5" />
-                        Camera
-                        <input
-                          type="file"
-                          accept="image/*"
-                          capture="environment"
-                          onChange={(e) => void handlePhotoFilesUpload(e)}
-                          className="hidden"
-                        />
-                      </label>
-                    </div>
-                  </div>
-
-                  {imageUrls.length > 0 && (
-                    <div className="grid grid-cols-5 gap-2">
-                      {imageUrls.map((url, idx) => (
-                        <div
-                          key={`${url}_${idx}`}
-                          className={`bk-control group relative overflow-hidden border-2 aspect-square ${
-                            idx === 0
-                              ? 'bk-active-accent'
-                              : 'border-slate-200 dark:border-slate-700'
+                  {imageUrls.length === 0 ? (
+                    <div className="flex flex-col items-center justify-center py-2 text-center space-y-3">
+                      <div className="flex flex-wrap items-center justify-center gap-2.5">
+                        <label
+                          className={`bk-control bk-btn-primary inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold cursor-pointer min-h-[44px] ${
+                            uploadingPhotos ? 'opacity-60 pointer-events-none' : ''
                           }`}
                         >
-                          <img
-                            src={url}
-                            alt={`Upload ${idx + 1}`}
-                            referrerPolicy="no-referrer"
-                            className="h-full w-full object-cover"
+                          {uploadingPhotos ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <Camera className="h-4 w-4" />
+                          )}
+                          {uploadingPhotos ? 'Uploading...' : 'Take Photo'}
+                          <input
+                            type="file"
+                            accept="image/*"
+                            capture="environment"
+                            onChange={(e) => void handlePhotoFilesUpload(e)}
+                            className="hidden"
                           />
-                          <div className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-black/65 px-1.5 py-1 text-[10px] text-white">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (idx === 0) return;
-                                setImageUrls((prev) => [
-                                  prev[idx],
-                                  ...prev.filter((_, i) => i !== idx),
-                                ]);
-                              }}
-                              className="font-semibold hover:underline cursor-pointer"
-                            >
-                              {idx === 0 ? 'Cover' : 'Set Cover'}
-                            </button>
-                            <button
-                              type="button"
-                              aria-label="Remove photo"
-                              onClick={() =>
-                                setImageUrls((prev) => prev.filter((_, i) => i !== idx))
-                              }
-                              className="text-red-300 hover:text-red-200 cursor-pointer"
-                            >
-                              <Trash2 className="h-3 w-3" />
-                            </button>
-                          </div>
+                        </label>
+
+                        <label
+                          className={`bk-control inline-flex items-center gap-2 border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-4 py-2.5 text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer min-h-[44px] ${
+                            uploadingPhotos ? 'opacity-60 pointer-events-none' : ''
+                          }`}
+                        >
+                          <Upload className="h-4 w-4" />
+                          Choose Photos
+                          <input
+                            type="file"
+                            accept="image/*"
+                            multiple
+                            onChange={(e) => void handlePhotoFilesUpload(e)}
+                            className="hidden"
+                          />
+                        </label>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-center gap-3 text-[11px] text-slate-500 dark:text-slate-400">
+                        <span>Up to {BLUEPRINT_LIMITS.MAX_IMAGES} photos (or drag &amp; drop)</span>
+                        <span>·</span>
+                        <button
+                          type="button"
+                          onClick={() => setShowPresetPhotos((v) => !v)}
+                          className="font-medium bk-primary-text hover:underline cursor-pointer"
+                        >
+                          {showPresetPhotos ? 'Hide sample photos' : 'Use a sample photo'}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                          Photos ({imageUrls.length}/{BLUEPRINT_LIMITS.MAX_IMAGES})
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <label className="text-xs font-semibold bk-primary-text hover:underline cursor-pointer">
+                            Camera
+                            <input
+                              type="file"
+                              accept="image/*"
+                              capture="environment"
+                              onChange={(e) => void handlePhotoFilesUpload(e)}
+                              className="hidden"
+                            />
+                          </label>
+                          <span className="text-slate-300 dark:text-slate-700">·</span>
+                          <button
+                            type="button"
+                            onClick={() => setShowPresetPhotos((v) => !v)}
+                            className="text-xs font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                          >
+                            {showPresetPhotos ? 'Hide samples' : 'Samples'}
+                          </button>
                         </div>
-                      ))}
+                      </div>
+
+                      <div className="grid grid-cols-5 gap-2">
+                        {imageUrls.map((url, idx) => (
+                          <div
+                            key={`${url}_${idx}`}
+                            className={`bk-control group relative overflow-hidden border-2 aspect-square ${
+                              idx === 0
+                                ? 'bk-active-accent'
+                                : 'border-slate-200 dark:border-slate-700'
+                            }`}
+                          >
+                            <img
+                              src={url}
+                              alt={`Upload ${idx + 1}`}
+                              referrerPolicy="no-referrer"
+                              className="h-full w-full object-cover"
+                            />
+                            <div className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-black/65 px-1.5 py-1 text-[10px] text-white">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (idx === 0) return;
+                                  setImageUrls((prev) => [
+                                    prev[idx],
+                                    ...prev.filter((_, i) => i !== idx),
+                                  ]);
+                                }}
+                                className="font-semibold hover:underline cursor-pointer"
+                              >
+                                {idx === 0 ? 'Cover' : 'Cover'}
+                              </button>
+                              <button
+                                type="button"
+                                aria-label="Remove photo"
+                                onClick={() =>
+                                  setImageUrls((prev) => prev.filter((_, i) => i !== idx))
+                                }
+                                className="text-red-300 hover:text-red-200 cursor-pointer"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+
+                        {imageUrls.length < BLUEPRINT_LIMITS.MAX_IMAGES && (
+                          <label className="bk-control flex aspect-square cursor-pointer flex-col items-center justify-center border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] text-slate-500 hover:border-[#0D4A47] hover:text-[#0D4A47] dark:hover:text-emerald-300">
+                            {uploadingPhotos ? (
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : (
+                              <Plus className="h-5 w-5" />
+                            )}
+                            <span className="mt-0.5 text-[10px] font-medium">Add</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              multiple
+                              onChange={(e) => void handlePhotoFilesUpload(e)}
+                              className="hidden"
+                            />
+                          </label>
+                        )}
+                      </div>
                     </div>
                   )}
 
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Quick Starter Photos:
-                    </span>
-                    {PRESET_LISTING_IMAGES.map((preset) => (
-                      <button
-                        key={preset.url}
-                        type="button"
-                        onClick={() => {
-                          setImageUrls((prev) => {
-                            if (prev.includes(preset.url)) {
-                              return [preset.url, ...prev.filter((u) => u !== preset.url)];
-                            }
-                            return [preset.url, ...prev].slice(0, BLUEPRINT_LIMITS.MAX_IMAGES);
-                          });
-                        }}
-                        className={`bk-control h-9 w-9 overflow-hidden border cursor-pointer ${
-                          imageUrls[0] === preset.url
-                            ? 'bk-active-accent ring-1'
-                            : 'border-slate-200 dark:border-slate-800 opacity-75 hover:opacity-100'
-                        }`}
-                        title={preset.label}
-                      >
-                        <img
-                          src={preset.url}
-                          alt={preset.label}
-                          referrerPolicy="no-referrer"
-                          className="h-full w-full object-cover"
-                        />
-                      </button>
-                    ))}
-                  </div>
+                  {showPresetPhotos && (
+                    <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-200/70 dark:border-slate-800 pt-3">
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Samples:
+                      </span>
+                      {PRESET_LISTING_IMAGES.map((preset) => (
+                        <button
+                          key={preset.url}
+                          type="button"
+                          onClick={() => {
+                            setImageUrls((prev) => {
+                              if (prev.includes(preset.url)) {
+                                return [preset.url, ...prev.filter((u) => u !== preset.url)];
+                              }
+                              return [preset.url, ...prev].slice(0, BLUEPRINT_LIMITS.MAX_IMAGES);
+                            });
+                            setShowPresetPhotos(false);
+                          }}
+                          className="bk-control h-10 w-10 overflow-hidden border border-slate-200 dark:border-slate-800 opacity-85 hover:opacity-100 cursor-pointer"
+                          title={preset.label}
+                        >
+                          <img
+                            src={preset.url}
+                            alt={preset.label}
+                            referrerPolicy="no-referrer"
+                            className="h-full w-full object-cover"
+                          />
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
-                {/* Title + Live Auto-Matched Category Bar */}
-                <div className="space-y-2.5">
-                  <div>
-                    <div className="flex items-center justify-between gap-2">
-                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                        2. What are you selling or offering? *
-                      </label>
-                      <span className="font-mono-tabular text-[11px] text-slate-400">
+                {/* 2. TITLE + AUTO-MATCHED CATEGORY */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="bk-sell-title"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-200"
+                    >
+                      What are you selling? *
+                    </label>
+                    <div className="flex items-center gap-3 text-[11px]">
+                      {myListings.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowClonePicker((v) => !v)}
+                          className="inline-flex items-center gap-1 font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 cursor-pointer"
+                        >
+                          <Copy className="h-3 w-3" />
+                          Reuse past ad
+                        </button>
+                      )}
+                      <span className="font-mono-tabular text-slate-400">
                         {title.length}/{BLUEPRINT_LIMITS.TITLE_MAX}
                       </span>
                     </div>
-                    <input
-                      type="text"
-                      required
-                      maxLength={BLUEPRINT_LIMITS.TITLE_MAX}
-                      value={title}
-                      onChange={(e) => setTitle(e.target.value)}
-                      placeholder={titlePlaceholderOverride || activeCategoryMeta.titlePlaceholder}
-                      className="bk-control mt-1.5 w-full border border-slate-300 dark:border-slate-700 bg-transparent px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus:outline-none min-h-[44px]"
-                    />
                   </div>
 
-                  {/* Compact Category Bar (Auto-Matched + 1-Tap Expand to Change) */}
-                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B1211] px-3.5 py-2.5 space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <div className="flex flex-wrap items-center gap-1.5 text-slate-800 dark:text-slate-100 min-w-0">
-                        <span className="font-semibold bk-primary-text">{verticalLabel}</span>
-                        <span aria-hidden="true">›</span>
-                        <span className="font-semibold">{category}</span>
-                        {subcategory && (
-                          <>
-                            <span aria-hidden="true">›</span>
-                            <span className="font-semibold bk-accent-text">{subcategory}</span>
-                          </>
-                        )}
-                        {autoMatchNotice && (
-                          <span className="text-[11px] text-emerald-700 dark:text-emerald-300">
-                            · Auto-selected
-                          </span>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          flowMode === 'guided'
-                            ? setStep(1)
-                            : setShowManualCategoryEditor((v) => !v)
-                        }
-                        className="font-semibold bk-primary-text hover:underline cursor-pointer whitespace-nowrap shrink-0"
+                  {showClonePicker && myListings.length > 0 && (
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B1211] p-2.5">
+                      <select
+                        defaultValue=""
+                        onChange={(e) => {
+                          const found = myListings.find((l) => l.id === e.target.value);
+                          if (found) clonePreviousListing(found);
+                          e.target.value = '';
+                        }}
+                        aria-label="Reuse settings from a previous listing"
+                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-2 text-xs font-medium text-slate-800 dark:text-slate-100 cursor-pointer min-h-[38px]"
                       >
-                        {flowMode === 'guided'
-                          ? 'Change Category'
-                          : showManualCategoryEditor
-                          ? 'Done'
-                          : 'Change Category'}
-                      </button>
+                        <option value="">Choose one of your past listings...</option>
+                        {myListings.slice(0, 12).map((l) => (
+                          <option key={l.id} value={l.id}>
+                            {l.title.slice(0, 42)} ({l.category})
+                          </option>
+                        ))}
+                      </select>
                     </div>
+                  )}
 
-                    {flowMode === 'express' && showManualCategoryEditor && (
-                      <div className="grid grid-cols-1 gap-2.5 border-t border-slate-200 dark:border-slate-800 pt-2.5 sm:grid-cols-3">
-                        <div>
-                          <label className="block text-[11px] font-semibold text-slate-500">
-                            Section
-                          </label>
-                          <select
-                            value={vertical}
-                            onChange={(e) =>
-                              handleSelectVertical(e.target.value as MarketplaceVertical)
-                            }
-                            className="bk-control mt-1 w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-2.5 py-2 text-xs min-h-[38px]"
-                          >
-                            <option value="products">Products &amp; Goods</option>
-                            {realEstateAllowed && (
-                              <option value="real_estate">Real Estate</option>
-                            )}
-                            {autoAllowed && <option value="auto">Auto &amp; Vehicles</option>}
-                          </select>
-                        </div>
-                        <div>
-                          <label className="block text-[11px] font-semibold text-slate-500">
-                            Category
-                          </label>
-                          <select
-                            value={category}
-                            onChange={(e) =>
-                              handleSelectCategory(e.target.value as ListingCategory)
-                            }
-                            className="bk-control mt-1 w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-2.5 py-2 text-xs min-h-[38px]"
-                          >
-                            {verticalCategoriesMeta.map((c) => (
-                              <option key={c.category} value={c.category}>
-                                {c.category}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                        <div>
-                          <label className="block text-[11px] font-semibold text-slate-500">
-                            Subcategory
-                          </label>
-                          <select
-                            value={subcategory}
-                            onChange={(e) => {
-                              setCategoryManuallyLocked(true);
-                              setSubcategory(e.target.value);
-                            }}
-                            className="bk-control mt-1 w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-2.5 py-2 text-xs min-h-[38px]"
-                          >
-                            {activeSubcategories.map((sub) => (
-                              <option key={sub} value={sub}>
-                                {sub}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      </div>
-                    )}
+                  <input
+                    id="bk-sell-title"
+                    type="text"
+                    required
+                    maxLength={BLUEPRINT_LIMITS.TITLE_MAX}
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    placeholder={titlePlaceholderOverride || activeCategoryMeta.titlePlaceholder}
+                    className="bk-control w-full border border-slate-300 dark:border-slate-700 bg-transparent px-3.5 py-2.5 text-sm sm:text-base font-medium text-slate-900 dark:text-slate-100 focus:outline-none min-h-[46px]"
+                  />
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-0.5 text-xs">
+                    <div className="flex flex-wrap items-center gap-1.5 text-slate-600 dark:text-slate-300 min-w-0">
+                      <span>{verticalLabel}</span>
+                      <span aria-hidden="true">›</span>
+                      <span className="font-semibold text-slate-900 dark:text-white">{category}</span>
+                      {subcategory && (
+                        <>
+                          <span aria-hidden="true">›</span>
+                          <span className="font-medium bk-primary-text truncate">{subcategory}</span>
+                        </>
+                      )}
+                      {autoMatched && (
+                        <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                          · Auto-picked
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowCategoryPicker(true)}
+                      className="font-semibold bk-primary-text hover:underline cursor-pointer shrink-0"
+                    >
+                      Change
+                    </button>
                   </div>
                 </div>
 
-                {/* Hub-Specific Fields: Real Estate OR Auto */}
+                {/* Hub-Specific Specs (Shown automatically only for Property or Vehicles) */}
                 {vertical === 'real_estate' && (
-                  <div className="bk-control grid grid-cols-1 gap-3 border border-slate-200 dark:border-slate-800 bg-[#F8F9F8] dark:bg-[#0B1211] p-4 sm:grid-cols-3">
+                  <div className="bk-control grid grid-cols-3 gap-2.5 border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B1211] p-3.5">
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                        Listing Purpose
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        Purpose
                       </label>
                       <select
                         value={listingIntent}
                         onChange={(e) => setListingIntent(e.target.value as 'For Sale' | 'For Rent')}
-                        className="bk-control mt-1.5 w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-2 text-sm min-h-[42px]"
+                        className="bk-control mt-1 w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-2.5 py-2 text-xs min-h-[40px]"
                       >
                         <option value="For Sale">For Sale</option>
                         <option value="For Rent">For Rent</option>
                       </select>
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
                         Bedrooms
                       </label>
                       <input
@@ -1716,11 +1678,11 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                         max={50}
                         value={bedrooms}
                         onChange={(e) => setBedrooms(e.target.value)}
-                        className="bk-control mt-1.5 w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-2 font-mono-tabular text-sm min-h-[42px]"
+                        className="bk-control mt-1 w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-2.5 py-2 font-mono-tabular text-xs min-h-[40px]"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
                         Area (sq.ft)
                       </label>
                       <input
@@ -1729,29 +1691,29 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                         max={10000000}
                         value={areaSqFt}
                         onChange={(e) => setAreaSqFt(e.target.value)}
-                        className="bk-control mt-1.5 w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-2 font-mono-tabular text-sm min-h-[42px]"
+                        className="bk-control mt-1 w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-2.5 py-2 font-mono-tabular text-xs min-h-[40px]"
                       />
                     </div>
                   </div>
                 )}
 
                 {vertical === 'auto' && (
-                  <div className="bk-control grid grid-cols-2 gap-3 border border-slate-200 dark:border-slate-800 bg-[#F8F9F8] dark:bg-[#0B1211] p-4 sm:grid-cols-4">
+                  <div className="bk-control grid grid-cols-2 gap-2.5 border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B1211] p-3.5 sm:grid-cols-4">
                     <div className="col-span-2 sm:col-span-1">
-                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                        Make &amp; Model
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        Make / Model
                       </label>
                       <input
                         type="text"
                         maxLength={80}
                         value={makeModel}
                         onChange={(e) => setMakeModel(e.target.value)}
-                        placeholder="Toyota RAV4"
-                        className="bk-control mt-1.5 w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-2 text-sm min-h-[42px]"
+                        placeholder="Honda Civic"
+                        className="bk-control mt-1 w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-2.5 py-2 text-xs min-h-[40px]"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
                         Year
                       </label>
                       <input
@@ -1760,11 +1722,11 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                         max={2035}
                         value={modelYear}
                         onChange={(e) => setModelYear(e.target.value)}
-                        className="bk-control mt-1.5 w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-2 font-mono-tabular text-sm min-h-[42px]"
+                        className="bk-control mt-1 w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-2.5 py-2 font-mono-tabular text-xs min-h-[40px]"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
                         Mileage (km)
                       </label>
                       <input
@@ -1773,21 +1735,19 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                         max={5000000}
                         value={mileageKm}
                         onChange={(e) => setMileageKm(e.target.value)}
-                        className="bk-control mt-1.5 w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-2 font-mono-tabular text-sm min-h-[42px]"
+                        className="bk-control mt-1 w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-2.5 py-2 font-mono-tabular text-xs min-h-[40px]"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
                         Fuel
                       </label>
                       <select
                         value={fuelType}
                         onChange={(e) =>
-                          setFuelType(
-                            e.target.value as 'Petrol' | 'Diesel' | 'Electric' | 'Hybrid'
-                          )
+                          setFuelType(e.target.value as 'Petrol' | 'Diesel' | 'Electric' | 'Hybrid')
                         }
-                        className="bk-control mt-1.5 w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-2 text-sm min-h-[42px]"
+                        className="bk-control mt-1 w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-2.5 py-2 text-xs min-h-[40px]"
                       >
                         <option value="Petrol">Petrol</option>
                         <option value="Diesel">Diesel</option>
@@ -1798,13 +1758,16 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                   </div>
                 )}
 
-                {/* 3. Price, Live Formatted Preview & 1-Tap Price Presets */}
-                <div className="space-y-2">
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
-                    <div className="sm:col-span-8">
+                {/* 3. PRICE & CONDITION */}
+                <div className="space-y-3">
+                  <div className="grid grid-cols-12 gap-2.5 items-end">
+                    <div className="col-span-7 sm:col-span-6">
                       <div className="flex items-center justify-between gap-2">
-                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                          3. Price *
+                        <label
+                          htmlFor="bk-sell-price"
+                          className="block text-xs font-semibold text-slate-700 dark:text-slate-200"
+                        >
+                          Price *
                         </label>
                         {priceReady && (
                           <span className="font-mono-tabular text-xs font-semibold bk-primary-text">
@@ -1813,6 +1776,7 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                         )}
                       </div>
                       <input
+                        id="bk-sell-price"
                         type="number"
                         required
                         min={1}
@@ -1820,18 +1784,23 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                         value={price}
                         onChange={(e) => setPrice(e.target.value)}
                         placeholder={`e.g. ${pricePresets[1]}`}
-                        className="bk-control mt-1.5 w-full border border-slate-300 dark:border-slate-700 bg-transparent px-3.5 py-2.5 font-mono-tabular text-sm text-slate-900 dark:text-slate-100 min-h-[44px]"
+                        className="bk-control mt-1.5 w-full border border-slate-300 dark:border-slate-700 bg-transparent px-3.5 py-2.5 font-mono-tabular text-sm sm:text-base font-semibold text-slate-900 dark:text-slate-100 min-h-[44px]"
                       />
                     </div>
-                    <div className="sm:col-span-4">
-                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+
+                    <div className="col-span-5 sm:col-span-2">
+                      <label
+                        htmlFor="bk-sell-currency"
+                        className="block text-xs font-semibold text-slate-700 dark:text-slate-200"
+                      >
                         Currency
                       </label>
                       <select
+                        id="bk-sell-currency"
                         value={currency}
                         disabled={!currencyEnabled}
                         onChange={(e) => setCurrency(e.target.value as CurrencyCode)}
-                        className="bk-control mt-1.5 w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0B1211] px-3 py-2.5 font-mono-tabular text-sm disabled:opacity-60 min-h-[44px]"
+                        className="bk-control mt-1.5 w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0B1211] px-2.5 py-2.5 font-mono-tabular text-xs sm:text-sm disabled:opacity-60 min-h-[44px]"
                       >
                         {CURRENCIES.map((c) => (
                           <option key={c} value={c}>
@@ -1840,60 +1809,12 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                         ))}
                       </select>
                     </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Quick Prices:
-                    </span>
-                    {pricePresets.map((val) => (
-                      <button
-                        key={val}
-                        type="button"
-                        onClick={() => setPrice(String(val))}
-                        className="bk-control border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B1211] px-2.5 py-1 font-mono-tabular text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
-                      >
-                        {currency} {val.toLocaleString()}
-                      </button>
-                    ))}
-                  </div>
-                </div>
 
-                {/* 1-Tap Condition & Price Type Toggles */}
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
-                  <div className="sm:col-span-7">
-                    <span className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                      Condition (1-Tap)
-                    </span>
-                    <div className="mt-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-                      {LISTING_CONDITIONS.map((c) => {
-                        const active = condition === c;
-                        return (
-                          <button
-                            key={c}
-                            type="button"
-                            aria-pressed={active}
-                            onClick={() => setCondition(c)}
-                            className={`bk-control bk-hover-primary min-h-[42px] border px-2 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                              active
-                                ? 'bk-active-primary'
-                                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B1211] text-slate-700 dark:text-slate-200'
-                            }`}
-                          >
-                            {c === 'Like New' ? 'Like New · Used Once' : c}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                  <div className="sm:col-span-5">
-                    <span className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                      Price Type
-                    </span>
-                    <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+                    <div className="col-span-12 sm:col-span-4 grid grid-cols-2 gap-1.5">
                       {(
                         [
                           { id: 'negotiable', label: 'Negotiable' },
-                          { id: 'fixed-price', label: 'Fixed Price' },
+                          { id: 'fixed-price', label: 'Fixed' },
                         ] as const
                       ).map((opt) => {
                         const active = priceType === opt.id;
@@ -1903,7 +1824,7 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                             type="button"
                             aria-pressed={active}
                             onClick={() => setPriceType(opt.id)}
-                            className={`bk-control bk-hover-accent min-h-[42px] border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                            className={`bk-control min-h-[44px] border px-2.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
                               active
                                 ? 'bk-active-accent'
                                 : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B1211] text-slate-700 dark:text-slate-200'
@@ -1915,54 +1836,53 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                       })}
                     </div>
                   </div>
-                </div>
 
-                {/* 4. Description with 1-Tap Auto-Write */}
-                <div>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                      4. Description{' '}
-                      <span className="font-normal text-slate-400">
-                        (optional — leave blank to auto-write on submit)
-                      </span>
-                    </label>
-                    <button
-                      type="button"
-                      onClick={handleAutoWriteDescription}
-                      className="inline-flex items-center gap-1 text-xs font-semibold bk-primary-text hover:underline cursor-pointer"
-                    >
-                      <Wand2 className="h-3.5 w-3.5" />
-                      Auto-Write Description
-                    </button>
+                  {/* Clean 1-Tap Condition */}
+                  <div>
+                    <span className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      Condition
+                    </span>
+                    <div className="mt-1.5 grid grid-cols-4 gap-1.5">
+                      {LISTING_CONDITIONS.map((c) => {
+                        const active = condition === c;
+                        return (
+                          <button
+                            key={c}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => setCondition(c)}
+                            className={`bk-control bk-hover-primary min-h-[40px] border px-2 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                              active
+                                ? 'bk-active-primary'
+                                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B1211] text-slate-700 dark:text-slate-200'
+                            }`}
+                          >
+                            {c}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                  <textarea
-                    rows={3}
-                    maxLength={BLUEPRINT_LIMITS.DESCRIPTION_MAX}
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                    placeholder="Add extra notes, accessories, or tap 'Auto-Write Description' above..."
-                    className="bk-control mt-1.5 w-full border border-slate-300 dark:border-slate-700 bg-transparent px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus:outline-none"
-                  />
                 </div>
 
                 {/* Auto-Filled Compact Location Row */}
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B1211] p-3.5 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 text-xs text-slate-800 dark:text-slate-100 min-w-0">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-1.5 text-slate-800 dark:text-slate-100 min-w-0">
                       <Globe className="h-3.5 w-3.5 bk-accent-text shrink-0" />
-                      <span className="font-semibold">Location:</span>
                       <span className="truncate">
+                        <strong className="font-semibold">Area:</strong>{' '}
                         {villageName ? `${villageName}, ` : ''}
-                        {cityName || activeCity.name}, {activeState.name}, {homeCountry.name}
+                        {cityName || activeCity.name}, {activeState.name}
                       </span>
                     </div>
                     <div className="flex items-center gap-3 shrink-0">
                       <button
                         type="button"
                         onClick={() => setShowLocationEditor((v) => !v)}
-                        className="text-xs font-semibold bk-primary-text hover:underline cursor-pointer"
+                        className="font-semibold bk-primary-text hover:underline cursor-pointer"
                       >
-                        {showLocationEditor ? 'Done' : 'Change Location'}
+                        {showLocationEditor ? 'Done' : 'Change'}
                       </button>
                       {mapsAllowed && (
                         <button
@@ -1971,10 +1891,10 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                             setShowLocationEditor(true);
                             setShowMapPicker((v) => !v);
                           }}
-                          className="inline-flex items-center gap-1 text-xs font-semibold bk-primary-text hover:underline cursor-pointer"
+                          className="inline-flex items-center gap-1 font-semibold bk-primary-text hover:underline cursor-pointer"
                         >
                           <MapPin className="h-3.5 w-3.5" />
-                          {showMapPicker ? 'Hide Pin' : 'Map Pin'}
+                          {showMapPicker ? 'Hide Pin' : 'Map'}
                         </button>
                       )}
                     </div>
@@ -2033,31 +1953,61 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                   )}
                 </div>
 
-                {/* Collapsible Optional Pro Features */}
+                {/* Optional More Details (Collapsed by default so casual posts stay effortless) */}
                 <div className="bk-control border border-slate-200 dark:border-slate-800 bg-[#F8F9F8] dark:bg-[#0B1211]">
                   <button
                     type="button"
-                    onClick={() => setShowOptionalExtras((v) => !v)}
-                    className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer min-h-[44px]"
+                    onClick={() => setShowMoreDetails((v) => !v)}
+                    className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left cursor-pointer min-h-[44px]"
                   >
-                    <span>
-                      {videoAllowed
-                        ? 'Optional Pro Extras (Video Walkaround, Delivery/Meetup, Variants, AI Check)'
-                        : 'Optional Pro Extras (Delivery/Meetup, Variants, AI Check)'}
-                    </span>
-                    {showOptionalExtras ? (
-                      <ChevronUp className="h-4 w-4 text-slate-500" />
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                        Add description, delivery &amp; extras{' '}
+                        <span className="font-normal text-slate-500">(Optional)</span>
+                      </p>
+                      {!showMoreDetails && (
+                        <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                          Description auto-fills if left blank · Safe meetup · Video · AI check
+                        </p>
+                      )}
+                    </div>
+                    {showMoreDetails ? (
+                      <ChevronUp className="h-4 w-4 text-slate-500 shrink-0" />
                     ) : (
-                      <ChevronDown className="h-4 w-4 text-slate-500" />
+                      <ChevronDown className="h-4 w-4 text-slate-500 shrink-0" />
                     )}
                   </button>
 
-                  {showOptionalExtras && (
+                  {showMoreDetails && (
                     <div className="space-y-4 border-t border-slate-200 dark:border-slate-800 p-4">
+                      <div>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                            Description
+                          </label>
+                          <button
+                            type="button"
+                            onClick={handleAutoWriteDescription}
+                            className="inline-flex items-center gap-1 text-xs font-semibold bk-primary-text hover:underline cursor-pointer"
+                          >
+                            <Wand2 className="h-3.5 w-3.5" />
+                            Auto-Write
+                          </button>
+                        </div>
+                        <textarea
+                          rows={3}
+                          maxLength={BLUEPRINT_LIMITS.DESCRIPTION_MAX}
+                          value={description}
+                          onChange={(e) => setDescription(e.target.value)}
+                          placeholder="Add notes, battery health, included accessories, or tap Auto-Write..."
+                          className="bk-control mt-1.5 w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:outline-none"
+                        />
+                      </div>
+
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         <div>
                           <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                            Handover Option
+                            Handover
                           </label>
                           <div className="mt-1.5 grid grid-cols-2 gap-2">
                             <button
@@ -2069,7 +2019,7 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                                   : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300'
                               }`}
                             >
-                              Local Meetup
+                              Meetup
                             </button>
                             <button
                               type="button"
@@ -2105,7 +2055,7 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                         <div>
                           <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
                             <Tags className="h-3.5 w-3.5 bk-accent-text" />
-                            Variants / Sizes (comma-separated)
+                            Variants / Sizes
                           </label>
                           <input
                             type="text"
@@ -2150,7 +2100,7 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                           onClick={handleAddCustomImageUrl}
                           className="bk-control bk-hover-primary border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold cursor-pointer min-h-[40px]"
                         >
-                          Add Photo URL
+                          Add URL
                         </button>
                       </div>
 
@@ -2158,7 +2108,7 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                         <div className="bk-control flex flex-wrap items-center justify-between gap-2 border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121C1B] p-3">
                           <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
                             <Film className="h-3.5 w-3.5 bk-accent-text" />
-                            Short Video Walkaround (MP4/WebM ≤ 6MB)
+                            Short Video Walkaround (MP4/WebM)
                           </span>
                           <label className="bk-control bk-hover-primary inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold bk-primary-text cursor-pointer min-h-[36px]">
                             {uploadingVideo ? (
@@ -2181,7 +2131,7 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                         <div className="bk-control flex flex-wrap items-center justify-between gap-2 border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121C1B] p-3">
                           <div className="text-xs">
                             <strong className="text-slate-900 dark:text-white">
-                              AI Listing Check &amp; SEO
+                              AI Quality Check
                             </strong>
                             {aiResult && (
                               <p className="mt-0.5 flex items-center gap-1 bk-primary-text">
@@ -2201,7 +2151,7 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                             ) : (
                               <Sparkles className="h-3.5 w-3.5" />
                             )}
-                            Run AI Check
+                            Run Check
                           </button>
                         </div>
                       )}
@@ -2212,90 +2162,62 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
             )}
 
             {/* Quiet Quota Meter */}
-            {user && (
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400 pt-1">
+            {user && !showCategoryPicker && (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
                 <span>
                   {isAdmin ? 'Admin Unlimited' : effectivePlan.name} ·{' '}
                   <span className="font-mono-tabular">
                     {modeUsedCount}/{isAdmin || modeMaxCount < 0 ? 'Unlimited' : modeMaxCount}
                   </span>{' '}
-                  {listingMode === 'store_product' ? 'COD Store items' : 'Ads posts'}
+                  {listingMode === 'store_product' ? 'store items' : 'ads'}
                 </span>
                 {quotaExhausted && (
                   <span className="font-semibold text-red-600 dark:text-red-400">
-                    Plan limit reached — upgrade in Profile
+                    Limit reached — upgrade in Profile
                   </span>
                 )}
               </div>
             )}
           </div>
 
-          {/* Footer Action Bar */}
+          {/* Clean Footer Action Bar */}
           <div className="flex flex-wrap shrink-0 items-center justify-between gap-3 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121C1B] px-5 py-3.5 pb-safe">
-            {flowMode === 'guided' && step === 1 ? (
-              <>
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="bk-control bk-hover-primary border border-slate-300 dark:border-slate-700 px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 cursor-pointer min-h-[44px]"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setStep(2)}
-                  className="bk-control bk-btn-primary inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold cursor-pointer min-h-[44px]"
-                >
-                  <span>Continue to Details</span>
-                  <ArrowRight className="h-4 w-4" />
-                </button>
-              </>
+            {showCategoryPicker ? (
+              <button
+                type="button"
+                onClick={() => setShowCategoryPicker(false)}
+                className="bk-control bk-btn-primary ml-auto inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold cursor-pointer min-h-[44px]"
+              >
+                Done
+              </button>
             ) : (
               <>
-                <div className="flex items-center gap-3 text-xs text-slate-500 dark:text-slate-400">
-                  {flowMode === 'guided' && (
-                    <button
-                      type="button"
-                      onClick={() => setStep(1)}
-                      className="bk-control bk-hover-primary inline-flex items-center gap-1 border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer min-h-[40px]"
-                    >
-                      <ArrowLeft className="h-3.5 w-3.5" />
-                      Category
-                    </button>
+                <label className="hidden sm:inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={keepOpenAfterSubmit}
+                    onChange={(e) => setKeepOpenAfterSubmit(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 text-[#0D4A47]"
+                  />
+                  Post another after
+                </label>
+
+                <button
+                  type="submit"
+                  disabled={submitting || uploadingPhotos || uploadingVideo || !modeFeatureEnabled || quotaExhausted}
+                  className="bk-control bk-btn-accent ml-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 text-sm font-semibold disabled:opacity-60 cursor-pointer min-h-[44px] w-full sm:w-auto whitespace-nowrap"
+                >
+                  {(submitting || uploadingPhotos || uploadingVideo) && (
+                    <Loader2 className="h-4 w-4 animate-spin" />
                   )}
-                  <span className="hidden sm:inline">
-                    {titleReady ? 'Title ✓' : 'Title'} · {priceReady ? 'Price ✓' : 'Price'} ·{' '}
-                    {photoReady ? 'Photo ✓' : 'Photo'}
-                    {formReady ? ' · Ready' : ''}
-                  </span>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2.5 ml-auto">
-                  <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={keepOpenAfterSubmit}
-                      onChange={(e) => setKeepOpenAfterSubmit(e.target.checked)}
-                      className="h-4 w-4 rounded border-slate-300 text-[#0D4A47]"
-                    />
-                    Post another after
-                  </label>
-
-                  <button
-                    type="submit"
-                    disabled={submitting || uploadingPhotos || uploadingVideo || !modeFeatureEnabled || quotaExhausted}
-                    className="bk-control bk-btn-accent inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold disabled:opacity-60 cursor-pointer min-h-[44px] whitespace-nowrap shrink-0"
-                  >
-                    {(submitting || uploadingPhotos || uploadingVideo) && (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    )}
-                    {uploadingPhotos || uploadingVideo
-                      ? 'Uploading Media...'
-                      : submitting
-                      ? 'Publishing...'
-                      : 'Publish Now'}
-                  </button>
-                </div>
+                  {uploadingPhotos || uploadingVideo
+                    ? 'Uploading Media...'
+                    : submitting
+                    ? 'Publishing...'
+                    : listingMode === 'store_product'
+                    ? 'Publish Product'
+                    : 'Publish Ad'}
+                </button>
               </>
             )}
           </div>

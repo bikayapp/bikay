@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Archive,
@@ -17,23 +17,27 @@ import {
   Flag,
   Flame,
   Gift,
+  Heart,
   LayoutDashboard,
   LayoutGrid,
   LifeBuoy,
   List,
   Loader2,
   Megaphone,
+  MoreVertical,
   Package,
   PackageCheck,
   Pencil,
   Plus,
   QrCode,
   RefreshCw,
+  RotateCcw,
   Search,
   Share2,
   ShieldCheck,
   ShoppingBag,
   ShoppingCart,
+  Sparkles,
   Star,
   Store,
   Trash2,
@@ -41,7 +45,6 @@ import {
   Truck,
   User,
   UserCheck,
-  Wallet,
   X,
 } from 'lucide-react';
 import { deleteDoc, doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
@@ -87,7 +90,13 @@ function getEscrowStepIndex(status: EscrowOrder['escrowStatus']): number {
   return 0; // refunded
 }
 
+export interface ActivityIntent {
+  target: 'my_ads' | 'orders' | 'saved' | 'packages' | 'alerts';
+  ts: number;
+}
+
 interface ActivityDashboardProps {
+  activityIntent?: ActivityIntent | null;
   onSelectListing: (listing: Listing) => void;
   onOpenSell: (initialMode?: ListingMode) => void;
   onApplySavedSearch?: (preset: SavedSearchPreset) => void;
@@ -114,6 +123,7 @@ type SellerTab = 'overview' | 'listings' | 'sales' | 'ads' | 'reviews';
  * Switching between Buyer Mode and Seller Mode shows ONLY role-relevant KPIs, queues, and tools.
  */
 export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
+  activityIntent,
   onSelectListing,
   onOpenSell,
   onApplySavedSearch,
@@ -169,6 +179,9 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
 
   const [buyerTab, setBuyerTab] = useState<BuyerTab>('overview');
   const [sellerTab, setSellerTab] = useState<SellerTab>('overview');
+  const [ordersSubTab, setOrdersSubTab] = useState<'delivery' | 'packages'>('delivery');
+  const [savedSubTab, setSavedSubTab] = useState<'favourites' | 'searches'>('favourites');
+  const [openListingActionsId, setOpenListingActionsId] = useState<string | null>(null);
   const [orderSearch, setOrderSearch] = useState('');
   const [orderFilter, setOrderFilter] = useState<EscrowOrder['escrowStatus'] | 'all'>('all');
   const [listingSearch, setListingSearch] = useState('');
@@ -206,6 +219,42 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
   const [disputeOrder, setDisputeOrder] = useState<EscrowOrder | null>(null);
   const [disputeReasonDraft, setDisputeReasonDraft] = useState('');
   const [showStoreQr, setShowStoreQr] = useState(false);
+
+  // Sync deep-route intent from bottom dock "My Ads" or Account Hub tiles
+  useEffect(() => {
+    if (!activityIntent) return;
+    if (activityIntent.target === 'my_ads') {
+      setWorkspaceRole('seller');
+      setSellerTab('listings');
+    } else if (activityIntent.target === 'orders') {
+      setOrdersSubTab('delivery');
+      if (workspaceRole === 'seller') setSellerTab('sales');
+      else setBuyerTab('purchases');
+    } else if (activityIntent.target === 'packages') {
+      setOrdersSubTab('packages');
+      if (workspaceRole === 'seller') setSellerTab('sales');
+      else setBuyerTab('purchases');
+    } else if (activityIntent.target === 'saved') {
+      setWorkspaceRole('buyer');
+      setBuyerTab('saved');
+      setSavedSubTab('favourites');
+    } else if (activityIntent.target === 'alerts') {
+      setWorkspaceRole('buyer');
+      setBuyerTab('alerts');
+    }
+  }, [activityIntent?.ts]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Close listing Actions menu on outside click
+  useEffect(() => {
+    if (!openListingActionsId) return;
+    const onOutside = (e: MouseEvent) => {
+      if (!(e.target as HTMLElement | null)?.closest(`[data-listing-actions="${openListingActionsId}"]`)) {
+        setOpenListingActionsId(null);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, [openListingActionsId]);
 
   const handleSetInventoryView = (mode: 'cards' | 'table') => {
     setSellerInventoryView(mode);
@@ -405,14 +454,23 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
   }, [notifications, notifFilter]);
 
   // Firestore Handlers
-  const handleMarkListingStatus = async (listing: Listing, nextStatus: 'sold' | 'archived') => {
+  const handleMarkListingStatus = async (
+    listing: Listing,
+    nextStatus: 'active' | 'sold' | 'archived'
+  ) => {
     setBusyId(listing.id);
     try {
       await updateDoc(doc(db, 'listings', listing.id), {
         status: nextStatus,
         updatedAt: serverTimestamp(),
       });
-      showToast(nextStatus === 'sold' ? 'Marked listing as sold' : 'Listing archived');
+      showToast(
+        nextStatus === 'active'
+          ? 'Listing reactivated and live'
+          : nextStatus === 'sold'
+          ? 'Marked listing as sold'
+          : 'Listing archived'
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `listings/${listing.id}`);
     } finally {
@@ -1172,6 +1230,285 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
     );
   };
 
+  const listingStatusCounts = useMemo(() => {
+    const counts: Record<ListingStatus | 'all', number> = {
+      all: myListings.length,
+      active: 0,
+      pending_verification: 0,
+      sold: 0,
+      archived: 0,
+      rejected: 0,
+    };
+    for (const l of myListings) {
+      if (l.status in counts) counts[l.status] += 1;
+    }
+    return counts;
+  }, [myListings]);
+
+  const boostedMyListings = useMemo(
+    () =>
+      myListings.filter(
+        (l) =>
+          l.boostTier &&
+          l.boostTier !== 'none' &&
+          (!l.boostExpiresAt || l.boostExpiresAt > Date.now())
+      ),
+    [myListings]
+  );
+
+  const renderPackagesPanel = () => (
+    <div className="space-y-4">
+      {/* Current Active Membership Plan */}
+      <div className="bk-surface border border-slate-200 dark:border-slate-800 p-5 flex flex-wrap items-center justify-between gap-4">
+        <div className="space-y-1">
+          <div className="inline-flex items-center gap-2">
+            <Sparkles className="h-4 w-4 bk-accent-text" />
+            <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+              Active Plan: {effectivePlan.name}
+            </h3>
+          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Ad Posts: {usageQuota.activeAdPosts}/
+            {usageQuota.maxAdPosts < 0 ? 'Unlimited' : usageQuota.maxAdPosts} · Store Products:{' '}
+            {usageQuota.activeStoreProducts}/
+            {usageQuota.maxStoreProducts < 0 ? 'Unlimited' : usageQuota.maxStoreProducts}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setWorkspaceRole('seller');
+            setSellerTab('listings');
+          }}
+          className="bk-btn-primary px-4 py-2 text-xs font-semibold cursor-pointer min-h-[40px]"
+        >
+          Manage My Ads
+        </button>
+      </div>
+
+      {/* Active Boosted Listings */}
+      <div className="bk-surface border border-slate-200 dark:border-slate-800 p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="inline-flex items-center gap-2 font-display text-base font-bold text-slate-900 dark:text-white">
+              <Flame className="h-4 w-4 bk-accent-text" />
+              Active Listing Boosts ({boostedMyListings.length})
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Pin listings above regular classifieds in city &amp; category search results.
+            </p>
+          </div>
+          {activeMyListings.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setWorkspaceRole('seller');
+                setSellerTab('listings');
+              }}
+              className="text-xs font-semibold bk-primary-text hover:underline cursor-pointer"
+            >
+              Boost another listing →
+            </button>
+          )}
+        </div>
+
+        {boostedMyListings.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-6 text-center space-y-3">
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              No active listing boost packages right now. Boost an active ad to rank higher and sell up to 3x faster.
+            </p>
+            {activeMyListings.length > 0 ? (
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {!userPublic?.freeFirstBoostUsed && (
+                  <button
+                    type="button"
+                    disabled={busyId === activeMyListings[0].id}
+                    onClick={() => void handleClaimFreeFirstBoost(activeMyListings[0])}
+                    className="bk-btn-accent inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold cursor-pointer min-h-[40px]"
+                  >
+                    <Gift className="h-3.5 w-3.5" />
+                    Claim Free 48h Boost on &quot;{activeMyListings[0].title.slice(0, 22)}&quot;
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={busyId === activeMyListings[0].id}
+                  onClick={() => void handleApplyBoostTier(activeMyListings[0], 'featured_7d', 5, 7)}
+                  className="bk-btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold cursor-pointer min-h-[40px]"
+                >
+                  <Flame className="h-3.5 w-3.5" />
+                  Featured 7-Day ($5)
+                </button>
+                <button
+                  type="button"
+                  disabled={busyId === activeMyListings[0].id}
+                  onClick={() => void handleApplyBoostTier(activeMyListings[0], 'spotlight_30d', 12, 30)}
+                  className="bk-control border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-h-[40px]"
+                >
+                  Spotlight 30-Day ($12)
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onOpenSell('classified_ad')}
+                className="bk-btn-accent px-4 py-2 text-xs font-semibold cursor-pointer min-h-[40px]"
+              >
+                Post Your First Ad
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {boostedMyListings.map((item) => (
+              <div
+                key={item.id}
+                className="bk-inset flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 p-3.5"
+              >
+                <div className="flex items-center gap-3 min-w-0 flex-1">
+                  <img
+                    src={item.imageUrls[0]}
+                    alt={item.title}
+                    referrerPolicy="no-referrer"
+                    className="h-11 w-11 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+                      {item.title}
+                    </p>
+                    <p className="font-mono-tabular text-xs text-slate-500 dark:text-slate-400">
+                      Tier:{' '}
+                      <span className="font-semibold bk-accent-text capitalize">
+                        {item.boostTier?.replace(/_/g, ' ')}
+                      </span>
+                      {item.boostExpiresAt
+                        ? ` · Expires ${new Date(item.boostExpiresAt).toLocaleDateString()}`
+                        : ''}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {item.boostTier !== 'spotlight_30d' && (
+                    <button
+                      type="button"
+                      disabled={busyId === item.id}
+                      onClick={() => void handleApplyBoostTier(item, 'spotlight_30d', 12, 30)}
+                      className="bk-btn-accent px-3 py-1.5 text-xs font-semibold cursor-pointer min-h-[38px]"
+                    >
+                      Upgrade Spotlight ($12)
+                    </button>
+                  )}
+                  {onOpenCreateAd && (selfServeAdsEnabled || isAdmin) && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenCreateAd(item)}
+                      className="bk-control border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-h-[38px]"
+                    >
+                      Run Banner Ad
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onSelectListing(item)}
+                    className="bk-control border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-h-[38px]"
+                  >
+                    View
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Sponsored Ad Campaigns Summary */}
+      <div className="bk-surface border border-slate-200 dark:border-slate-800 p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="inline-flex items-center gap-2 font-display text-base font-bold text-slate-900 dark:text-white">
+              <Megaphone className="h-4 w-4 bk-primary-text" />
+              Sponsored Ad Campaigns ({myAds.length})
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Show your offer in Hero Banners, Explore Spotlights, and Video Ads.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {myAds.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setWorkspaceRole('seller');
+                  setSellerTab('ads');
+                }}
+                className="text-xs font-semibold bk-primary-text hover:underline cursor-pointer"
+              >
+                Manage All ({myAds.length}) →
+              </button>
+            )}
+            {onOpenCreateAd && (selfServeAdsEnabled || isAdmin) && (
+              <button
+                type="button"
+                onClick={() => onOpenCreateAd()}
+                className="bk-btn-accent inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold cursor-pointer min-h-[38px]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Launch Promo Ad
+              </button>
+            )}
+          </div>
+        </div>
+        {myAds.length === 0 ? (
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            No banner, video, or spotlight campaigns purchased yet. Launch your first ad in 3 easy steps.
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {myAds.slice(0, 4).map((ad) => {
+              const m = adMetrics[ad.id] || { impressions: 0, clicks: 0 };
+              return (
+                <div
+                  key={ad.id}
+                  className="bk-inset flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 px-3.5 py-2.5"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-semibold text-slate-900 dark:text-white">
+                      {ad.title}
+                    </p>
+                    <p className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400 capitalize">
+                      {ad.status.replace(/_/g, ' ')} · {m.impressions.toLocaleString()} views ·{' '}
+                      {m.clicks.toLocaleString()} clicks
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {onOpenCreateAd && (selfServeAdsEnabled || isAdmin) && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenCreateAd(undefined, ad)}
+                        className="text-xs font-semibold text-slate-700 dark:text-slate-200 hover:underline cursor-pointer"
+                      >
+                        Edit
+                      </button>
+                    )}
+                    {onPreviewAd && (
+                      <button
+                        type="button"
+                        onClick={() => onPreviewAd(ad)}
+                        className="text-xs font-semibold bk-primary-text hover:underline cursor-pointer"
+                      >
+                        Preview
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
   const renderListingManagementCard = (item: Listing) => {
     const hasActiveBoost = Boolean(
       item.boostTier &&
@@ -1179,9 +1516,11 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
         (!item.boostExpiresAt || item.boostExpiresAt > Date.now())
     );
     const boostMenuOpen = boostMenuListingId === item.id;
+    const actionsMenuOpen = openListingActionsId === item.id;
     const ageDays = getDaysSinceCreated(item.createdAt);
     const remainingDays = ageDays !== null ? Math.max(0, 30 - ageDays) : null;
     const isStoreProduct = item.listingMode === 'store_product';
+    const listingLeadsCount = orders.filter((o) => o.listingId === item.id).length;
 
     return (
       <div
@@ -1190,27 +1529,27 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
       >
         <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
           <div className="flex items-start gap-3.5 min-w-0 flex-1">
-            {item.imageUrls[0] ? (
-              <img
-                src={item.imageUrls[0]}
-                alt={item.title}
-                referrerPolicy="no-referrer"
-                className="h-16 w-16 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-              />
-            ) : (
-              <div className="flex h-16 w-16 items-center justify-center rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-400 shrink-0">
-                <Package className="h-6 w-6" />
-              </div>
-            )}
+            <button
+              type="button"
+              onClick={() => onSelectListing(item)}
+              className="shrink-0 cursor-pointer rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700"
+            >
+              {item.imageUrls[0] ? (
+                <img
+                  src={item.imageUrls[0]}
+                  alt={item.title}
+                  referrerPolicy="no-referrer"
+                  className="h-20 w-20 object-cover"
+                />
+              ) : (
+                <div className="flex h-20 w-20 items-center justify-center bg-slate-100 dark:bg-slate-800 text-slate-400">
+                  <Package className="h-6 w-6" />
+                </div>
+              )}
+            </button>
 
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                <span className="font-medium text-slate-700 dark:text-slate-300">
-                  {isStoreProduct ? 'Store Product (COD)' : 'Classified Ad'}
-                </span>
-                <span aria-hidden="true">·</span>
-                <span>{item.category}</span>
-                <span aria-hidden="true">·</span>
                 <span
                   className={`font-semibold capitalize ${
                     item.status === 'active'
@@ -1223,21 +1562,14 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
                   {item.status.replace(/_/g, ' ')}
                 </span>
                 <span aria-hidden="true">·</span>
-                <span className="font-mono-tabular">{item.viewsCount.toLocaleString()} views</span>
-                {ageDays !== null && remainingDays !== null && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span className="inline-flex items-center gap-1 font-mono-tabular">
-                      <Clock className="h-3 w-3" />
-                      {ageDays}d old · {item.autoRelist ? 'Auto-renews 30d' : `${remainingDays}d left`}
-                    </span>
-                  </>
-                )}
+                <span>{isStoreProduct ? 'Store Product (COD)' : 'Classified Ad'}</span>
+                <span aria-hidden="true">·</span>
+                <span>{item.category}</span>
                 {hasActiveBoost && (
                   <>
                     <span aria-hidden="true">·</span>
                     <span className="font-semibold bk-accent-text">
-                      Boost: {item.boostTier?.replace('_', ' ')}
+                      Boost: {item.boostTier?.replace(/_/g, ' ')}
                     </span>
                   </>
                 )}
@@ -1247,8 +1579,11 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
                 {item.title}
               </h3>
 
-              <p className="mt-0.5 font-mono-tabular text-sm font-semibold text-slate-800 dark:text-slate-200">
-                {formatCurrency(item.price, item.currency, currency)} · {item.city}
+              <p className="mt-0.5 font-mono-tabular text-sm font-bold text-slate-900 dark:text-white">
+                {formatCurrency(item.price, item.currency, currency)}{' '}
+                <span className="font-normal text-xs text-slate-500 dark:text-slate-400">
+                  · {item.city}
+                </span>
                 {item.previousPrice && item.previousPrice > item.price ? (
                   <span className="ml-2 text-xs font-normal bk-accent-text line-through">
                     {formatCurrency(item.previousPrice, item.currency, currency)}
@@ -1256,8 +1591,26 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
                 ) : null}
               </p>
 
+              {/* Clean Views & Leads/Orders Metrics Row */}
+              <div className="mt-2 flex flex-wrap items-center gap-4 text-xs text-slate-600 dark:text-slate-300">
+                <span className="inline-flex items-center gap-1 font-mono-tabular">
+                  <Eye className="h-3.5 w-3.5 bk-primary-text" />
+                  <strong>{item.viewsCount.toLocaleString()}</strong> Views
+                </span>
+                <span className="inline-flex items-center gap-1 font-mono-tabular">
+                  <ShoppingBag className="h-3.5 w-3.5 bk-accent-text" />
+                  <strong>{listingLeadsCount}</strong> Orders
+                </span>
+                {ageDays !== null && remainingDays !== null && (
+                  <span className="inline-flex items-center gap-1 font-mono-tabular text-slate-500 dark:text-slate-400">
+                    <Clock className="h-3.5 w-3.5" />
+                    {item.autoRelist ? 'Auto-renews 30d' : `${remainingDays}d left`}
+                  </span>
+                )}
+              </div>
+
               {item.moderationNote && (
-                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                <p className="mt-1.5 text-xs text-amber-700 dark:text-amber-300">
                   Moderation: {item.moderationNote}
                 </p>
               )}
@@ -1269,157 +1622,248 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
               <>
                 <button
                   type="button"
-                  onClick={() => onSelectListing(item)}
-                  className="bk-control inline-flex items-center gap-1 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]"
+                  disabled={busyId === item.id}
+                  onClick={() => void handleMarkListingStatus(item, 'sold')}
+                  className="bk-btn-primary inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[40px]"
                 >
-                  <ExternalLink className="h-3.5 w-3.5" />
-                  View
+                  {busyId === item.id ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                  )}
+                  <span>Mark Sold</span>
                 </button>
+
                 <button
                   type="button"
                   disabled={busyId === item.id || item.price <= 1}
                   onClick={() => void handleQuickPriceDrop(item)}
-                  className="bk-control inline-flex items-center gap-1 border bk-border-accent px-3 py-2 text-xs font-semibold bk-accent-text hover:opacity-90 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 min-h-[38px]"
+                  title="Reduce price by 10% and alert saved buyers"
+                  className="bk-control inline-flex items-center gap-1 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-semibold bk-accent-text hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer min-h-[40px]"
                 >
                   <TrendingDown className="h-3.5 w-3.5" />
-                  -10% Drop
+                  <span>-10% Price</span>
                 </button>
+
                 <button
                   type="button"
                   disabled={busyId === item.id}
                   onClick={() => setBoostMenuListingId((cur) => (cur === item.id ? null : item.id))}
-                  className="bk-btn-accent inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]"
+                  className="bk-btn-accent inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[40px]"
                 >
                   <Flame className="h-3.5 w-3.5" />
-                  {hasActiveBoost ? 'Boosted' : 'Boost'}
-                </button>
-                <button
-                  type="button"
-                  disabled={busyId === item.id}
-                  onClick={() => void handleToggleAutoRelist(item)}
-                  className={`bk-control inline-flex items-center gap-1 border px-3 py-2 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer min-h-[38px] ${
-                    item.autoRelist
-                      ? 'bk-active-primary'
-                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-                  }`}
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  Auto-Relist
-                </button>
-                {onOpenCreateAd && (selfServeAdsEnabled || isAdmin) && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenCreateAd(item)}
-                    className="bk-btn-primary inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]"
-                  >
-                    <Megaphone className="h-3.5 w-3.5" />
-                    Promote
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    const url = `${window.location.origin}/?listing=${encodeURIComponent(item.id)}`;
-                    void navigator.clipboard?.writeText(url);
-                    showToast('Listing link copied');
-                  }}
-                  className="bk-control inline-flex items-center gap-1 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]"
-                >
-                  <Share2 className="h-3.5 w-3.5" />
-                  Share
-                </button>
-                <button
-                  type="button"
-                  disabled={busyId === item.id}
-                  onClick={() => void handleMarkListingStatus(item, 'sold')}
-                  className="bk-control inline-flex items-center gap-1.5 border bk-border-primary px-3 py-2 text-xs font-semibold bk-primary-text whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]"
-                >
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  Mark Sold
-                </button>
-                <button
-                  type="button"
-                  disabled={busyId === item.id}
-                  onClick={() => void handleMarkListingStatus(item, 'archived')}
-                  className="bk-control inline-flex items-center gap-1 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]"
-                >
-                  <Archive className="h-3.5 w-3.5" />
-                  Archive
+                  <span>{hasActiveBoost ? 'Boosted' : 'Boost'}</span>
                 </button>
               </>
             )}
 
-            {(item.status === 'active' ||
-              item.status === 'pending_verification' ||
-              item.status === 'rejected') && (
+            {(item.status === 'sold' || item.status === 'archived') && (
               <button
                 type="button"
                 disabled={busyId === item.id}
-                onClick={() => openEditModal(item)}
-                className="bk-control inline-flex items-center gap-1 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]"
+                onClick={() => void handleMarkListingStatus(item, 'active')}
+                className="bk-btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[40px]"
               >
-                <Pencil className="h-3.5 w-3.5" />
-                Edit
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>Reactivate</span>
               </button>
             )}
 
-            <button
-              type="button"
-              disabled={busyId === item.id}
-              onClick={() => void handleDeleteListing(item.id)}
-              aria-label="Delete listing"
-              className="bk-control inline-flex items-center gap-1.5 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]"
-            >
-              {busyId === item.id ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Trash2 className="h-3.5 w-3.5" />
+            {(item.status === 'pending_verification' || item.status === 'rejected') && (
+              <button
+                type="button"
+                onClick={() => openEditModal(item)}
+                className="bk-btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[40px]"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                <span>Edit</span>
+              </button>
+            )}
+
+            {/* Secondary Actions Dropdown */}
+            <div data-listing-actions={item.id} className="relative">
+              <button
+                type="button"
+                disabled={busyId === item.id}
+                onClick={() =>
+                  setOpenListingActionsId((cur) => (cur === item.id ? null : item.id))
+                }
+                aria-label="More listing actions"
+                aria-expanded={actionsMenuOpen}
+                className="bk-control bk-surface inline-flex h-[40px] w-[40px] items-center justify-center border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0 cursor-pointer"
+              >
+                {busyId === item.id ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <MoreVertical className="h-4 w-4" />
+                )}
+              </button>
+
+              {actionsMenuOpen && (
+                <div
+                  role="menu"
+                  className="bk-surface absolute right-0 top-11 z-30 w-52 border border-slate-200 dark:border-slate-700 p-1.5 shadow-xl space-y-0.5"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenListingActionsId(null);
+                      onSelectListing(item);
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-h-[38px]"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    <span>View Listing</span>
+                  </button>
+
+                  {(item.status === 'active' ||
+                    item.status === 'pending_verification' ||
+                    item.status === 'rejected') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpenListingActionsId(null);
+                        openEditModal(item);
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-h-[38px]"
+                    >
+                      <Pencil className="h-3.5 w-3.5 bk-primary-text" />
+                      <span>Edit Details</span>
+                    </button>
+                  )}
+
+                  {item.status === 'active' && (
+                    <>
+                      {onOpenCreateAd && (selfServeAdsEnabled || isAdmin) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenListingActionsId(null);
+                            onOpenCreateAd(item);
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium bk-primary-text hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-h-[38px]"
+                        >
+                          <Megaphone className="h-3.5 w-3.5" />
+                          <span>Promote Ad Campaign</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenListingActionsId(null);
+                          void handleToggleAutoRelist(item);
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-h-[38px]"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        <span>Auto-Relist: {item.autoRelist ? 'ON' : 'OFF'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const url = `${window.location.origin}/?listing=${encodeURIComponent(item.id)}`;
+                          void navigator.clipboard?.writeText(url);
+                          showToast('Listing link copied');
+                          setOpenListingActionsId(null);
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-h-[38px]"
+                      >
+                        <Share2 className="h-3.5 w-3.5" />
+                        <span>Copy Share Link</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenListingActionsId(null);
+                          void handleMarkListingStatus(item, 'archived');
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-h-[38px]"
+                      >
+                        <Archive className="h-3.5 w-3.5" />
+                        <span>Pause / Archive</span>
+                      </button>
+                    </>
+                  )}
+
+                  <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenListingActionsId(null);
+                      void handleDeleteListing(item.id);
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer min-h-[38px]"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Delete</span>
+                  </button>
+                </div>
               )}
-              Remove
-            </button>
+            </div>
           </div>
         </div>
 
         {boostMenuOpen && item.status === 'active' && (
-          <div className="bk-active-accent flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3">
-            <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-              Choose a Boost Package to rank higher in feed:
-            </p>
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="bk-active-accent space-y-2.5 rounded-xl border p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-bold text-slate-900 dark:text-white">
+                Boost &amp; Promote &ldquo;{item.title.slice(0, 32)}&rdquo;
+              </p>
+              {onOpenCreateAd && (selfServeAdsEnabled || isAdmin) && (
+                <button
+                  type="button"
+                  onClick={() => onOpenCreateAd(item)}
+                  className="inline-flex items-center gap-1 text-xs font-bold bk-accent-text hover:underline cursor-pointer"
+                >
+                  <Megaphone className="h-3.5 w-3.5" />
+                  Launch Banner / Video Ad →
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 lg:grid-cols-4">
               {!userPublic?.freeFirstBoostUsed && (
                 <button
                   type="button"
                   disabled={busyId === item.id}
                   onClick={() => void handleClaimFreeFirstBoost(item)}
-                  className="bk-btn-accent inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                  className="bk-btn-accent flex flex-col items-start rounded-xl px-3 py-2 text-left cursor-pointer"
                 >
-                  <Gift className="h-3.5 w-3.5" />
-                  Claim Free First 48h Urgent Boost ($0)
+                  <span className="inline-flex items-center gap-1 text-xs font-bold">
+                    <Gift className="h-3.5 w-3.5" />
+                    Free 48h ($0)
+                  </span>
+                  <span className="text-[10px] opacity-90">First-boost gift</span>
                 </button>
               )}
               <button
                 type="button"
                 disabled={busyId === item.id}
                 onClick={() => void handleApplyBoostTier(item, 'urgent', 2, 2)}
-                className="bk-inset rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold bk-hover-accent cursor-pointer"
+                className="bk-inset flex flex-col items-start rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-left bk-hover-accent cursor-pointer"
               >
-                Urgent · $2 (2d)
+                <span className="text-xs font-bold text-slate-900 dark:text-white">Urgent · $2 (2d)</span>
+                <span className="text-[10px] text-slate-500 dark:text-slate-400">Red Urgent badge</span>
               </button>
               <button
                 type="button"
                 disabled={busyId === item.id}
                 onClick={() => void handleApplyBoostTier(item, 'featured_7d', 5, 7)}
-                className="bk-inset rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold bk-hover-accent cursor-pointer"
+                className="bk-inset flex flex-col items-start rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-left bk-hover-accent cursor-pointer"
               >
-                Featured · $5 (7d)
+                <span className="text-xs font-bold text-slate-900 dark:text-white">Featured · $5 (7d)</span>
+                <span className="text-[10px] text-slate-500 dark:text-slate-400">Priority feed rank</span>
               </button>
               <button
                 type="button"
                 disabled={busyId === item.id}
                 onClick={() => void handleApplyBoostTier(item, 'spotlight_30d', 12, 30)}
-                className="bk-btn-primary px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                className="bk-btn-primary flex flex-col items-start rounded-xl px-3 py-2 text-left cursor-pointer"
               >
-                Spotlight · $12 (30d)
+                <span className="text-xs font-bold">Spotlight · $12 (30d)</span>
+                <span className="text-[10px] opacity-90">Top hero &amp; city pin</span>
               </button>
             </div>
           </div>
@@ -1974,58 +2418,148 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
 
               {buyerTab === 'purchases' && (
                 <div className="space-y-4">
-                  {buyerOrders.length > 0 && (
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
-                      <div className="relative sm:col-span-7">
-                        <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-                        <input
-                          type="search"
-                          value={orderSearch}
-                          onChange={(e) => setOrderSearch(e.target.value)}
-                          placeholder="Search purchases by item, seller, or handover code..."
-                          className="bk-control w-full border border-slate-300 dark:border-slate-700 bk-surface pl-9 pr-3 py-2 text-xs sm:text-sm"
-                        />
-                      </div>
-                      <div className="sm:col-span-5">
-                        <select
-                          value={orderFilter}
-                          onChange={(e) =>
-                            setOrderFilter(e.target.value as EscrowOrder['escrowStatus'] | 'all')
-                          }
-                          aria-label="Filter buyer orders"
-                          className="bk-control w-full border border-slate-300 dark:border-slate-700 bk-surface px-3 py-2 text-xs font-medium cursor-pointer"
-                        >
-                          <option value="all">All Order States</option>
-                          <option value="held_in_escrow">Held in Escrow</option>
-                          <option value="meetup_confirmed">Meetup / Dispatched</option>
-                          <option value="released">Delivered & Released</option>
-                          <option value="refunded">Refunded</option>
-                        </select>
-                      </div>
-                    </div>
-                  )}
+                  {/* Delivery Orders vs Bought Packages Sub-Tabs */}
+                  <div className="bk-surface flex items-center gap-2 border border-slate-200 dark:border-slate-800 p-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setOrdersSubTab('delivery')}
+                      className={`bk-control flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold cursor-pointer min-h-[42px] ${
+                        ordersSubTab === 'delivery'
+                          ? 'bk-btn-primary'
+                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <Truck className="h-4 w-4" />
+                      <span>Delivery Orders ({buyerOrders.length})</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setOrdersSubTab('packages')}
+                      className={`bk-control flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold cursor-pointer min-h-[42px] ${
+                        ordersSubTab === 'packages'
+                          ? 'bk-btn-primary'
+                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <Sparkles className="h-4 w-4" />
+                      <span>Bought Packages ({boostedMyListings.length + myAds.length})</span>
+                    </button>
+                  </div>
 
-                  {filteredOrders.length === 0 ? (
-                    <div className="bk-surface border border-slate-200 dark:border-slate-800 p-10 text-center text-sm text-slate-500 dark:text-slate-400">
-                      {buyerOrders.length === 0
-                        ? 'You have no escrow purchases yet. Every item paid through Bikay Escrow receives a 6-character handover code.'
-                        : 'No purchases match your filter.'}
-                    </div>
+                  {ordersSubTab === 'packages' ? (
+                    renderPackagesPanel()
                   ) : (
-                    filteredOrders.map((order) => renderOrderCard(order, 'buyer'))
+                    <>
+                      {/* Quick Horizontal Order State Filter Pills */}
+                      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+                        {[
+                          { id: 'all' as const, label: 'All Orders' },
+                          { id: 'held_in_escrow' as const, label: 'Held / To Pay' },
+                          { id: 'meetup_confirmed' as const, label: 'Dispatched' },
+                          { id: 'released' as const, label: 'Delivered' },
+                          { id: 'refunded' as const, label: 'Refunded' },
+                        ].map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setOrderFilter(opt.id)}
+                            className={`bk-control border px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[38px] ${
+                              orderFilter === opt.id
+                                ? 'bk-btn-primary border-transparent'
+                                : 'bk-surface border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      {buyerOrders.length > 0 && (
+                        <div className="relative">
+                          <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
+                          <input
+                            type="search"
+                            value={orderSearch}
+                            onChange={(e) => setOrderSearch(e.target.value)}
+                            placeholder="Search purchases by item, seller, or handover code..."
+                            className="bk-control w-full border border-slate-300 dark:border-slate-700 bk-surface pl-9 pr-3 py-2.5 text-xs sm:text-sm min-h-[42px]"
+                          />
+                        </div>
+                      )}
+
+                      {filteredOrders.length === 0 ? (
+                        <div className="bk-surface border border-slate-200 dark:border-slate-800 p-10 text-center space-y-3 text-sm text-slate-500 dark:text-slate-400">
+                          <ShoppingBag className="mx-auto h-8 w-8 text-slate-400" />
+                          <p>
+                            {buyerOrders.length === 0
+                              ? 'You have no delivery orders yet. Every item ordered through Bikay gets a 6-character handover protection code.'
+                              : 'No purchases match your filter.'}
+                          </p>
+                          {onNavigateExplore && buyerOrders.length === 0 && (
+                            <button
+                              type="button"
+                              onClick={onNavigateExplore}
+                              className="bk-btn-primary px-4 py-2 text-xs font-semibold cursor-pointer min-h-[40px]"
+                            >
+                              Explore Marketplace
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        filteredOrders.map((order) => renderOrderCard(order, 'buyer'))
+                      )}
+                    </>
                   )}
                 </div>
               )}
 
               {buyerTab === 'saved' && (
-                <div className="space-y-6">
+                <div className="space-y-5">
+                  {/* Favourites vs Saved Searches 2-Tab Header */}
+                  <div className="bk-surface flex items-center gap-2 border border-slate-200 dark:border-slate-800 p-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setSavedSubTab('favourites')}
+                      className={`bk-control flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold cursor-pointer min-h-[42px] ${
+                        savedSubTab === 'favourites'
+                          ? 'bk-btn-primary'
+                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <Heart className="h-4 w-4" />
+                      <span>Favourites ({savedListings.length})</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSavedSubTab('searches')}
+                      className={`bk-control flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold cursor-pointer min-h-[42px] ${
+                        savedSubTab === 'searches'
+                          ? 'bk-btn-primary'
+                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <Search className="h-4 w-4" />
+                      <span>Saved Searches ({savedSearches.length})</span>
+                    </button>
+                  </div>
+
+                  {savedSubTab === 'favourites' ? (
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
                     {savedListings.length === 0 ? (
-                      <div className="col-span-full bk-surface border border-slate-200 dark:border-slate-800 p-10 text-center text-sm text-slate-500 dark:text-slate-400">
-                        <Bookmark className="mx-auto h-8 w-8 text-slate-400" />
-                        <p className="mt-2">
-                          Bookmark any listing while browsing to receive automatic price-drop alerts.
+                      <div className="col-span-full bk-surface border border-slate-200 dark:border-slate-800 p-10 text-center space-y-3 text-sm text-slate-500 dark:text-slate-400">
+                        <Heart className="mx-auto h-8 w-8 text-slate-400" />
+                        <p>
+                          Tap the heart icon on any listing while browsing to save it here and track price drops.
                         </p>
+                        {onNavigateExplore && (
+                          <button
+                            type="button"
+                            onClick={onNavigateExplore}
+                            className="bk-btn-primary px-4 py-2 text-xs font-semibold cursor-pointer min-h-[40px]"
+                          >
+                            Browse Marketplace
+                          </button>
+                        )}
                       </div>
                     ) : (
                       savedListings.map((item) => {
@@ -2042,22 +2576,36 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
                             <button
                               type="button"
                               onClick={() => onSelectListing(item)}
-                              className="text-left cursor-pointer space-y-1.5"
+                              className="flex items-start gap-3 text-left cursor-pointer"
                             >
-                              <p className="text-xs text-slate-500 dark:text-slate-400">
-                                {item.category} · {item.city}
-                              </p>
-                              <h3 className="truncate font-display text-sm font-semibold text-slate-900 dark:text-white">
-                                {item.title}
-                              </h3>
-                              <p className="font-mono-tabular text-base font-bold bk-primary-text">
-                                {formatCurrency(item.price, item.currency, currency)}
-                                {item.previousPrice && item.previousPrice > item.price && (
-                                  <span className="ml-2 text-xs bk-accent-text line-through">
-                                    {formatCurrency(item.previousPrice, item.currency, currency)}
-                                  </span>
-                                )}
-                              </p>
+                              {item.imageUrls[0] ? (
+                                <img
+                                  src={item.imageUrls[0]}
+                                  alt={item.title}
+                                  referrerPolicy="no-referrer"
+                                  className="h-16 w-16 rounded-xl object-cover shrink-0 border border-slate-200 dark:border-slate-700"
+                                />
+                              ) : (
+                                <div className="flex h-16 w-16 items-center justify-center rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-400 shrink-0">
+                                  <Package className="h-5 w-5" />
+                                </div>
+                              )}
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                  {item.category} · {item.city}
+                                </p>
+                                <h3 className="truncate font-display text-sm font-semibold text-slate-900 dark:text-white">
+                                  {item.title}
+                                </h3>
+                                <p className="font-mono-tabular text-base font-bold bk-primary-text">
+                                  {formatCurrency(item.price, item.currency, currency)}
+                                  {item.previousPrice && item.previousPrice > item.price && (
+                                    <span className="ml-2 text-xs bk-accent-text line-through">
+                                      {formatCurrency(item.previousPrice, item.currency, currency)}
+                                    </span>
+                                  )}
+                                </p>
+                              </div>
                             </button>
                             <div className="flex items-center justify-between gap-2 border-t border-slate-100 dark:border-slate-800 pt-2.5 text-xs">
                               <div className="flex items-center gap-3">
@@ -2092,7 +2640,7 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
                       })
                     )}
                   </div>
-
+                  ) : (
                   <div className={`grid grid-cols-1 gap-6 ${pinsEnabled ? 'md:grid-cols-2' : ''}`}>
                     {pinsEnabled && (
                       <div className="bk-surface border border-slate-200 dark:border-slate-800 p-5 space-y-3">
@@ -2180,6 +2728,7 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
                       )}
                     </div>
                   </div>
+                  )}
                 </div>
               )}
 
@@ -2324,69 +2873,99 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
             <>
               {sellerTab === 'overview' && (
                 <div className="space-y-6">
-                  {/* Seller Financial Escrow & Payout Ledger */}
-                  <section className="bk-surface border border-slate-200 dark:border-slate-800 p-5 space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex items-center gap-2">
-                        <Wallet className="h-4 w-4 bk-primary-text" />
-                        <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
-                          Escrow &amp; COD Payout Ledger
-                        </h2>
+                  {/* Unified Attention Center (Only appears when action is needed) */}
+                  {(pendingSellerOrders.length > 0 ||
+                    rejectedMyListings.length > 0 ||
+                    expiringSoonListings.length > 0 ||
+                    pendingMyListings.length > 0 ||
+                    unreadNotificationsCount > 0) && (
+                    <section className="bk-surface border border-slate-200 dark:border-slate-800 p-4 flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-white">
+                        <Bell className="h-4 w-4 bk-accent-text shrink-0" />
+                        <span>Needs Attention</span>
                       </div>
-                      {sellerOrders.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={handleExportSalesCsv}
-                          className="bk-control inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
-                        >
-                          <Download className="h-3.5 w-3.5 bk-primary-text" />
-                          Export Sales CSV
-                        </button>
-                      )}
-                    </div>
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-3.5">
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400">Released Payouts</p>
-                        <p className="mt-1 font-mono-tabular text-lg font-bold text-emerald-700 dark:text-emerald-300">
-                          {formatCurrency(sellerReleasedRevenue, currency, currency)}
-                        </p>
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        {pendingSellerOrders.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setSellerTab('sales')}
+                            className="bk-btn-primary px-3 py-1.5 font-semibold cursor-pointer"
+                          >
+                            {pendingSellerOrders.length} Order{pendingSellerOrders.length > 1 ? 's' : ''} to Dispatch
+                          </button>
+                        )}
+                        {rejectedMyListings.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setListingStatusFilter('rejected');
+                              setSellerTab('listings');
+                            }}
+                            className="bk-control border border-red-300 dark:border-red-800 px-3 py-1.5 font-semibold text-red-700 dark:text-red-300 cursor-pointer"
+                          >
+                            {rejectedMyListings.length} Need Fix
+                          </button>
+                        )}
+                        {pendingMyListings.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setListingStatusFilter('pending_verification');
+                              setSellerTab('listings');
+                            }}
+                            className="bk-control border border-slate-200 dark:border-slate-700 px-3 py-1.5 font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                          >
+                            {pendingMyListings.length} Pending Review
+                          </button>
+                        )}
+                        {expiringSoonListings.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setListingStatusFilter('active');
+                              setSellerTab('listings');
+                            }}
+                            className="bk-control border border-slate-200 dark:border-slate-700 px-3 py-1.5 font-semibold bk-accent-text cursor-pointer"
+                          >
+                            {expiringSoonListings.length} Expiring Soon
+                          </button>
+                        )}
+                        {unreadNotificationsCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setSellerTab('reviews')}
+                            className="bk-control border border-slate-200 dark:border-slate-700 px-3 py-1.5 font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                          >
+                            {unreadNotificationsCount} Unread Alert{unreadNotificationsCount > 1 ? 's' : ''}
+                          </button>
+                        )}
                       </div>
-                      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-3.5">
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400">Held in Escrow</p>
-                        <p className="mt-1 font-mono-tabular text-lg font-bold bk-accent-text">
-                          {formatCurrency(sellerHeldRevenue, currency, currency)}
-                        </p>
-                      </div>
-                      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-3.5">
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400">Completed / Total Orders</p>
-                        <p className="mt-1 font-mono-tabular text-lg font-bold text-slate-900 dark:text-white">
-                          {sellerOrders.filter((o) => o.escrowStatus === 'released').length} / {sellerOrders.length}
-                        </p>
-                      </div>
-                    </div>
-                  </section>
+                    </section>
+                  )}
 
-                  {/* Plan Quota & Storefront Snapshot */}
+                  {/* Combined Payouts, Storefront & Quota Control Bar */}
                   <section className="bk-surface border border-slate-200 dark:border-slate-800 p-5 space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
-                        <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
-                          Storefront &amp; Listing Capacity ({effectivePlan.name})
+                        <h2 className="font-display text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+                          {userPublic?.hasStore && userPublic.storeName
+                            ? userPublic.storeName
+                            : `Seller Hub · ${effectivePlan.name}`}
                         </h2>
                         <p className="text-xs text-slate-500 dark:text-slate-400">
                           {userPublic?.hasStore && userPublic.storeName
-                            ? `${userPublic.storeName} · ${userPublic.storeCodEnabled ? 'COD Enabled' : 'COD Paused'} · Local fee ${userPublic.localDeliveryFee || 0} / National ${userPublic.nationalDeliveryFee || 0} ${currency}`
-                            : 'Personal Classifieds Mode — enable a COD Retail Store anytime in Profile.'}
+                            ? `${effectivePlan.name} · ${userPublic.storeCodEnabled ? 'COD Active' : 'COD Paused'} · Ads ${usageQuota.activeAdPosts}/${usageQuota.maxAdPosts < 0 ? '∞' : usageQuota.maxAdPosts} · Store ${usageQuota.activeStoreProducts}/${usageQuota.maxStoreProducts < 0 ? '∞' : usageQuota.maxStoreProducts}`
+                            : `Ads ${usageQuota.activeAdPosts}/${usageQuota.maxAdPosts < 0 ? '∞' : usageQuota.maxAdPosts} · Store Items ${usageQuota.activeStoreProducts}/${usageQuota.maxStoreProducts < 0 ? '∞' : usageQuota.maxStoreProducts}`}
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
                           onClick={() => setShowStoreQr(true)}
-                          className="bk-control inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                          className="bk-control inline-flex items-center gap-1.5 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
                         >
                           <QrCode className="h-3.5 w-3.5 bk-accent-text" />
-                          Store QR Poster
+                          Store QR
                         </button>
                         {storeCodEnabled && (
                           <button
@@ -2398,85 +2977,52 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
                             Add Product
                           </button>
                         )}
+                        {sellerOrders.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={handleExportSalesCsv}
+                            className="bk-control inline-flex items-center gap-1.5 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                          >
+                            <Download className="h-3.5 w-3.5 bk-primary-text" />
+                            CSV
+                          </button>
+                        )}
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-3.5 space-y-2">
-                        <div className="flex items-center justify-between text-xs font-semibold">
-                          <span className="text-slate-700 dark:text-slate-200">
-                            Classified Ads Quota
-                          </span>
-                          <span className="font-mono-tabular bk-accent-text">
-                            {usageQuota.activeAdPosts} /{' '}
-                            {usageQuota.maxAdPosts < 0 ? 'Unlimited' : usageQuota.maxAdPosts}
-                          </span>
-                        </div>
-                        <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
-                          <div
-                            className="h-full rounded-full"
-                            style={{
-                              backgroundColor: 'var(--bk-accent)',
-                              width: `${
-                                usageQuota.maxAdPosts <= 0
-                                  ? 20
-                                  : Math.min(
-                                      100,
-                                      Math.round((usageQuota.activeAdPosts / usageQuota.maxAdPosts) * 100)
-                                    )
-                              }%`,
-                            }}
-                          />
-                        </div>
+                    <div className="grid grid-cols-3 gap-3 border-t border-slate-100 dark:border-slate-800 pt-3.5">
+                      <div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">Released</p>
+                        <p className="mt-0.5 font-mono-tabular text-base sm:text-lg font-bold text-emerald-700 dark:text-emerald-300">
+                          {formatCurrency(sellerReleasedRevenue, currency, currency)}
+                        </p>
                       </div>
-
-                      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-3.5 space-y-2">
-                        <div className="flex items-center justify-between text-xs font-semibold">
-                          <span className="text-slate-700 dark:text-slate-200">
-                            COD Store Products Quota
-                          </span>
-                          <span className="font-mono-tabular bk-primary-text">
-                            {usageQuota.activeStoreProducts} /{' '}
-                            {usageQuota.maxStoreProducts < 0
-                              ? 'Unlimited'
-                              : usageQuota.maxStoreProducts}
-                          </span>
-                        </div>
-                        <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
-                          <div
-                            className="h-full rounded-full"
-                            style={{
-                              backgroundColor: 'var(--bk-primary)',
-                              width: `${
-                                usageQuota.maxStoreProducts <= 0
-                                  ? 15
-                                  : Math.min(
-                                      100,
-                                      Math.round(
-                                        (usageQuota.activeStoreProducts /
-                                          usageQuota.maxStoreProducts) *
-                                          100
-                                      )
-                                    )
-                              }%`,
-                            }}
-                          />
-                        </div>
+                      <div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">In Escrow</p>
+                        <p className="mt-0.5 font-mono-tabular text-base sm:text-lg font-bold bk-accent-text">
+                          {formatCurrency(sellerHeldRevenue, currency, currency)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">Completed Sales</p>
+                        <p className="mt-0.5 font-mono-tabular text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+                          {sellerOrders.filter((o) => o.escrowStatus === 'released').length} / {sellerOrders.length}
+                        </p>
                       </div>
                     </div>
                   </section>
 
                   {/* Free First 48h Urgent Boost Offer Banner (If eligible) */}
                   {!userPublic?.freeFirstBoostUsed && activeMyListings.length > 0 && (
-                    <div className="bk-surface bk-active-accent flex flex-wrap items-center justify-between gap-3 border p-5">
-                      <div className="flex items-start gap-3">
-                        <Gift className="mt-0.5 h-5 w-5 bk-accent-text shrink-0" />
-                        <div>
-                          <p className="font-display text-sm font-bold text-slate-900 dark:text-white">
-                            Free First 48-Hour Urgent Boost Available ($0)
+                    <div className="bk-surface bk-active-accent flex flex-wrap items-center justify-between gap-3 border p-4">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <Gift className="h-5 w-5 bk-accent-text shrink-0" />
+                        <div className="min-w-0">
+                          <p className="font-display text-sm font-bold text-slate-900 dark:text-white truncate">
+                            Free 48h Urgent Boost Available
                           </p>
-                          <p className="text-xs text-slate-600 dark:text-slate-300">
-                            Highlight &quot;{activeMyListings[0].title}&quot; at the top of local search results free of charge.
+                          <p className="text-xs text-slate-600 dark:text-slate-300 truncate">
+                            Highlight &quot;{activeMyListings[0].title}&quot; at the top of local search for $0.
                           </p>
                         </div>
                       </div>
@@ -2491,67 +3037,67 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
                     </div>
                   )}
 
-                  {/* Inventory Attention Queue */}
-                  {(pendingMyListings.length > 0 ||
-                    rejectedMyListings.length > 0 ||
-                    expiringSoonListings.length > 0) && (
-                    <section className="bk-surface border border-slate-200 dark:border-slate-800 p-5 space-y-3">
-                      <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
-                        Listing Health &amp; Action Items
-                      </h2>
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setListingStatusFilter('pending_verification');
-                            setSellerTab('listings');
-                          }}
-                          className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-3.5 text-left bk-hover-primary cursor-pointer"
-                        >
-                          <p className="text-slate-500 dark:text-slate-400">Pending Review</p>
-                          <p className="mt-1 font-mono-tabular text-lg font-bold text-amber-600 dark:text-amber-400">
-                            {pendingMyListings.length}
-                          </p>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setListingStatusFilter('rejected');
-                            setSellerTab('listings');
-                          }}
-                          className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-3.5 text-left hover:border-red-400 cursor-pointer"
-                        >
-                          <p className="text-slate-500 dark:text-slate-400">Needs Attention</p>
-                          <p className="mt-1 font-mono-tabular text-lg font-bold text-red-600 dark:text-red-400">
-                            {rejectedMyListings.length}
-                          </p>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setListingStatusFilter('active');
-                            setSellerTab('listings');
-                          }}
-                          className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-3.5 text-left bk-hover-accent cursor-pointer"
-                        >
-                          <p className="text-slate-500 dark:text-slate-400">Expiring in ≤7 Days</p>
-                          <p className="mt-1 font-mono-tabular text-lg font-bold bk-accent-text">
-                            {expiringSoonListings.length}
-                          </p>
-                        </button>
+                  {/* Quick-Manage Live Ads & Products Directly From Overview */}
+                  <section className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+                          Quick-Manage Listings ({myListings.length})
+                        </h2>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          Mark sold, drop price 10%, boost, or edit in one tap.
+                        </p>
                       </div>
-                    </section>
-                  )}
+                      {myListings.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setListingStatusFilter('all');
+                            setSellerTab('listings');
+                          }}
+                          className="text-xs font-semibold bk-primary-text hover:underline cursor-pointer whitespace-nowrap"
+                        >
+                          Manage All ({myListings.length}) →
+                        </button>
+                      )}
+                    </div>
+
+                    {myListings.length === 0 ? (
+                      <div className="bk-surface rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center space-y-3">
+                        <p className="text-sm text-slate-500 dark:text-slate-400">
+                          You haven&apos;t posted any ads or store products yet.
+                        </p>
+                        {(adsPostingEnabled || storeCodEnabled) && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenSell(adsPostingEnabled ? 'classified_ad' : 'store_product')
+                            }
+                            className="bk-btn-accent inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold cursor-pointer min-h-[40px]"
+                          >
+                            <Plus className="h-4 w-4" />
+                            Post Your First Item
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {(activeMyListings.length > 0 ? activeMyListings : myListings)
+                          .slice(0, 4)
+                          .map(renderListingManagementCard)}
+                      </div>
+                    )}
+                  </section>
 
                   {/* Incoming Sales Orders Requiring Dispatch */}
                   <section className="bk-surface border border-slate-200 dark:border-slate-800 p-5 space-y-4">
                     <div className="flex items-center justify-between gap-2">
                       <div>
                         <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
-                          Incoming Sales &amp; Dispatch Queue ({pendingSellerOrders.length})
+                          Incoming Orders ({pendingSellerOrders.length})
                         </h2>
                         <p className="text-xs text-slate-500 dark:text-slate-400">
-                          Confirm handover readiness, attach courier tracking, and collect escrow payouts.
+                          Confirm handover readiness or add courier tracking.
                         </p>
                       </div>
                       {sellerOrders.length > 0 && (
@@ -2580,6 +3126,33 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
 
               {sellerTab === 'listings' && (
                 <div className="space-y-4">
+                  {/* Highlighted Promo Strip inside My Ads */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOrdersSubTab('packages');
+                      setSellerTab('sales');
+                    }}
+                    className="bk-surface bk-active-accent flex w-full items-center justify-between gap-3 border px-4 py-3 text-left transition-all hover:opacity-95 cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bk-btn-accent">
+                        <Sparkles className="h-4 w-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate">
+                          Sell faster with Discounted Boost Packages
+                        </p>
+                        <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                          View active ad packages or boost any listing in 1 tap
+                        </p>
+                      </div>
+                    </div>
+                    <span className="text-xs font-bold bk-accent-text whitespace-nowrap shrink-0">
+                      Packages →
+                    </span>
+                  </button>
+
                   <div className="bk-surface flex flex-col gap-3 border border-slate-200 dark:border-slate-800 p-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -2592,7 +3165,7 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
                             key={m.id}
                             type="button"
                             onClick={() => setListingModeFilter(m.id)}
-                            className={`bk-control px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                            className={`bk-control px-3 py-1.5 text-xs font-semibold cursor-pointer min-h-[38px] ${
                               listingModeFilter === m.id
                                 ? 'bk-btn-primary'
                                 : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
@@ -2643,44 +3216,57 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
                             onClick={() =>
                               onOpenSell(adsPostingEnabled ? 'classified_ad' : 'store_product')
                             }
-                            className="bk-btn-accent inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold cursor-pointer"
+                            className="bk-btn-accent inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold cursor-pointer min-h-[38px]"
                           >
                             <Plus className="h-3.5 w-3.5" />
-                            <span>Post Listing</span>
+                            <span>Post Ad</span>
                           </button>
                         )}
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
-                      <div className="relative sm:col-span-7">
-                        <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-                        <input
-                          type="search"
-                          value={listingSearch}
-                          onChange={(e) => setListingSearch(e.target.value)}
-                          placeholder="Search my listings by title, category, or city..."
-                          className="bk-control bk-inset w-full border border-slate-300 dark:border-slate-700 pl-9 pr-3 py-2 text-xs sm:text-sm"
-                        />
-                      </div>
-                      <div className="sm:col-span-5 flex flex-wrap items-center gap-1.5">
-                        {(
-                          ['all', 'active', 'pending_verification', 'sold', 'archived', 'rejected'] as const
-                        ).map((st) => (
+                    {/* Horizontal Status Filter Pills with Live Counts */}
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+                      {(
+                        ['all', 'active', 'pending_verification', 'sold', 'archived', 'rejected'] as const
+                      ).map((st) => {
+                        const label =
+                          st === 'all'
+                            ? 'All'
+                            : st === 'pending_verification'
+                            ? 'Pending'
+                            : st === 'archived'
+                            ? 'Inactive'
+                            : st.charAt(0).toUpperCase() + st.slice(1);
+                        return (
                           <button
                             key={st}
                             type="button"
                             onClick={() => setListingStatusFilter(st)}
-                            className={`bk-control border px-2.5 py-1.5 text-[11px] font-medium capitalize cursor-pointer ${
+                            className={`bk-control inline-flex items-center gap-1.5 border px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[38px] ${
                               listingStatusFilter === st
                                 ? 'bk-btn-primary border-transparent'
                                 : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
                             }`}
                           >
-                            {st === 'all' ? 'All' : st.replace('_', ' ')}
+                            <span>{label}</span>
+                            <span className="font-mono-tabular opacity-80">
+                              ({listingStatusCounts[st]})
+                            </span>
                           </button>
-                        ))}
-                      </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
+                      <input
+                        type="search"
+                        value={listingSearch}
+                        onChange={(e) => setListingSearch(e.target.value)}
+                        placeholder="Search my ads by title, category, or city..."
+                        className="bk-control bk-inset w-full border border-slate-300 dark:border-slate-700 pl-9 pr-3 py-2 text-xs sm:text-sm min-h-[40px]"
+                      />
                     </div>
                   </div>
 
@@ -2697,9 +3283,9 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
                           onClick={() =>
                             onOpenSell(adsPostingEnabled ? 'classified_ad' : 'store_product')
                           }
-                          className="bk-btn-accent px-4 py-2 text-xs font-semibold cursor-pointer"
+                          className="bk-btn-accent px-4 py-2 text-xs font-semibold cursor-pointer min-h-[40px]"
                         >
-                          Post First Listing
+                          Post First Ad
                         </button>
                       )}
                     </div>
@@ -2829,72 +3415,111 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
 
               {sellerTab === 'sales' && (
                 <div className="space-y-4">
-                  <div className="bk-surface flex flex-wrap items-center justify-between gap-3 border border-slate-200 dark:border-slate-800 px-4 py-3 text-xs">
-                    <div className="flex flex-wrap items-center gap-4">
-                      <span className="font-mono-tabular">
-                        <span className="text-slate-500 dark:text-slate-400">Released:</span>{' '}
-                        <strong className="text-emerald-700 dark:text-emerald-300">
-                          {formatCurrency(sellerReleasedRevenue, currency, currency)}
-                        </strong>
-                      </span>
-                      <span className="font-mono-tabular">
-                        <span className="text-slate-500 dark:text-slate-400">In Escrow:</span>{' '}
-                        <strong className="bk-accent-text">
-                          {formatCurrency(sellerHeldRevenue, currency, currency)}
-                        </strong>
-                      </span>
-                    </div>
-                    {sellerOrders.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={handleExportSalesCsv}
-                        className="bk-control inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
-                      >
-                        <Download className="h-3.5 w-3.5 bk-primary-text" />
-                        <span>Download CSV</span>
-                      </button>
-                    )}
+                  {/* Delivery Orders vs Bought Packages Sub-Tabs */}
+                  <div className="bk-surface flex items-center gap-2 border border-slate-200 dark:border-slate-800 p-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setOrdersSubTab('delivery')}
+                      className={`bk-control flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold cursor-pointer min-h-[42px] ${
+                        ordersSubTab === 'delivery'
+                          ? 'bk-btn-primary'
+                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <Truck className="h-4 w-4" />
+                      <span>Delivery Orders ({sellerOrders.length})</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setOrdersSubTab('packages')}
+                      className={`bk-control flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold cursor-pointer min-h-[42px] ${
+                        ordersSubTab === 'packages'
+                          ? 'bk-btn-primary'
+                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <Sparkles className="h-4 w-4" />
+                      <span>Bought Packages ({boostedMyListings.length + myAds.length})</span>
+                    </button>
                   </div>
 
-                  {sellerOrders.length > 0 && (
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
-                      <div className="relative sm:col-span-7">
-                        <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-                        <input
-                          type="search"
-                          value={orderSearch}
-                          onChange={(e) => setOrderSearch(e.target.value)}
-                          placeholder="Search sales by item, buyer, or handover code..."
-                          className="bk-control bk-surface w-full border border-slate-300 dark:border-slate-700 pl-9 pr-3 py-2 text-xs sm:text-sm"
-                        />
-                      </div>
-                      <div className="sm:col-span-5">
-                        <select
-                          value={orderFilter}
-                          onChange={(e) =>
-                            setOrderFilter(e.target.value as EscrowOrder['escrowStatus'] | 'all')
-                          }
-                          aria-label="Filter seller orders"
-                          className="bk-control bk-surface w-full border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-medium cursor-pointer"
-                        >
-                          <option value="all">All Order States</option>
-                          <option value="held_in_escrow">Held in Escrow</option>
-                          <option value="meetup_confirmed">Meetup / Dispatched</option>
-                          <option value="released">Completed &amp; Released</option>
-                          <option value="refunded">Refunded</option>
-                        </select>
-                      </div>
-                    </div>
-                  )}
-
-                  {filteredOrders.length === 0 ? (
-                    <div className="bk-surface border border-slate-200 dark:border-slate-800 p-10 text-center text-sm text-slate-500 dark:text-slate-400">
-                      {sellerOrders.length === 0
-                        ? 'No incoming buyer orders yet. Promote an item or enable COD on your store products to start receiving orders.'
-                        : 'No sales match this filter.'}
-                    </div>
+                  {ordersSubTab === 'packages' ? (
+                    renderPackagesPanel()
                   ) : (
-                    filteredOrders.map((order) => renderOrderCard(order, 'seller'))
+                    <>
+                      <div className="bk-surface flex flex-wrap items-center justify-between gap-3 border border-slate-200 dark:border-slate-800 px-4 py-3 text-xs">
+                        <div className="flex flex-wrap items-center gap-4">
+                          <span className="font-mono-tabular">
+                            <span className="text-slate-500 dark:text-slate-400">Released:</span>{' '}
+                            <strong className="text-emerald-700 dark:text-emerald-300">
+                              {formatCurrency(sellerReleasedRevenue, currency, currency)}
+                            </strong>
+                          </span>
+                          <span className="font-mono-tabular">
+                            <span className="text-slate-500 dark:text-slate-400">In Escrow:</span>{' '}
+                            <strong className="bk-accent-text">
+                              {formatCurrency(sellerHeldRevenue, currency, currency)}
+                            </strong>
+                          </span>
+                        </div>
+                        {sellerOrders.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={handleExportSalesCsv}
+                            className="bk-control inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                          >
+                            <Download className="h-3.5 w-3.5 bk-primary-text" />
+                            <span>Download CSV</span>
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+                        {[
+                          { id: 'all' as const, label: 'All Orders' },
+                          { id: 'held_in_escrow' as const, label: 'Held / To Ship' },
+                          { id: 'meetup_confirmed' as const, label: 'Dispatched' },
+                          { id: 'released' as const, label: 'Released' },
+                          { id: 'refunded' as const, label: 'Refunded' },
+                        ].map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setOrderFilter(opt.id)}
+                            className={`bk-control border px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[38px] ${
+                              orderFilter === opt.id
+                                ? 'bk-btn-primary border-transparent'
+                                : 'bk-surface border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      {sellerOrders.length > 0 && (
+                        <div className="relative">
+                          <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
+                          <input
+                            type="search"
+                            value={orderSearch}
+                            onChange={(e) => setOrderSearch(e.target.value)}
+                            placeholder="Search sales by item, buyer, or handover code..."
+                            className="bk-control bk-surface w-full border border-slate-300 dark:border-slate-700 pl-9 pr-3 py-2.5 text-xs sm:text-sm min-h-[42px]"
+                          />
+                        </div>
+                      )}
+
+                      {filteredOrders.length === 0 ? (
+                        <div className="bk-surface border border-slate-200 dark:border-slate-800 p-10 text-center text-sm text-slate-500 dark:text-slate-400">
+                          {sellerOrders.length === 0
+                            ? 'No incoming buyer orders yet. Promote an item or enable COD on your store products to start receiving orders.'
+                            : 'No sales match this filter.'}
+                        </div>
+                      ) : (
+                        filteredOrders.map((order) => renderOrderCard(order, 'seller'))
+                      )}
+                    </>
                   )}
                 </div>
               )}
@@ -2954,31 +3579,56 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
                   </div>
 
                   {myAds.length > 0 && (
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
-                      <div className="relative sm:col-span-7">
-                        <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                    <div className="space-y-3">
+                      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+                        {[
+                          { id: 'all' as const, label: 'All', count: myAds.length },
+                          {
+                            id: 'active' as const,
+                            label: 'Live Active',
+                            count: myAds.filter((a) => a.status === 'active').length,
+                          },
+                          {
+                            id: 'pending_review' as const,
+                            label: 'Pending Review',
+                            count: myAds.filter((a) => a.status === 'pending_review').length,
+                          },
+                          {
+                            id: 'paused' as const,
+                            label: 'Paused',
+                            count: myAds.filter((a) => a.status === 'paused').length,
+                          },
+                          {
+                            id: 'rejected' as const,
+                            label: 'Needs Fix',
+                            count: myAds.filter((a) => a.status === 'rejected').length,
+                          },
+                        ].map((tab) => (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => setAdStatusFilter(tab.id)}
+                            className={`bk-control border px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[38px] ${
+                              adStatusFilter === tab.id
+                                ? 'bk-btn-primary border-transparent'
+                                : 'bk-surface border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            {tab.label}{' '}
+                            <span className="font-mono-tabular opacity-80">({tab.count})</span>
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="relative">
+                        <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
                         <input
                           type="search"
                           value={adSearch}
                           onChange={(e) => setAdSearch(e.target.value)}
                           placeholder="Search campaigns by headline, city, or offer code..."
-                          className="bk-control bk-surface w-full border border-slate-300 dark:border-slate-700 pl-9 pr-3 py-2 text-xs sm:text-sm"
+                          className="bk-control bk-surface w-full border border-slate-300 dark:border-slate-700 pl-9 pr-3 py-2.5 text-xs sm:text-sm min-h-[42px]"
                         />
-                      </div>
-                      <div className="sm:col-span-5">
-                        <select
-                          value={adStatusFilter}
-                          onChange={(e) => setAdStatusFilter(e.target.value as AdStatus | 'all')}
-                          aria-label="Filter campaigns by status"
-                          className="bk-control bk-surface w-full border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-medium cursor-pointer"
-                        >
-                          <option value="all">All Statuses ({myAds.length})</option>
-                          <option value="active">Active Live</option>
-                          <option value="pending_review">Pending Review</option>
-                          <option value="paused">Paused</option>
-                          <option value="rejected">Needs Changes / Rejected</option>
-                          <option value="ended">Ended</option>
-                        </select>
                       </div>
                     </div>
                   )}

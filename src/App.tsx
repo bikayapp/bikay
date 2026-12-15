@@ -1,30 +1,80 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { collection, doc, getDoc, getDocs, limit, query, where } from 'firebase/firestore';
 import { AlertTriangle, WifiOff } from 'lucide-react';
 import { db } from './lib/firebase';
-import { ActivityDashboard } from './components/ActivityDashboard';
-import { AdminDashboard } from './components/AdminDashboard';
-import { AdminTeamDashboard } from './components/AdminTeamDashboard';
 import { DynamicAdZone } from './components/AdBannerSlot';
-import { AuthModal } from './components/AuthModal';
-import { CartDrawer } from './components/CartDrawer';
-import { ChatWorkspace } from './components/ChatWorkspace';
-import { CreateAdModal } from './components/CreateAdModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Header, type AppView } from './components/Header';
-import { InterstitialAdOverlay } from './components/InterstitialAdOverlay';
-import { ListingDetailPage } from './components/ListingDetailModal';
 import { MarketplaceExplore } from './components/MarketplaceExplore';
-import { ProfileSettingsView } from './components/ProfileSettingsView';
-import { PublicUserProfileModal } from './components/PublicUserProfileModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
-import { RegistrationLocationModal } from './components/RegistrationLocationModal';
-import { ReportTargetModal } from './components/ReportTargetModal';
-import { SellListingModal } from './components/SellListingModal';
-import { SlideMenuDrawer } from './components/SlideMenuDrawer';
-import { SupportCenterModal } from './components/SupportCenterModal';
 import { ThemeIcon } from './components/ThemeIcon';
-import { WalletModal } from './components/WalletModal';
+
+const loadActivityDashboard = () =>
+  import('./components/ActivityDashboard').then((m) => ({ default: m.ActivityDashboard }));
+const loadAdminDashboard = () =>
+  import('./components/AdminDashboard').then((m) => ({ default: m.AdminDashboard }));
+const loadAdminTeamDashboard = () =>
+  import('./components/AdminTeamDashboard').then((m) => ({ default: m.AdminTeamDashboard }));
+const loadAuthModal = () =>
+  import('./components/AuthModal').then((m) => ({ default: m.AuthModal }));
+const loadCartDrawer = () =>
+  import('./components/CartDrawer').then((m) => ({ default: m.CartDrawer }));
+const loadChatWorkspace = () =>
+  import('./components/ChatWorkspace').then((m) => ({ default: m.ChatWorkspace }));
+const loadCreateAdModal = () =>
+  import('./components/CreateAdModal').then((m) => ({ default: m.CreateAdModal }));
+const loadInterstitialAdOverlay = () =>
+  import('./components/InterstitialAdOverlay').then((m) => ({ default: m.InterstitialAdOverlay }));
+const loadListingDetailPage = () =>
+  import('./components/ListingDetailModal').then((m) => ({ default: m.ListingDetailPage }));
+const loadProfileSettingsView = () =>
+  import('./components/ProfileSettingsView').then((m) => ({ default: m.ProfileSettingsView }));
+const loadPublicUserProfileModal = () =>
+  import('./components/PublicUserProfileModal').then((m) => ({ default: m.PublicUserProfileModal }));
+const loadRegistrationLocationModal = () =>
+  import('./components/RegistrationLocationModal').then((m) => ({
+    default: m.RegistrationLocationModal,
+  }));
+const loadReportTargetModal = () =>
+  import('./components/ReportTargetModal').then((m) => ({ default: m.ReportTargetModal }));
+const loadSellListingModal = () =>
+  import('./components/SellListingModal').then((m) => ({ default: m.SellListingModal }));
+const loadSlideMenuDrawer = () =>
+  import('./components/SlideMenuDrawer').then((m) => ({ default: m.SlideMenuDrawer }));
+const loadSupportCenterModal = () =>
+  import('./components/SupportCenterModal').then((m) => ({ default: m.SupportCenterModal }));
+const loadWalletModal = () =>
+  import('./components/WalletModal').then((m) => ({ default: m.WalletModal }));
+
+const ActivityDashboard = lazy(loadActivityDashboard);
+const AdminDashboard = lazy(loadAdminDashboard);
+const AdminTeamDashboard = lazy(loadAdminTeamDashboard);
+const AuthModal = lazy(loadAuthModal);
+const CartDrawer = lazy(loadCartDrawer);
+const ChatWorkspace = lazy(loadChatWorkspace);
+const CreateAdModal = lazy(loadCreateAdModal);
+const InterstitialAdOverlay = lazy(loadInterstitialAdOverlay);
+const ListingDetailPage = lazy(loadListingDetailPage);
+const ProfileSettingsView = lazy(loadProfileSettingsView);
+const PublicUserProfileModal = lazy(loadPublicUserProfileModal);
+const RegistrationLocationModal = lazy(loadRegistrationLocationModal);
+const ReportTargetModal = lazy(loadReportTargetModal);
+const SellListingModal = lazy(loadSellListingModal);
+const SlideMenuDrawer = lazy(loadSlideMenuDrawer);
+const SupportCenterModal = lazy(loadSupportCenterModal);
+const WalletModal = lazy(loadWalletModal);
+
+const ViewSkeletonFallback: React.FC = () => (
+  <div className="bk-container px-4 py-6 sm:px-6 lg:px-8 space-y-5 animate-pulse" aria-busy="true">
+    <div className="h-8 w-56 rounded-xl bg-slate-200 dark:bg-slate-800" />
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="h-44 rounded-2xl bg-slate-200/80 dark:bg-slate-800/70" />
+      <div className="h-44 rounded-2xl bg-slate-200/80 dark:bg-slate-800/70" />
+      <div className="hidden lg:block h-44 rounded-2xl bg-slate-200/80 dark:bg-slate-800/70" />
+    </div>
+    <div className="h-64 rounded-2xl bg-slate-200/60 dark:bg-slate-800/50" />
+  </div>
+);
 import {
   BikayProvider,
   useBikay,
@@ -99,6 +149,8 @@ const BikayShell: React.FC = () => {
     closeAuthModal,
     siteTheme,
     isAdmin,
+    isSuperAdmin,
+    isTeamMember,
     isFeatureEnabled,
   } = useBikay();
   const isOnline = useOnlineStatus();
@@ -140,6 +192,10 @@ const BikayShell: React.FC = () => {
   const [previewInterstitialAd, setPreviewInterstitialAd] = useState<Advertisement | null>(null);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [appliedSearchPreset, setAppliedSearchPreset] = useState<SavedSearchPreset | null>(null);
+  const [activityIntent, setActivityIntent] = useState<{
+    target: 'my_ads' | 'orders' | 'saved' | 'packages' | 'alerts';
+    ts: number;
+  } | null>(null);
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
 
   const deepLinkResolvedRef = useRef(false);
@@ -158,6 +214,27 @@ const BikayShell: React.FC = () => {
     const onQuotaExceeded = () => setMapsQuotaExceeded(true);
     window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
     return () => window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
+  }, []);
+
+  // Warm up high-frequency buyer chunks on idle without blocking initial render
+  useEffect(() => {
+    const warm = () => {
+      void loadListingDetailPage();
+      void loadAuthModal();
+      void loadSellListingModal();
+    };
+    const w = window as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === 'function') {
+      const id = w.requestIdleCallback(warm, { timeout: 2800 });
+      return () => {
+        w.cancelIdleCallback?.(id);
+      };
+    }
+    const timer = window.setTimeout(warm, 1800);
+    return () => window.clearTimeout(timer);
   }, []);
 
   // Re-open Support Center pre-filled when recovering from an ErrorBoundary crash
@@ -330,6 +407,14 @@ const BikayShell: React.FC = () => {
     });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
+
+  const openActivityAt = useCallback(
+    (target: 'my_ads' | 'orders' | 'saved' | 'packages' | 'alerts') => {
+      setActivityIntent({ target, ts: Date.now() });
+      navigateTo('activity');
+    },
+    [navigateTo]
+  );
 
   const closeListingDetail = useCallback(() => {
     setSelectedListing(null);
@@ -553,8 +638,10 @@ const BikayShell: React.FC = () => {
       <Header
         activeView={activeView}
         canGoBack={canGoBack}
+        hideMobileDock={Boolean(selectedListing)}
         onBack={handleBackStep}
         onNavigate={navigateTo}
+        onOpenMyAds={() => openActivityAt('my_ads')}
         onOpenSell={() => openSellModal()}
         onOpenSlideMenu={openSlideMenu}
       />
@@ -587,18 +674,20 @@ const BikayShell: React.FC = () => {
 
       <main className="flex-1">
         {selectedListing ? (
-          <ListingDetailPage
-            listing={selectedListing}
-            onClose={closeListingDetail}
-            onOpenChat={(convId) => {
-              setActiveConversationId(convId);
-              navigateTo('messages');
-            }}
-            onOrderCreated={() => navigateTo('activity')}
-            onSwitchListing={openListingDetail}
-            onViewProfile={openPublicProfile}
-            onPromoteListing={(item) => openCreateAdModal(item)}
-          />
+          <Suspense fallback={<ViewSkeletonFallback />}>
+            <ListingDetailPage
+              listing={selectedListing}
+              onClose={closeListingDetail}
+              onOpenChat={(convId) => {
+                setActiveConversationId(convId);
+                navigateTo('messages');
+              }}
+              onOrderCreated={() => navigateTo('activity')}
+              onSwitchListing={openListingDetail}
+              onViewProfile={openPublicProfile}
+              onPromoteListing={(item) => openCreateAdModal(item)}
+            />
+          </Suspense>
         ) : (
           <>
             {activeView === 'explore' && (
@@ -620,7 +709,7 @@ const BikayShell: React.FC = () => {
             )}
 
             {activeView === 'messages' && (
-              <>
+              <Suspense fallback={<ViewSkeletonFallback />}>
                 <div className="bk-container px-4 pt-4 sm:px-6 lg:px-8">
                   <DynamicAdZone
                     pageLocation="messages_top"
@@ -634,11 +723,11 @@ const BikayShell: React.FC = () => {
                   onOpenListing={openListingDetail}
                   onViewProfile={openPublicProfile}
                 />
-              </>
+              </Suspense>
             )}
 
             {activeView === 'activity' && (
-              <>
+              <Suspense fallback={<ViewSkeletonFallback />}>
                 <div className="bk-container px-4 pt-4 sm:px-6 lg:px-8">
                   <DynamicAdZone
                     pageLocation="activity_top"
@@ -648,6 +737,7 @@ const BikayShell: React.FC = () => {
                   />
                 </div>
                 <ActivityDashboard
+                  activityIntent={activityIntent}
                   onSelectListing={openListingDetail}
                   onOpenSell={(mode) => openSellModal(mode)}
                   onNavigateExplore={() => navigateTo('explore')}
@@ -659,11 +749,11 @@ const BikayShell: React.FC = () => {
                   onOpenCreateAd={openCreateAdModal}
                   onPreviewAd={(ad) => setPreviewInterstitialAd(ad)}
                 />
-              </>
+              </Suspense>
             )}
 
             {activeView === 'profile' && (
-              <>
+              <Suspense fallback={<ViewSkeletonFallback />}>
                 <div className="bk-container px-4 pt-4 sm:px-6 lg:px-8">
                   <DynamicAdZone
                     pageLocation="profile_top"
@@ -679,26 +769,39 @@ const BikayShell: React.FC = () => {
                   onViewProfile={openPublicProfile}
                   onOpenCreateAd={openCreateAdModal}
                   onPreviewAd={(ad) => setPreviewInterstitialAd(ad)}
+                  onOpenActivity={openActivityAt}
+                  onNavigateExplore={() => navigateTo('explore')}
+                  onNavigateAdmin={
+                    isSuperAdmin || isTeamMember
+                      ? () => navigateTo(isSuperAdmin ? 'admin' : 'team')
+                      : undefined
+                  }
                 />
-              </>
+              </Suspense>
             )}
 
             {activeView === 'admin' && (
-              <AdminDashboard
-                onSwitchToTeamDashboard={() => navigateTo('team')}
-                onViewProfile={openPublicProfile}
-                onOpenCreateAd={openCreateAdModal}
-                onSelectListing={openListingDetail}
-                onPreviewInterstitialAd={(ad) => setPreviewInterstitialAd(ad)}
-              />
+              <Suspense fallback={<ViewSkeletonFallback />}>
+                <AdminDashboard
+                  onSwitchToTeamDashboard={() => navigateTo('team')}
+                  onViewProfile={openPublicProfile}
+                  onOpenCreateAd={openCreateAdModal}
+                  onSelectListing={openListingDetail}
+                  onPreviewInterstitialAd={(ad) => setPreviewInterstitialAd(ad)}
+                />
+              </Suspense>
             )}
 
             {activeView === 'team' && (
-              <AdminTeamDashboard
-                onSwitchToSuperAdmin={() => navigateTo('admin')}
-                onViewProfile={openPublicProfile}
-                onSelectListing={openListingDetail}
-              />
+              <Suspense fallback={<ViewSkeletonFallback />}>
+                <AdminTeamDashboard
+                  onSwitchToSuperAdmin={() => navigateTo('admin')}
+                  onViewProfile={openPublicProfile}
+                  onSelectListing={openListingDetail}
+                  onOpenCreateAd={openCreateAdModal}
+                  onPreviewInterstitialAd={(ad) => setPreviewInterstitialAd(ad)}
+                />
+              </Suspense>
             )}
           </>
         )}
@@ -769,43 +872,53 @@ const BikayShell: React.FC = () => {
         </div>
       </footer>
 
-      <SlideMenuDrawer
-        open={showSlideMenu}
-        onClose={() => setShowSlideMenu(false)}
-        activeView={activeView}
-        activeVertical={activeVertical}
-        verifiedOnly={verifiedOnly}
-        compactMode={compactMode}
-        onToggleVerifiedOnly={() => setVerifiedOnly((v) => !v)}
-        onToggleCompactMode={() => setCompactMode((v) => !v)}
-        onNavigate={navigateTo}
-        onSelectVertical={setActiveVertical}
-        onApplyPinnedFilter={handleApplyPinnedFilter}
-        onSelectListing={openListingDetail}
-        onOpenSell={() => openSellModal()}
-        onOpenCreateAd={() => openCreateAdModal()}
-      />
-
-      {viewedProfileTarget && (
-        <PublicUserProfileModal
-          userId={viewedProfileTarget.userId}
-          fallback={viewedProfileTarget}
-          onClose={closePublicProfile}
-          onSelectListing={(item) => {
-            closePublicProfile();
-            openListingDetail(item);
-          }}
-        />
+      {showSlideMenu && (
+        <Suspense fallback={null}>
+          <SlideMenuDrawer
+            open={showSlideMenu}
+            onClose={() => setShowSlideMenu(false)}
+            activeView={activeView}
+            activeVertical={activeVertical}
+            verifiedOnly={verifiedOnly}
+            compactMode={compactMode}
+            onToggleVerifiedOnly={() => setVerifiedOnly((v) => !v)}
+            onToggleCompactMode={() => setCompactMode((v) => !v)}
+            onNavigate={navigateTo}
+            onSelectVertical={setActiveVertical}
+            onApplyPinnedFilter={handleApplyPinnedFilter}
+            onSelectListing={openListingDetail}
+            onOpenSell={() => openSellModal()}
+            onOpenCreateAd={() => openCreateAdModal()}
+          />
+        </Suspense>
       )}
 
-      <CartDrawer />
+      {viewedProfileTarget && (
+        <Suspense fallback={null}>
+          <PublicUserProfileModal
+            userId={viewedProfileTarget.userId}
+            fallback={viewedProfileTarget}
+            onClose={closePublicProfile}
+            onSelectListing={(item) => {
+              closePublicProfile();
+              openListingDetail(item);
+            }}
+          />
+        </Suspense>
+      )}
+
+      {showCartDrawer && (
+        <Suspense fallback={null}>
+          <CartDrawer />
+        </Suspense>
+      )}
 
       {cartCount > 0 && (
         <button
           type="button"
           onClick={() => setShowCartDrawer(true)}
           aria-label={`Open Store Cart (${cartCount} items)`}
-          className="bk-btn-primary fixed bottom-20 left-4 lg:bottom-5 lg:left-5 z-40 inline-flex items-center gap-2 !rounded-full px-4 py-2.5 text-xs font-semibold shadow-lg cursor-pointer min-h-[44px]"
+          className="bk-btn-primary fixed bottom-22 left-4 lg:bottom-5 lg:left-5 z-40 inline-flex items-center gap-2 !rounded-full px-4 py-2.5 text-xs font-semibold shadow-lg cursor-pointer min-h-[44px]"
         >
           <ThemeIcon slot="cart" className="h-4 w-4" />
           <span>Store Cart ({cartCount})</span>
@@ -813,37 +926,63 @@ const BikayShell: React.FC = () => {
       )}
 
       {adModalState.open && (
-        <CreateAdModal
-          onClose={() => setAdModalState({ open: false })}
-          prefillListing={adModalState.prefillListing}
-          editingAd={adModalState.editingAd}
-          duplicateFromAd={adModalState.duplicateFromAd}
-        />
+        <Suspense fallback={null}>
+          <CreateAdModal
+            onClose={() => setAdModalState({ open: false })}
+            prefillListing={adModalState.prefillListing}
+            editingAd={adModalState.editingAd}
+            duplicateFromAd={adModalState.duplicateFromAd}
+          />
+        </Suspense>
       )}
 
       {sellModalState.open && (
-        <SellListingModal
-          initialMode={sellModalState.initialMode}
-          initialVertical={sellModalState.initialVertical ?? activeVertical}
-          onClose={() => setSellModalState({ open: false })}
-          onSubmitted={() => navigateTo('activity')}
-        />
+        <Suspense fallback={null}>
+          <SellListingModal
+            initialMode={sellModalState.initialMode}
+            initialVertical={sellModalState.initialVertical ?? activeVertical}
+            onClose={() => setSellModalState({ open: false })}
+            onSubmitted={() => navigateTo('activity')}
+          />
+        </Suspense>
       )}
 
-      <InterstitialAdOverlay
-        activeVertical={activeVertical}
-        previewAd={previewInterstitialAd}
-        onClosePreview={() => setPreviewInterstitialAd(null)}
-        onSelectListing={openListingDetail}
-        onOpenCreateAd={() => openCreateAdModal()}
-      />
+      <Suspense fallback={null}>
+        <InterstitialAdOverlay
+          activeVertical={activeVertical}
+          previewAd={previewInterstitialAd}
+          onClosePreview={() => setPreviewInterstitialAd(null)}
+          onSelectListing={openListingDetail}
+          onOpenCreateAd={() => openCreateAdModal()}
+        />
+      </Suspense>
 
-      {needsLocationRegistration && <RegistrationLocationModal />}
+      {needsLocationRegistration && (
+        <Suspense fallback={null}>
+          <RegistrationLocationModal />
+        </Suspense>
+      )}
 
-      <AuthModal />
-      <WalletModal />
-      <ReportTargetModal />
-      <SupportCenterModal />
+      {authModalState.open && (
+        <Suspense fallback={null}>
+          <AuthModal />
+        </Suspense>
+      )}
+      {showWalletModal && (
+        <Suspense fallback={null}>
+          <WalletModal />
+        </Suspense>
+      )}
+      {reportModalTarget && (
+        <Suspense fallback={null}>
+          <ReportTargetModal />
+        </Suspense>
+      )}
+      {supportCenterState.open && (
+        <Suspense fallback={null}>
+          <SupportCenterModal />
+        </Suspense>
+      )}
 
       {supportEnabled && !supportCenterState.open && !reportModalTarget && (
         <button

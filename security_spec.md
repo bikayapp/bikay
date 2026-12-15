@@ -23,3 +23,5 @@
 10. **Fake Review Without Order**: Attacker creates `/reviews/r1` referencing a non-existent `orderId`. -> `PERMISSION_DENIED`
 11. **Backdated Timestamp Spoofing**: User creates `/listings/l3` with a client-forged `createdAt` instead of `request.time`. -> `PERMISSION_DENIED`
 12. **Notification Hijack**: User A attempts to list `/notifications` belonging to User B. -> `PERMISSION_DENIED`
+13. **Service Provider Secret Injection / Hijack**: Non-SuperAdmin or unverified user attempts to write `/serviceProviders/*` or `/publicServiceRouting/*`, or inject an unauthorized secret field into Firestore. -> `PERMISSION_DENIED`
+

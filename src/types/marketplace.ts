@@ -1602,3 +1602,66 @@ export interface SiteThemeConfig {
   updatedBy?: string;
   updatedAt?: unknown;
 }
+
+// =========================================================================
+// Unified Multi-Domain Service Providers & Vercel-Ready Routing
+// =========================================================================
+
+export type ServiceDomainId =
+  | 'media_storage'
+  | 'video_streaming'
+  | 'database_search'
+  | 'payments'
+  | 'auth_messaging'
+  | 'maps_geo'
+  | 'moderation_ai';
+
+export type ServiceProviderRoleMode = 'primary' | 'fallback' | 'standby';
+
+export type ServiceProviderType =
+  | 'builtin_default'
+  | 'cloud_partner'
+  | 'regional_partner';
+
+export type ServiceProviderStatus = 'active' | 'configured' | 'not_configured';
+
+export interface ServiceProviderConfig {
+  id: string;
+  name: string;
+  serviceDomain: ServiceDomainId;
+  providerType: ServiceProviderType;
+  roleMode: ServiceProviderRoleMode;
+  status: ServiceProviderStatus;
+  enabledCountries: string[];
+  bucketOrZone?: string;
+  region?: string;
+  endpointUrl?: string;
+  publicCdnUrl?: string;
+  accountOrProjectId?: string;
+  unsignedPreset?: string;
+  directBrowserUpload: boolean;
+  accessKeyHint?: string;
+  hasSecretConfigured: boolean;
+  notes?: string;
+  updatedAt?: unknown;
+}
+
+export interface PublicServiceRoutingConfig {
+  id: string;
+  active: boolean;
+  mediaPrimaryId: string;
+  mediaFallbackId: string;
+  cloudinaryCloudName?: string;
+  cloudinaryUploadPreset?: string;
+  supabaseUrl?: string;
+  supabaseBucket?: string;
+  videoPrimaryId: string;
+  videoFallbackId?: string;
+  searchPrimaryId: string;
+  mapsPrimaryId: string;
+  paymentPrimaryId: string;
+  messagingPrimaryId: string;
+  moderationPrimaryId: string;
+  updatedAt?: unknown;
+}
+

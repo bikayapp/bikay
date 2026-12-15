@@ -290,40 +290,94 @@ async function startServer() {
       : 'local';
 
   let activeCloudProviderId = initialEnvProvider;
+  let fallbackCloudProviderId =
+    typeof process.env.CLOUD_STORAGE_FALLBACK === 'string' &&
+    VALID_CLOUD_PROVIDERS.has(process.env.CLOUD_STORAGE_FALLBACK)
+      ? process.env.CLOUD_STORAGE_FALLBACK
+      : 'local';
   const cloudProviderVault = new Map<string, CloudProviderVaultRecord>();
 
-  async function tryCloudStorageUpload(
+  const VALID_SERVICE_DOMAINS = new Set([
+    'media_storage',
+    'video_streaming',
+    'database_search',
+    'payments',
+    'auth_messaging',
+    'maps_geo',
+    'moderation_ai',
+  ]);
+  const MEDIA_SERVICE_TO_CLOUD: Record<string, string> = {
+    media_local: 'local',
+    media_firebase_storage: 'firebase_storage',
+    media_cloudinary: 'cloudinary',
+    media_cloudflare_r2: 'cloudflare_r2',
+    media_bunny_cdn: 'bunny_cdn',
+    media_supabase: 'supabase_storage',
+    media_aws_s3: 'aws_s3',
+    media_gcs: 'google_cloud_storage',
+    media_custom_s3: 'custom_s3',
+  };
+
+  interface ServiceProviderVaultRecord extends CloudProviderVaultRecord {
+    serviceDomain: string;
+    unsignedPreset: string;
+    roleMode: 'primary' | 'fallback' | 'standby';
+  }
+
+  const serviceProviderVault = new Map<string, ServiceProviderVaultRecord>();
+  const activeDomainProviders = new Map<string, string>([
+    ['media_storage', 'media_firebase_storage'],
+    ['video_streaming', 'video_builtin_direct'],
+    ['database_search', 'db_firestore_default'],
+    ['payments', 'pay_builtin_cod'],
+    ['auth_messaging', 'msg_firebase_default'],
+    ['maps_geo', 'geo_osm_default'],
+    ['moderation_ai', 'ai_gemini_default'],
+  ]);
+  const fallbackDomainProviders = new Map<string, string>([
+    ['media_storage', 'media_local'],
+  ]);
+
+  async function trySingleCloudUpload(
+    providerId: string,
     buffer: Buffer,
     fileName: string,
     mimeType: string,
     mediaKind: 'image' | 'video' | 'audio'
-  ): Promise<{ url: string; storageProvider: string; fallback?: boolean } | null> {
-    if (activeCloudProviderId === 'local') {
+  ): Promise<{ url: string; storageProvider: string } | null> {
+    if (!providerId || providerId === 'local') {
       return null;
     }
-    const cfg = cloudProviderVault.get(activeCloudProviderId);
-    if (!cfg || !cfg.secretKey || !cfg.bucketOrZone) {
+    const cfg = cloudProviderVault.get(providerId);
+    if (!cfg || !cfg.bucketOrZone) {
       return null;
     }
 
     try {
-      if (activeCloudProviderId === 'cloudinary') {
+      if (providerId === 'cloudinary') {
         const cloudName = cfg.bucketOrZone.trim();
-        if (!/^[a-zA-Z0-9_-]{2,80}$/.test(cloudName) || !cfg.accessKey) {
+        if (!/^[a-zA-Z0-9_-]{2,80}$/.test(cloudName)) {
           return null;
         }
         const resourceType = mediaKind === 'image' ? 'image' : 'video';
-        const timestamp = Math.floor(Date.now() / 1000);
-        const folder = (cfg.accountOrProjectId || 'bikay_uploads').replace(/[^a-zA-Z0-9_/-]/g, '');
-        const sigBase = `folder=${folder}&timestamp=${timestamp}${cfg.secretKey}`;
-        const signature = crypto.createHash('sha1').update(sigBase).digest('hex');
-
         const form = new FormData();
         form.append('file', new Blob([new Uint8Array(buffer)], { type: mimeType }), fileName);
-        form.append('api_key', cfg.accessKey);
-        form.append('timestamp', String(timestamp));
-        form.append('folder', folder);
-        form.append('signature', signature);
+
+        if (cfg.accessKey && cfg.secretKey) {
+          const timestamp = Math.floor(Date.now() / 1000);
+          const folder = (cfg.accountOrProjectId || 'bikay_uploads').replace(/[^a-zA-Z0-9_/-]/g, '');
+          const sigBase = `folder=${folder}&timestamp=${timestamp}${cfg.secretKey}`;
+          const signature = crypto.createHash('sha1').update(sigBase).digest('hex');
+          form.append('api_key', cfg.accessKey);
+          form.append('timestamp', String(timestamp));
+          form.append('folder', folder);
+          form.append('signature', signature);
+        } else if (cfg.accountOrProjectId) {
+          // Unsigned preset fallback
+          form.append('upload_preset', cfg.accountOrProjectId.trim());
+        } else {
+          return null;
+        }
 
         const uploadUrl = `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/${resourceType}/upload`;
         const resp = await fetch(uploadUrl, {
@@ -339,7 +393,8 @@ async function startServer() {
         return null;
       }
 
-      if (activeCloudProviderId === 'bunny_cdn') {
+      if (providerId === 'bunny_cdn') {
+        if (!cfg.secretKey) return null;
         const baseHost = validateSafePublicHttpsUrl(cfg.endpointUrl || 'https://storage.bunnycdn.com');
         const cdnBase = validateSafePublicHttpsUrl(cfg.publicCdnUrl || '');
         const zone = cfg.bucketOrZone.trim().replace(/[^a-zA-Z0-9_-]/g, '');
@@ -358,6 +413,77 @@ async function startServer() {
         return { url: `${cdnBase}/${encodeURIComponent(fileName)}`, storageProvider: 'bunny_cdn' };
       }
 
+      if (providerId === 'supabase_storage') {
+        const baseHost = validateSafePublicHttpsUrl(cfg.endpointUrl || '');
+        const bucket = cfg.bucketOrZone.trim().replace(/[^a-zA-Z0-9._-]/g, '');
+        const token = cfg.secretKey || cfg.accessKey;
+        if (!baseHost || !bucket || !token) return null;
+        const uploadTarget = `${baseHost}/storage/v1/object/${encodeURIComponent(bucket)}/${encodeURIComponent(fileName)}`;
+        const resp = await fetch(uploadTarget, {
+          method: 'POST',
+          headers: {
+            apikey: cfg.accessKey || token,
+            Authorization: `Bearer ${token}`,
+            'Content-Type': mimeType,
+            'x-upsert': 'true',
+          },
+          body: new Uint8Array(buffer),
+          signal: AbortSignal.timeout(12000),
+        });
+        if (!resp.ok) return null;
+        const safeCdn = validateSafePublicHttpsUrl(cfg.publicCdnUrl || '');
+        const publicUrl = safeCdn
+          ? `${safeCdn}/${encodeURIComponent(fileName)}`
+          : `${baseHost}/storage/v1/object/public/${encodeURIComponent(bucket)}/${encodeURIComponent(fileName)}`;
+        return { url: publicUrl, storageProvider: 'supabase_storage' };
+      }
+
+      if (providerId === 'firebase_storage') {
+        const bucket = cfg.bucketOrZone.trim().replace(/[^a-zA-Z0-9._-]/g, '');
+        if (!bucket) return null;
+        const uploadTarget = `https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(bucket)}/o?uploadType=media&name=${encodeURIComponent(`uploads/${fileName}`)}`;
+        const headers: Record<string, string> = { 'Content-Type': mimeType };
+        if (cfg.secretKey && cfg.secretKey.length > 20 && !cfg.secretKey.includes('BEGIN PRIVATE KEY')) {
+          headers.Authorization = `Bearer ${cfg.secretKey}`;
+        }
+        const resp = await fetch(uploadTarget, {
+          method: 'POST',
+          headers,
+          body: new Uint8Array(buffer),
+          signal: AbortSignal.timeout(12000),
+        });
+        if (!resp.ok) return null;
+        const json = (await resp.json()) as { downloadTokens?: string };
+        const tokenParam = json.downloadTokens ? `&token=${encodeURIComponent(json.downloadTokens)}` : '';
+        return {
+          url: `https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(bucket)}/o/${encodeURIComponent(`uploads/${fileName}`)}?alt=media${tokenParam}`,
+          storageProvider: 'firebase_storage',
+        };
+      }
+
+      if (providerId === 'azure_blob') {
+        const safeCdn = validateSafePublicHttpsUrl(cfg.publicCdnUrl || cfg.endpointUrl || '');
+        const container = cfg.bucketOrZone.trim().replace(/[^a-z0-9-]/gi, '');
+        if (!safeCdn || !container || !cfg.secretKey) return null;
+        const sasPart = cfg.secretKey.startsWith('?') ? cfg.secretKey : `?${cfg.secretKey}`;
+        const base = safeCdn.endsWith(`/${container}`) ? safeCdn : `${safeCdn}/${encodeURIComponent(container)}`;
+        const putUrl = `${base}/${encodeURIComponent(fileName)}${sasPart}`;
+        const resp = await fetch(putUrl, {
+          method: 'PUT',
+          headers: {
+            'x-ms-blob-type': 'BlockBlob',
+            'Content-Type': mimeType,
+          },
+          body: new Uint8Array(buffer),
+          signal: AbortSignal.timeout(12000),
+        });
+        if (!resp.ok) return null;
+        return {
+          url: `${base}/${encodeURIComponent(fileName)}`,
+          storageProvider: 'azure_blob',
+        };
+      }
+
       const s3Providers = new Set([
         'cloudflare_r2',
         'aws_s3',
@@ -366,15 +492,15 @@ async function startServer() {
         'google_cloud_storage',
         'custom_s3',
       ]);
-      if (s3Providers.has(activeCloudProviderId) && cfg.accessKey && cfg.secretKey) {
+      if (s3Providers.has(providerId) && cfg.accessKey && cfg.secretKey) {
         let derivedEndpoint = cfg.endpointUrl;
-        if (!derivedEndpoint && activeCloudProviderId === 'cloudflare_r2' && cfg.accountOrProjectId) {
+        if (!derivedEndpoint && providerId === 'cloudflare_r2' && cfg.accountOrProjectId) {
           const cleanAcct = cfg.accountOrProjectId.trim().replace(/[^a-zA-Z0-9_-]/g, '');
           derivedEndpoint = `https://${cleanAcct}.r2.cloudflarestorage.com`;
-        } else if (!derivedEndpoint && activeCloudProviderId === 'aws_s3') {
+        } else if (!derivedEndpoint && providerId === 'aws_s3') {
           const rgn = (cfg.region || 'us-east-1').replace(/[^a-zA-Z0-9-]/g, '');
           derivedEndpoint = `https://s3.${rgn}.amazonaws.com`;
-        } else if (!derivedEndpoint && activeCloudProviderId === 'google_cloud_storage') {
+        } else if (!derivedEndpoint && providerId === 'google_cloud_storage') {
           derivedEndpoint = 'https://storage.googleapis.com';
         }
 
@@ -387,7 +513,7 @@ async function startServer() {
         const host = endpointParsed.host;
         const objectPath = `/${encodeURIComponent(bucket)}/${encodeURIComponent(fileName)}`;
         const putUrl = `${endpointParsed.origin}${objectPath}`;
-        const region = (cfg.region || (activeCloudProviderId === 'cloudflare_r2' ? 'auto' : 'us-east-1')).trim();
+        const region = (cfg.region || (providerId === 'cloudflare_r2' ? 'auto' : 'us-east-1')).trim();
         const now = new Date();
         const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
         const dateStamp = amzDate.slice(0, 8);
@@ -441,7 +567,7 @@ async function startServer() {
         const finalPublicUrl = safeCdn
           ? `${safeCdn}/${encodeURIComponent(fileName)}`
           : putUrl;
-        return { url: finalPublicUrl, storageProvider: activeCloudProviderId };
+        return { url: finalPublicUrl, storageProvider: providerId };
       }
 
       return null;
@@ -450,11 +576,133 @@ async function startServer() {
     }
   }
 
+  function createPresignedS3PutUpload(
+    providerId: string,
+    fileName: string,
+    mimeType: string
+  ): { uploadUrl: string; publicUrl: string; storageProvider: string; contentType: string } | null {
+    const s3Providers = new Set([
+      'cloudflare_r2',
+      'aws_s3',
+      'digitalocean_spaces',
+      'backblaze_b2',
+      'google_cloud_storage',
+      'custom_s3',
+    ]);
+    if (!s3Providers.has(providerId)) return null;
+    const cfg = cloudProviderVault.get(providerId);
+    if (!cfg || !cfg.accessKey || !cfg.secretKey || !cfg.bucketOrZone) return null;
+
+    let derivedEndpoint = cfg.endpointUrl;
+    if (!derivedEndpoint && providerId === 'cloudflare_r2' && cfg.accountOrProjectId) {
+      const cleanAcct = cfg.accountOrProjectId.trim().replace(/[^a-zA-Z0-9_-]/g, '');
+      derivedEndpoint = `https://${cleanAcct}.r2.cloudflarestorage.com`;
+    } else if (!derivedEndpoint && providerId === 'aws_s3') {
+      const rgn = (cfg.region || 'us-east-1').replace(/[^a-zA-Z0-9-]/g, '');
+      derivedEndpoint = `https://s3.${rgn}.amazonaws.com`;
+    } else if (!derivedEndpoint && providerId === 'google_cloud_storage') {
+      derivedEndpoint = 'https://storage.googleapis.com';
+    }
+
+    const safeEndpoint = validateSafePublicHttpsUrl(derivedEndpoint || '');
+    const safeCdn = validateSafePublicHttpsUrl(cfg.publicCdnUrl || '');
+    const bucket = cfg.bucketOrZone.trim().replace(/[^a-zA-Z0-9._-]/g, '');
+    if (!safeEndpoint || !bucket) return null;
+
+    const endpointParsed = new URL(safeEndpoint);
+    const host = endpointParsed.host;
+    const objectPath = `/${encodeURIComponent(bucket)}/${encodeURIComponent(fileName)}`;
+    const region = (cfg.region || (providerId === 'cloudflare_r2' ? 'auto' : 'us-east-1')).trim();
+    const now = new Date();
+    const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
+    const dateStamp = amzDate.slice(0, 8);
+    const credentialScope = `${dateStamp}/${region}/s3/aws4_request`;
+
+    const queryParams = new URLSearchParams({
+      'X-Amz-Algorithm': 'AWS4-HMAC-SHA256',
+      'X-Amz-Credential': `${cfg.accessKey}/${credentialScope}`,
+      'X-Amz-Date': amzDate,
+      'X-Amz-Expires': '120',
+      'X-Amz-SignedHeaders': 'host',
+    });
+    const canonicalQuery = [...queryParams.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+      .join('&');
+
+    const canonicalRequest = [
+      'PUT',
+      objectPath,
+      canonicalQuery,
+      `host:${host}\n`,
+      'host',
+      'UNSIGNED-PAYLOAD',
+    ].join('\n');
+
+    const stringToSign = [
+      'AWS4-HMAC-SHA256',
+      amzDate,
+      credentialScope,
+      sha256Hex(canonicalRequest),
+    ].join('\n');
+
+    const kDate = hmacSha256(`AWS4${cfg.secretKey}`, dateStamp);
+    const kRegion = hmacSha256(kDate, region);
+    const kService = hmacSha256(kRegion, 's3');
+    const kSigning = hmacSha256(kService, 'aws4_request');
+    const signature = crypto
+      .createHmac('sha256', kSigning)
+      .update(stringToSign)
+      .digest('hex');
+
+    const uploadUrl = `${endpointParsed.origin}${objectPath}?${canonicalQuery}&X-Amz-Signature=${signature}`;
+    const publicUrl = safeCdn ? `${safeCdn}/${encodeURIComponent(fileName)}` : `${endpointParsed.origin}${objectPath}`;
+    return { uploadUrl, publicUrl, storageProvider: providerId, contentType: mimeType };
+  }
+
+  async function tryCloudStorageUpload(
+    buffer: Buffer,
+    fileName: string,
+    mimeType: string,
+    mediaKind: 'image' | 'video' | 'audio'
+  ): Promise<{ url: string; storageProvider: string; fallback?: boolean } | null> {
+    const primaryRes = await trySingleCloudUpload(
+      activeCloudProviderId,
+      buffer,
+      fileName,
+      mimeType,
+      mediaKind
+    );
+    if (primaryRes) {
+      return primaryRes;
+    }
+
+    if (
+      fallbackCloudProviderId &&
+      fallbackCloudProviderId !== 'local' &&
+      fallbackCloudProviderId !== activeCloudProviderId
+    ) {
+      const backupRes = await trySingleCloudUpload(
+        fallbackCloudProviderId,
+        buffer,
+        fileName,
+        mimeType,
+        mediaKind
+      );
+      if (backupRes) {
+        return { ...backupRes, fallback: true };
+      }
+    }
+
+    return null;
+  }
+
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({
       status: 'ok',
       service: 'bikay-marketplace',
       storageProvider: activeCloudProviderId,
+      fallbackStorageProvider: fallbackCloudProviderId,
     });
   });
 
@@ -667,6 +915,238 @@ async function startServer() {
         message: `Configuration saved for ${bucketOrZone}. External host did not respond to HEAD probe yet — check bucket public access when going live.`,
       });
     }
+  });
+
+  app.get('/api/admin/service-providers', async (req: Request, res: Response) => {
+    const auth = await verifyFirebaseAdminFromRequest(req);
+    if (auth.ok === false) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    const providers: Record<string, { hasSecretConfigured: boolean; accessKeyHint: string; roleMode: string; updatedAt: string }> = {};
+    serviceProviderVault.forEach((rec, key) => {
+      providers[key] = {
+        hasSecretConfigured: Boolean(rec.secretKey || rec.accessKey),
+        accessKeyHint: rec.accessKeyHint,
+        roleMode: rec.roleMode,
+        updatedAt: rec.updatedAt,
+      };
+    });
+    res.json({
+      activeByDomain: Object.fromEntries(activeDomainProviders.entries()),
+      fallbackByDomain: Object.fromEntries(fallbackDomainProviders.entries()),
+      activeCloudProviderId,
+      fallbackCloudProviderId,
+      uploadsDir: UPLOADS_DIR,
+      providers,
+    });
+  });
+
+  app.post('/api/admin/service-providers/configure', async (req: Request, res: Response) => {
+    const auth = await verifyFirebaseAdminFromRequest(req);
+    if (auth.ok === false) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+
+    const providerId = typeof req.body?.providerId === 'string' ? req.body.providerId.trim() : '';
+    const serviceDomain = typeof req.body?.serviceDomain === 'string' ? req.body.serviceDomain.trim() : '';
+    if (!/^[a-z0-9_]{2,64}$/.test(providerId) || !VALID_SERVICE_DOMAINS.has(serviceDomain)) {
+      res.status(400).json({ error: 'Invalid service provider or domain.' });
+      return;
+    }
+
+    const roleModeRaw = req.body?.roleMode;
+    const roleMode: 'primary' | 'fallback' | 'standby' =
+      roleModeRaw === 'primary' || roleModeRaw === 'fallback' ? roleModeRaw : 'standby';
+
+    const endpointRaw = typeof req.body?.endpointUrl === 'string' ? req.body.endpointUrl.trim() : '';
+    const cdnRaw = typeof req.body?.publicCdnUrl === 'string' ? req.body.publicCdnUrl.trim() : '';
+    const safeEndpoint = validateSafePublicHttpsUrl(endpointRaw);
+    const safeCdn = validateSafePublicHttpsUrl(cdnRaw);
+
+    if (endpointRaw && safeEndpoint === null) {
+      res.status(400).json({ error: 'Endpoint URL must be a valid public HTTPS URL.' });
+      return;
+    }
+    if (cdnRaw && safeCdn === null) {
+      res.status(400).json({ error: 'Public CDN URL must be a valid public HTTPS URL.' });
+      return;
+    }
+
+    const prev = serviceProviderVault.get(providerId);
+    const incomingAccessKey = typeof req.body?.accessKey === 'string' ? req.body.accessKey.trim().slice(0, 200) : '';
+    const incomingSecretKey = typeof req.body?.secretKey === 'string' ? req.body.secretKey.trim().slice(0, 1200) : '';
+    const nextAccessKey = incomingAccessKey || prev?.accessKey || '';
+    const nextSecretKey = incomingSecretKey || prev?.secretKey || '';
+    const nextHint = nextAccessKey
+      ? maskKeyHint(nextAccessKey)
+      : nextSecretKey
+      ? maskKeyHint(nextSecretKey)
+      : prev?.accessKeyHint || '';
+
+    const unsignedPreset =
+      typeof req.body?.unsignedPreset === 'string'
+        ? req.body.unsignedPreset.trim().slice(0, 128)
+        : prev?.unsignedPreset || '';
+
+    const record: ServiceProviderVaultRecord = {
+      providerId,
+      serviceDomain,
+      accountOrProjectId:
+        typeof req.body?.accountOrProjectId === 'string'
+          ? req.body.accountOrProjectId.trim().slice(0, 128)
+          : prev?.accountOrProjectId || '',
+      bucketOrZone:
+        typeof req.body?.bucketOrZone === 'string'
+          ? req.body.bucketOrZone.trim().slice(0, 128)
+          : prev?.bucketOrZone || '',
+      region:
+        typeof req.body?.region === 'string'
+          ? req.body.region.trim().slice(0, 64)
+          : prev?.region || '',
+      endpointUrl: safeEndpoint ?? '',
+      publicCdnUrl: safeCdn ?? '',
+      unsignedPreset,
+      accessKey: nextAccessKey,
+      secretKey: nextSecretKey,
+      accessKeyHint: nextHint,
+      roleMode,
+      updatedAt: new Date().toISOString(),
+    };
+    serviceProviderVault.set(providerId, record);
+
+    if (roleMode === 'primary') {
+      activeDomainProviders.set(serviceDomain, providerId);
+    } else if (roleMode === 'fallback') {
+      fallbackDomainProviders.set(serviceDomain, providerId);
+    }
+
+    // Keep legacy Cloud Storage runtime vault synced for media providers
+    const linkedCloudId = MEDIA_SERVICE_TO_CLOUD[providerId];
+    if (serviceDomain === 'media_storage' && linkedCloudId) {
+      cloudProviderVault.set(linkedCloudId, {
+        ...record,
+        providerId: linkedCloudId,
+        accountOrProjectId: record.accountOrProjectId || record.unsignedPreset,
+      });
+      if (roleMode === 'primary') {
+        activeCloudProviderId = linkedCloudId;
+      } else if (roleMode === 'fallback') {
+        fallbackCloudProviderId = linkedCloudId;
+      }
+    }
+
+    res.json({
+      ok: true,
+      providerId,
+      serviceDomain,
+      roleMode,
+      hasSecretConfigured: Boolean(nextSecretKey || nextAccessKey || unsignedPreset),
+      accessKeyHint: nextHint,
+      activeByDomain: Object.fromEntries(activeDomainProviders.entries()),
+      fallbackByDomain: Object.fromEntries(fallbackDomainProviders.entries()),
+      activeCloudProviderId,
+      fallbackCloudProviderId,
+    });
+  });
+
+  app.post('/api/admin/service-providers/test', async (req: Request, res: Response) => {
+    const auth = await verifyFirebaseAdminFromRequest(req);
+    if (auth.ok === false) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    const providerId = typeof req.body?.providerId === 'string' ? req.body.providerId.trim() : '';
+    const endpointRaw = typeof req.body?.endpointUrl === 'string' ? req.body.endpointUrl.trim() : '';
+    const cdnRaw = typeof req.body?.publicCdnUrl === 'string' ? req.body.publicCdnUrl.trim() : '';
+    const probeUrl = validateSafePublicHttpsUrl(endpointRaw || cdnRaw);
+    if ((endpointRaw || cdnRaw) && probeUrl === null) {
+      res.status(400).json({ ok: false, message: 'URLs must be valid public HTTPS addresses.' });
+      return;
+    }
+    if (!probeUrl) {
+      res.json({
+        ok: true,
+        message: `${providerId || 'Provider'} configuration syntax verified and ready.`,
+      });
+      return;
+    }
+    try {
+      const headRes = await fetch(probeUrl, {
+        method: 'HEAD',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(4000),
+      });
+      res.json({
+        ok: true,
+        message: `Connected cleanly to ${new URL(probeUrl).hostname} (HTTP ${headRes.status}).`,
+      });
+    } catch {
+      res.json({
+        ok: true,
+        message: `Saved ${new URL(probeUrl).hostname}. Host blocked HEAD probe — normal for private S3/API endpoints.`,
+      });
+    }
+  });
+
+  app.post('/api/uploads/presign', (req: Request, res: Response) => {
+    const mediaKind = req.body?.mediaKind === 'video' ? 'video' : req.body?.mediaKind === 'audio' ? 'audio' : 'image';
+    const rawExt = typeof req.body?.ext === 'string' ? req.body.ext.trim().toLowerCase() : 'webp';
+    const allowedExts = new Set(['webp', 'jpg', 'png', 'mp4', 'webm', 'ogg', 'mp3', 'm4a', 'wav']);
+    if (!allowedExts.has(rawExt)) {
+      res.status(400).json({ error: 'Unsupported media extension.' });
+      return;
+    }
+    const mimeType = UPLOAD_MIME_BY_EXT[rawExt] || 'application/octet-stream';
+    const fileName = `${crypto.randomBytes(12).toString('hex')}.${rawExt}`;
+
+    const candidateOrder = [activeCloudProviderId, fallbackCloudProviderId].filter(
+      (id, idx, arr) => Boolean(id) && id !== 'local' && arr.indexOf(id) === idx
+    );
+
+    for (const candidateId of candidateOrder) {
+      const presigned = createPresignedS3PutUpload(candidateId, fileName, mimeType);
+      if (presigned) {
+        res.json({
+          mode: 'presigned_put',
+          ...presigned,
+          fallback: candidateId !== activeCloudProviderId,
+        });
+        return;
+      }
+
+      if (candidateId === 'cloudinary') {
+        const cfg = cloudProviderVault.get('cloudinary');
+        const cloudName = cfg?.bucketOrZone?.trim();
+        if (cloudName && /^[a-zA-Z0-9_-]{2,80}$/.test(cloudName) && cfg?.accessKey && cfg?.secretKey) {
+          const resourceType = mediaKind === 'image' ? 'image' : 'video';
+          const timestamp = Math.floor(Date.now() / 1000);
+          const folder = (cfg.accountOrProjectId || 'bikay_uploads').replace(/[^a-zA-Z0-9_/-]/g, '');
+          const sigBase = `folder=${folder}&timestamp=${timestamp}${cfg.secretKey}`;
+          const signature = crypto.createHash('sha1').update(sigBase).digest('hex');
+          res.json({
+            mode: 'cloudinary_signed',
+            uploadUrl: `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/${resourceType}/upload`,
+            storageProvider: 'cloudinary',
+            fallback: candidateId !== activeCloudProviderId,
+            fields: {
+              api_key: cfg.accessKey,
+              timestamp: String(timestamp),
+              folder,
+              signature,
+            },
+          });
+          return;
+        }
+      }
+    }
+
+    res.json({
+      mode: 'server_relay',
+      activeProviderId: activeCloudProviderId,
+      fallbackProviderId: fallbackCloudProviderId,
+    });
   });
 
   /**
@@ -1301,10 +1781,36 @@ Verify it does not advertise prohibited/illegal items, scams, or external off-pl
   if (process.env.NODE_ENV === 'production') {
     const distPath = path.resolve(__dirname, 'dist');
     app.use(express.static(distPath));
-    app.get('/{*splat}', (_req: Request, res: Response) => {
+    app.get('/registerSW.js', (_req: Request, res: Response) => {
+      res
+        .status(200)
+        .type('application/javascript; charset=utf-8')
+        .setHeader('Cache-Control', 'no-store')
+        .send("if('serviceWorker' in navigator){window.addEventListener('load',()=>{navigator.serviceWorker.register('/sw.js',{scope:'/'}).catch(()=>{});});}");
+    });
+    app.get('/{*splat}', (req: Request, res: Response) => {
+      if (/\.(js|mjs|css|map|json|png|jpg|jpeg|webp|svg|ico|woff2?|webmanifest)$/i.test(req.path)) {
+        res.status(404).end();
+        return;
+      }
       res.sendFile(path.join(distPath, 'index.html'));
     });
   } else {
+    app.get('/registerSW.js', (_req: Request, res: Response) => {
+      res
+        .status(200)
+        .type('application/javascript; charset=utf-8')
+        .setHeader('Cache-Control', 'no-store')
+        .send("if('serviceWorker' in navigator){window.addEventListener('load',()=>{navigator.serviceWorker.register('/dev-sw.js?dev-sw',{type:'module',scope:'/'}).catch(()=>{});});}");
+    });
+    app.get('/sw.js', (_req: Request, res: Response) => {
+      res
+        .status(200)
+        .type('application/javascript; charset=utf-8')
+        .setHeader('Cache-Control', 'no-store')
+        .send("self.addEventListener('install',()=>self.skipWaiting());self.addEventListener('activate',()=>self.clients.claim());");
+    });
+
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {

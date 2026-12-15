@@ -52,6 +52,11 @@ import {
 } from '../data/worldLocations';
 import { DEFAULT_CLOUD_STORAGE_CONFIGS } from '../data/cloudProviders';
 import {
+  DEFAULT_PUBLIC_SERVICE_ROUTING,
+  DEFAULT_SERVICE_PROVIDERS,
+} from '../data/serviceProviders';
+import { setActiveServiceRoutingConfig } from '../lib/imageUploader';
+import {
   applySiteThemeToDocument,
   DEFAULT_SITE_THEME,
   getSiteTemplatePreset,
@@ -79,9 +84,11 @@ import {
   type MarketplaceReport,
   type NotificationItem,
   type NotificationType,
+  type PublicServiceRoutingConfig,
   type ReportStatus,
   type ReportTargetType,
   type Review,
+  type ServiceProviderConfig,
   type SiteTemplateId,
   type SiteThemeConfig,
   type SubscriptionPlan,
@@ -245,6 +252,8 @@ interface BikayContextValue {
   setSelectedCity: (ct: string) => void;
   selectedVillage: string;
   setSelectedVillage: (vl: string) => void;
+  selectedIsland: string;
+  setSelectedIsland: (island: string) => void;
   radiusKm: number;
   setRadiusKm: (km: number) => void;
   wallet: WalletAccount | null;
@@ -399,6 +408,8 @@ interface BikayContextValue {
   allSubscriptionPlans: SubscriptionPlan[];
   featureToggleRules: FeatureToggleRule[];
   adminCloudStorageProviders: CloudStorageProviderConfig[];
+  adminServiceProviders: ServiceProviderConfig[];
+  publicServiceRouting: PublicServiceRoutingConfig;
   effectivePlan: SubscriptionPlan;
   usageQuota: UsageQuotaSummary;
   isFeatureEnabled: (featureKey: FeatureKey, overrideCtx?: FeatureEvalContext) => boolean;
@@ -529,7 +540,10 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [language, setLanguageState] = useState<LanguageCode>(() => {
     try {
       const saved = localStorage.getItem('bikay_lang') as LanguageCode | null;
-      return saved || getWorldCountry(initialDetected.countryCode).defaultLanguage;
+      if (saved && LANGUAGES.some((l) => l.code === saved)) {
+        return saved;
+      }
+      return 'en';
     } catch {
       return 'en';
     }
@@ -552,6 +566,7 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [selectedState, setSelectedState] = useState<string>('ALL');
   const [selectedCity, setSelectedCity] = useState<string>('ALL');
   const [selectedVillage, setSelectedVillage] = useState<string>('ALL');
+  const [selectedIsland, setSelectedIsland] = useState<string>('ALL');
   const [userCoords, setUserCoords] = useState<Coordinates>({
     lat: initialDetected.lat,
     lng: initialDetected.lng,
@@ -708,6 +723,10 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [adminDbPlans, setAdminDbPlans] = useState<SubscriptionPlan[]>([]);
   const [featureToggleRules, setFeatureToggleRules] = useState<FeatureToggleRule[]>([]);
   const [adminDbCloudProviders, setAdminDbCloudProviders] = useState<CloudStorageProviderConfig[]>([]);
+  const [adminDbServiceProviders, setAdminDbServiceProviders] = useState<ServiceProviderConfig[]>([]);
+  const [publicServiceRouting, setPublicServiceRouting] = useState<PublicServiceRoutingConfig>(
+    DEFAULT_PUBLIC_SERVICE_ROUTING
+  );
   const [myReports, setMyReports] = useState<MarketplaceReport[]>([]);
   const [adminAllReports, setAdminAllReports] = useState<MarketplaceReport[]>([]);
   const [mySupportTickets, setMySupportTickets] = useState<SupportTicket[]>([]);
@@ -734,10 +753,25 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const publicProfilesCacheRef = useRef<Record<string, UserPublic>>({});
   const trackedImpressionsRef = useRef<Set<string>>(new Set());
 
+  const [isNetworkOnline, setIsNetworkOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const seenNotificationIds = useRef<Set<string>>(new Set());
   const initialNotifsLoaded = useRef<boolean>(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onOnline = () => setIsNetworkOnline(true);
+    const onOffline = () => setIsNetworkOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
 
   const isRtl = useMemo(
     () => Boolean(LANGUAGES.find((l) => l.code === language)?.rtl),
@@ -846,6 +880,7 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setSelectedState('ALL');
     setSelectedCity('ALL');
     setSelectedVillage('ALL');
+    setSelectedIsland('ALL');
     const firstCity = clean.states[0]?.cities[0];
     if (firstCity) {
       setUserCoords({
@@ -889,7 +924,7 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           setUserCoords({
             lat: pos.coords.latitude,
             lng: pos.coords.longitude,
-            label: `${detected.villageName}, ${detected.cityName}`,
+            label: `${detected.islandName || detected.villageName}, ${detected.cityName}`,
           });
           return detected;
         } catch {
@@ -905,7 +940,7 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setUserCoords({
         lat: fallback.lat,
         lng: fallback.lng,
-        label: `${fallback.cityName}, ${fallback.countryName}`,
+        label: `${fallback.islandName || fallback.cityName}, ${fallback.countryName}`,
       });
       return fallback;
     },
@@ -1038,9 +1073,19 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, []);
 
   useEffect(() => {
-    void getRedirectResult(auth).catch(() => {
-      // ignore absent or cancelled redirect state
-    });
+    void getRedirectResult(auth)
+      .then((res) => {
+        if (res?.user) {
+          setAuthModalState((prev) => ({ ...prev, open: false }));
+          showToast('Signed in to Bikay');
+        }
+      })
+      .catch((err) => {
+        const code = (err as { code?: string })?.code || '';
+        if (code && code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
+          showToast('Sign-in redirect needs an authorized domain in Firebase Console.');
+        }
+      });
 
     const unsub = onAuthStateChanged(auth, async (firebaseUser) => {
       if (bootstrapRetryTimerRef.current) {
@@ -1196,10 +1241,11 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setSelectedState(stateObj.name);
         setSelectedCity(cityObj.name);
         setSelectedVillage('ALL');
+        setSelectedIsland(cleanIsland || 'ALL');
         setUserCoords({
           lat: villageObj?.lat ?? cityObj.lat,
           lng: villageObj?.lng ?? cityObj.lng,
-          label: `${cityObj.name}, ${stateObj.name}`,
+          label: `${cleanIsland ? `${cleanIsland}, ` : ''}${cityObj.name}, ${stateObj.name}`,
         });
         setNeedsLocationRegistration(false);
         showToast(
@@ -1234,8 +1280,10 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     []
   );
 
-  // Public listeners: active listings scoped to browsed country + seller reviews (bounded for quota efficiency)
+  // Live country-scoped active listings stream (bounded for quota efficiency)
   useEffect(() => {
+    if (!isNetworkOnline) return;
+
     const qActive = query(
       collection(db, 'listings'),
       where('status', '==', 'active'),
@@ -1251,91 +1299,74 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       (err) => handleListenerError(err, OperationType.LIST, 'listings')
     );
 
-    const qReviews = query(collection(db, 'reviews'), where('rating', '>=', 1), limit(120));
-    const unsubReviews = onSnapshot(
-      qReviews,
-      (snap) => {
-        setReviews(snap.docs.map((d) => d.data() as Review));
-      },
-      (err) => handleListenerError(err, OperationType.LIST, 'reviews')
-    );
-
-    const qAds = query(collection(db, 'advertisements'), where('status', '==', 'active'), limit(60));
-    const unsubAds = onSnapshot(
-      qAds,
-      (snap) => {
-        setActiveDbAds(snap.docs.map((d) => d.data() as Advertisement));
-      },
-      (err) => handleListenerError(err, OperationType.LIST, 'advertisements')
-    );
-
-    const qAdSpaces = query(collection(db, 'adSpaces'), where('active', '==', true));
-    const unsubAdSpaces = onSnapshot(
-      qAdSpaces,
-      (snap) => {
-        setActiveDbAdSpaces(snap.docs.map((d) => d.data() as AdSpace));
-      },
-      (err) => handleListenerError(err, OperationType.LIST, 'adSpaces')
-    );
-
-    const qTicks = query(collection(db, 'tickDefinitions'), where('enabled', '==', true));
-    const unsubTicks = onSnapshot(
-      qTicks,
-      (snap) => {
-        setActiveDbTicks(snap.docs.map((d) => d.data() as TickDefinition));
-      },
-      (err) => handleListenerError(err, OperationType.LIST, 'tickDefinitions')
-    );
-
-    const qPlans = query(collection(db, 'subscriptionPlans'), where('active', '==', true));
-    const unsubPlans = onSnapshot(
-      qPlans,
-      (snap) => {
-        setActiveDbPlans(snap.docs.map((d) => d.data() as SubscriptionPlan));
-      },
-      (err) => handleListenerError(err, OperationType.LIST, 'subscriptionPlans')
-    );
-
-    const qFeatures = query(collection(db, 'featureToggles'), where('enabled', 'in', [true, false]));
-    const unsubFeatures = onSnapshot(
-      qFeatures,
-      (snap) => {
-        setFeatureToggleRules(snap.docs.map((d) => d.data() as FeatureToggleRule));
-      },
-      (err) => handleListenerError(err, OperationType.LIST, 'featureToggles')
-    );
-
-    const qSiteTheme = query(
-      collection(db, 'siteSettings'),
-      where('active', '==', true),
-      limit(4)
-    );
-    const unsubSiteTheme = onSnapshot(
-      qSiteTheme,
-      (snap) => {
-        if (snap.empty) return;
-        const preferred =
-          snap.docs.find((d) => d.id === 'active_theme')?.data() || snap.docs[0].data();
-        setSiteTheme(normalizeSiteTheme(preferred as Partial<SiteThemeConfig>));
-      },
-      (err) => handleListenerError(err, OperationType.LIST, 'siteSettings')
-    );
-
     return () => {
       unsubListings();
-      unsubReviews();
-      unsubAds();
-      unsubAdSpaces();
-      unsubTicks();
-      unsubPlans();
-      unsubFeatures();
-      unsubSiteTheme();
     };
-  }, [browseCountryCode, handleListenerError]);
+  }, [browseCountryCode, isNetworkOnline, handleListenerError]);
+
+  // Global public catalog & config reads (bounded one-time getDocs to avoid startup Watch stream flood)
+  useEffect(() => {
+    if (!isNetworkOnline) return;
+
+    let cancelled = false;
+    const loadPublicCatalogAndConfig = async () => {
+      try {
+        const [
+          reviewsSnap,
+          adsSnap,
+          featuresSnap,
+          siteThemeSnap,
+          adSpacesSnap,
+          ticksSnap,
+          plansSnap,
+          routingSnap,
+        ] = await Promise.all([
+          getDocs(query(collection(db, 'reviews'), where('rating', '>=', 1), limit(120))),
+          getDocs(query(collection(db, 'advertisements'), where('status', '==', 'active'), limit(60))),
+          getDocs(query(collection(db, 'featureToggles'), where('enabled', 'in', [true, false]), limit(100))),
+          getDocs(query(collection(db, 'siteSettings'), where('active', '==', true), limit(4))),
+          getDocs(query(collection(db, 'adSpaces'), where('active', '==', true), limit(40))),
+          getDocs(query(collection(db, 'tickDefinitions'), where('enabled', '==', true), limit(40))),
+          getDocs(query(collection(db, 'subscriptionPlans'), where('active', '==', true), limit(20))),
+          getDocs(query(collection(db, 'publicServiceRouting'), where('active', '==', true), limit(2))),
+        ]);
+        if (cancelled) return;
+        setReviews(reviewsSnap.docs.map((d) => d.data() as Review));
+        setActiveDbAds(adsSnap.docs.map((d) => d.data() as Advertisement));
+        setFeatureToggleRules(featuresSnap.docs.map((d) => d.data() as FeatureToggleRule));
+        if (!siteThemeSnap.empty) {
+          const preferred =
+            siteThemeSnap.docs.find((d) => d.id === 'active_theme')?.data() ||
+            siteThemeSnap.docs[0].data();
+          setSiteTheme(normalizeSiteTheme(preferred as Partial<SiteThemeConfig>));
+        }
+        setActiveDbAdSpaces(adSpacesSnap.docs.map((d) => d.data() as AdSpace));
+        setActiveDbTicks(ticksSnap.docs.map((d) => d.data() as TickDefinition));
+        setActiveDbPlans(plansSnap.docs.map((d) => d.data() as SubscriptionPlan));
+        if (!routingSnap.empty) {
+          const preferred =
+            (routingSnap.docs.find((d) => d.id === 'global')?.data() ||
+              routingSnap.docs[0].data()) as PublicServiceRoutingConfig;
+          const merged = { ...DEFAULT_PUBLIC_SERVICE_ROUTING, ...preferred };
+          setPublicServiceRouting(merged);
+          setActiveServiceRoutingConfig(merged);
+        }
+      } catch (err) {
+        if (!cancelled && !isFirestoreOfflineError(err)) {
+          handleListenerError(err, OperationType.LIST, 'publicConfig');
+        }
+      }
+    };
+    void loadPublicCatalogAndConfig();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isNetworkOnline, handleListenerError]);
 
   // Authenticated profile, activity, chat, orders, notifications & moderation listeners
   useEffect(() => {
-    if (!authReady || !user || !user.emailVerified) return;
+    if (!isNetworkOnline || !authReady || !user || !user.emailVerified) return;
 
     const uid = user.uid;
     const unsubs: (() => void)[] = [];
@@ -1379,7 +1410,7 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'listings'), where('sellerId', '==', uid)),
+        query(collection(db, 'listings'), where('sellerId', '==', uid), limit(120)),
         (snap) => setMyListings(snap.docs.map((d) => d.data() as Listing)),
         (err) => handleListenerError(err, OperationType.LIST, 'listings')
       )
@@ -1387,7 +1418,7 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'conversations'), where('buyerId', '==', uid)),
+        query(collection(db, 'conversations'), where('buyerId', '==', uid), limit(80)),
         (snap) => setBuyerConvos(snap.docs.map((d) => d.data() as Conversation)),
         (err) => handleListenerError(err, OperationType.LIST, 'conversations')
       )
@@ -1395,7 +1426,7 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'conversations'), where('sellerId', '==', uid)),
+        query(collection(db, 'conversations'), where('sellerId', '==', uid), limit(80)),
         (snap) => setSellerConvos(snap.docs.map((d) => d.data() as Conversation)),
         (err) => handleListenerError(err, OperationType.LIST, 'conversations')
       )
@@ -1403,7 +1434,7 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'orders'), where('buyerId', '==', uid)),
+        query(collection(db, 'orders'), where('buyerId', '==', uid), limit(80)),
         (snap) => setBuyerOrders(snap.docs.map((d) => d.data() as EscrowOrder)),
         (err) => handleListenerError(err, OperationType.LIST, 'orders')
       )
@@ -1411,7 +1442,7 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'orders'), where('sellerId', '==', uid)),
+        query(collection(db, 'orders'), where('sellerId', '==', uid), limit(80)),
         (snap) => setSellerOrders(snap.docs.map((d) => d.data() as EscrowOrder)),
         (err) => handleListenerError(err, OperationType.LIST, 'orders')
       )
@@ -1485,7 +1516,7 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       );
       unsubs.push(
         onSnapshot(
-          collection(db, 'admins'),
+          query(collection(db, 'admins'), limit(60)),
           (snap) => setAdminRecords(snap.docs.map((d) => d.data() as AdminRecord)),
           (err) => handleListenerError(err, OperationType.LIST, 'admins')
         )
@@ -1506,21 +1537,21 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       );
       unsubs.push(
         onSnapshot(
-          collection(db, 'adSpaces'),
+          query(collection(db, 'adSpaces'), limit(40)),
           (snap) => setAdminDbAdSpaces(snap.docs.map((d) => d.data() as AdSpace)),
           (err) => handleListenerError(err, OperationType.LIST, 'adSpaces')
         )
       );
       unsubs.push(
         onSnapshot(
-          collection(db, 'tickDefinitions'),
+          query(collection(db, 'tickDefinitions'), limit(40)),
           (snap) => setAdminDbTicks(snap.docs.map((d) => d.data() as TickDefinition)),
           (err) => handleListenerError(err, OperationType.LIST, 'tickDefinitions')
         )
       );
       unsubs.push(
         onSnapshot(
-          collection(db, 'subscriptionPlans'),
+          query(collection(db, 'subscriptionPlans'), limit(20)),
           (snap) => setAdminDbPlans(snap.docs.map((d) => d.data() as SubscriptionPlan)),
           (err) => handleListenerError(err, OperationType.LIST, 'subscriptionPlans')
         )
@@ -1528,12 +1559,19 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (isSuperAdmin) {
         unsubs.push(
           onSnapshot(
-            collection(db, 'cloudStorageProviders'),
+            query(collection(db, 'cloudStorageProviders'), limit(30)),
             (snap) => setAdminDbCloudProviders(snap.docs.map((d) => d.data() as CloudStorageProviderConfig)),
             (err) => handleListenerError(err, OperationType.LIST, 'cloudStorageProviders')
           )
         );
       }
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'serviceProviders'), limit(60)),
+          (snap) => setAdminDbServiceProviders(snap.docs.map((d) => d.data() as ServiceProviderConfig)),
+          (err) => handleListenerError(err, OperationType.LIST, 'serviceProviders')
+        )
+      );
       unsubs.push(
         onSnapshot(
           query(collection(db, 'reports'), limit(150)),
@@ -1551,7 +1589,7 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } else {
       unsubs.push(
         onSnapshot(
-          query(collection(db, 'verificationRequests'), where('userId', '==', uid)),
+          query(collection(db, 'verificationRequests'), where('userId', '==', uid), limit(40)),
           (snap) => setVerificationRequests(snap.docs.map((d) => d.data() as VerificationRequest)),
           (err) => handleListenerError(err, OperationType.LIST, 'verificationRequests')
         )
@@ -1628,7 +1666,7 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return () => {
       unsubs.forEach((fn) => fn());
     };
-  }, [authReady, user, authRevision, isAdmin, isSuperAdmin, showToast, handleListenerError]);
+  }, [isNetworkOnline, authReady, user, authRevision, isAdmin, isSuperAdmin, showToast, handleListenerError]);
 
   const refreshAdMetrics = useCallback(async () => {
     try {
@@ -1774,6 +1812,21 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
     return Array.from(map.values());
   }, [isAdmin, adminDbCloudProviders]);
+
+  const adminServiceProviders = useMemo(() => {
+    const map = new Map<string, ServiceProviderConfig>();
+    DEFAULT_SERVICE_PROVIDERS.forEach((cfg) => map.set(cfg.id, cfg));
+    if (isAdmin && adminDbServiceProviders.length > 0) {
+      adminDbServiceProviders.forEach((cfg) => {
+        const base = map.get(cfg.id);
+        map.set(cfg.id, {
+          ...base,
+          ...cfg,
+        });
+      });
+    }
+    return Array.from(map.values());
+  }, [isAdmin, adminDbServiceProviders]);
 
   const effectivePlan = useMemo(() => {
     const tierId = userPublic?.subscriptionTier || 'free';
@@ -3586,10 +3639,18 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (fullName.trim()) {
         await updateProfile(cred.user, { displayName: fullName.trim().slice(0, 80) });
       }
+      const actionSettings =
+        typeof window !== 'undefined'
+          ? { url: window.location.origin, handleCodeInApp: false }
+          : undefined;
       try {
-        await sendEmailVerification(cred.user);
+        await sendEmailVerification(cred.user, actionSettings);
       } catch {
-        // user can click resend in modal
+        try {
+          await sendEmailVerification(cred.user);
+        } catch {
+          // user can click resend in modal
+        }
       }
       showToast('Account created! Check your inbox to verify your email.');
     },
@@ -3598,7 +3659,20 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const sendPasswordReset = useCallback(
     async (email: string) => {
-      await sendPasswordResetEmail(auth, email.trim());
+      const actionSettings =
+        typeof window !== 'undefined'
+          ? { url: window.location.origin, handleCodeInApp: false }
+          : undefined;
+      try {
+        await sendPasswordResetEmail(auth, email.trim(), actionSettings);
+      } catch (err) {
+        const code = (err as { code?: string })?.code || '';
+        if (code === 'auth/unauthorized-continue-uri' || code === 'auth/invalid-continue-uri') {
+          await sendPasswordResetEmail(auth, email.trim());
+        } else {
+          throw err;
+        }
+      }
       showToast('Password reset link sent to your email.');
     },
     [showToast]
@@ -3606,7 +3680,20 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const resendVerificationEmail = useCallback(async () => {
     if (!auth.currentUser) return;
-    await sendEmailVerification(auth.currentUser);
+    const actionSettings =
+      typeof window !== 'undefined'
+        ? { url: window.location.origin, handleCodeInApp: false }
+        : undefined;
+    try {
+      await sendEmailVerification(auth.currentUser, actionSettings);
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/unauthorized-continue-uri' || code === 'auth/invalid-continue-uri') {
+        await sendEmailVerification(auth.currentUser);
+      } else {
+        throw err;
+      }
+    }
     showToast('Verification email sent! Check your inbox or spam folder.');
   }, [showToast]);
 
@@ -4191,7 +4278,7 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         city: firstAd?.city || country.states[0]?.cities[0]?.name || '',
         village: firstAd?.village || '',
         island: '',
-        preferredLanguage: country.defaultLanguage,
+        preferredLanguage: 'en',
         preferredCurrency: country.currency,
         hasStore: Boolean(storeListing),
         storeName: storeListing?.storeName || '',
@@ -4948,6 +5035,8 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setSelectedCity,
     selectedVillage,
     setSelectedVillage,
+    selectedIsland,
+    setSelectedIsland,
     radiusKm,
     setRadiusKm,
     wallet,
@@ -5050,6 +5139,8 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     allSubscriptionPlans,
     featureToggleRules,
     adminCloudStorageProviders,
+    adminServiceProviders,
+    publicServiceRouting,
     effectivePlan,
     usageQuota,
     isFeatureEnabled,

@@ -1,6 +1,13 @@
 import { createRoot } from 'react-dom/client';
+import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import './index.css';
+
+try {
+  registerSW({ immediate: true });
+} catch {
+  // Ignore SW registration failure in restricted iframe contexts
+}
 
 // Demo Key Defense: detect Google Maps SDK auth/quota failure and notify App shell
 const notifyMapsQuotaExceeded = () => {

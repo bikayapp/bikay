@@ -769,6 +769,75 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidServiceProvider(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'serviceDomain', 'providerType', 'roleMode', 'status',
+          'enabledCountries', 'directBrowserUpload', 'hasSecretConfigured', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'serviceDomain', 'providerType', 'roleMode', 'status',
+          'enabledCountries', 'bucketOrZone', 'region', 'endpointUrl', 'publicCdnUrl',
+          'accountOrProjectId', 'unsignedPreset', 'directBrowserUpload',
+          'accessKeyHint', 'hasSecretConfigured', 'notes', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id.size() >= 2 && data.id.size() <= 64 &&
+        data.id.matches('^[a-z0-9_]+$') &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+        data.serviceDomain in [
+          'media_storage', 'video_streaming', 'database_search',
+          'payments', 'auth_messaging', 'maps_geo', 'moderation_ai'
+        ] &&
+        data.providerType in ['builtin_default', 'cloud_partner', 'regional_partner'] &&
+        data.roleMode in ['primary', 'fallback', 'standby'] &&
+        data.status in ['active', 'configured', 'not_configured'] &&
+        isValidBoundedStringList(data.enabledCountries, 60, 8) &&
+        (!('bucketOrZone' in data) || (data.bucketOrZone is string && data.bucketOrZone.size() <= 128)) &&
+        (!('region' in data) || (data.region is string && data.region.size() <= 64)) &&
+        (!('endpointUrl' in data) || (data.endpointUrl is string && data.endpointUrl.size() <= 300)) &&
+        (!('publicCdnUrl' in data) || (data.publicCdnUrl is string && data.publicCdnUrl.size() <= 300)) &&
+        (!('accountOrProjectId' in data) || (data.accountOrProjectId is string && data.accountOrProjectId.size() <= 128)) &&
+        (!('unsignedPreset' in data) || (data.unsignedPreset is string && data.unsignedPreset.size() <= 128)) &&
+        data.directBrowserUpload is bool &&
+        (!('accessKeyHint' in data) || (data.accessKeyHint is string && data.accessKeyHint.size() <= 32)) &&
+        data.hasSecretConfigured is bool &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 240)) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPublicServiceRouting(data) {
+      return data.keys().hasAll([
+          'id', 'active', 'mediaPrimaryId', 'mediaFallbackId', 'videoPrimaryId',
+          'searchPrimaryId', 'mapsPrimaryId', 'paymentPrimaryId',
+          'messagingPrimaryId', 'moderationPrimaryId', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'active', 'mediaPrimaryId', 'mediaFallbackId',
+          'cloudinaryCloudName', 'cloudinaryUploadPreset',
+          'supabaseUrl', 'supabaseBucket',
+          'videoPrimaryId', 'videoFallbackId', 'searchPrimaryId',
+          'mapsPrimaryId', 'paymentPrimaryId', 'messagingPrimaryId',
+          'moderationPrimaryId', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id.size() >= 2 && data.id.size() <= 64 &&
+        data.active is bool &&
+        data.mediaPrimaryId is string && data.mediaPrimaryId.size() >= 2 && data.mediaPrimaryId.size() <= 64 &&
+        data.mediaFallbackId is string && data.mediaFallbackId.size() >= 2 && data.mediaFallbackId.size() <= 64 &&
+        (!('cloudinaryCloudName' in data) || (data.cloudinaryCloudName is string && data.cloudinaryCloudName.size() <= 80)) &&
+        (!('cloudinaryUploadPreset' in data) || (data.cloudinaryUploadPreset is string && data.cloudinaryUploadPreset.size() <= 128)) &&
+        (!('supabaseUrl' in data) || (data.supabaseUrl is string && data.supabaseUrl.size() <= 300)) &&
+        (!('supabaseBucket' in data) || (data.supabaseBucket is string && data.supabaseBucket.size() <= 128)) &&
+        data.videoPrimaryId is string && data.videoPrimaryId.size() >= 2 && data.videoPrimaryId.size() <= 64 &&
+        (!('videoFallbackId' in data) || (data.videoFallbackId is string && data.videoFallbackId.size() <= 64)) &&
+        data.searchPrimaryId is string && data.searchPrimaryId.size() >= 2 && data.searchPrimaryId.size() <= 64 &&
+        data.mapsPrimaryId is string && data.mapsPrimaryId.size() >= 2 && data.mapsPrimaryId.size() <= 64 &&
+        data.paymentPrimaryId is string && data.paymentPrimaryId.size() >= 2 && data.paymentPrimaryId.size() <= 64 &&
+        data.messagingPrimaryId is string && data.messagingPrimaryId.size() >= 2 && data.messagingPrimaryId.size() <= 64 &&
+        data.moderationPrimaryId is string && data.moderationPrimaryId.size() >= 2 && data.moderationPrimaryId.size() <= 64 &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidSiteThemeConfig(data) {
       return data.keys().hasAll([
           'id', 'templateId', 'templateName', 'brandName', 'showHeroVisual',
@@ -1613,6 +1682,28 @@ service cloud.firestore {
           )
         );
       allow delete: if isAdmin() && isValidId(transferId);
+    }
+
+    match /serviceProviders/{providerId} {
+      allow get: if isValidId(providerId) && isAdmin();
+      allow list: if isAdmin();
+      allow create, update: if isSuperAdmin() &&
+        isValidId(providerId) &&
+        isValidServiceProvider(incoming()) &&
+        incoming().id == providerId &&
+        incoming().updatedAt == request.time;
+      allow delete: if isSuperAdmin() && isValidId(providerId);
+    }
+
+    match /publicServiceRouting/{routingId} {
+      allow get: if isValidId(routingId) && (resource == null || isAdmin() || existing().active == true);
+      allow list: if isAdmin() || resource.data.active == true;
+      allow create, update: if isSuperAdmin() &&
+        isValidId(routingId) &&
+        isValidPublicServiceRouting(incoming()) &&
+        incoming().id == routingId &&
+        incoming().updatedAt == request.time;
+      allow delete: if isSuperAdmin() && isValidId(routingId);
     }
   }
 }

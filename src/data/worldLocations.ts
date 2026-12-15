@@ -9,17 +9,20 @@ export interface VillageNode {
   name: string;
   lat: number;
   lng: number;
+  isIsland?: boolean;
 }
 
 export interface CityNode {
   name: string;
   lat: number;
   lng: number;
+  isIsland?: boolean;
   villages: VillageNode[];
 }
 
 export interface StateNode {
   name: string;
+  isIsland?: boolean;
   cities: CityNode[];
 }
 
@@ -476,6 +479,10 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
               { name: 'Korangi & Landhi', lat: 24.8351, lng: 67.1419 },
               { name: 'Malir Cantt', lat: 24.9407, lng: 67.2069 },
               { name: 'Gadap Village', lat: 25.0419, lng: 67.2244 },
+              { name: 'Manora Island', lat: 24.7958, lng: 66.9746, isIsland: true },
+              { name: 'Baba & Bhit Islands', lat: 24.8195, lng: 66.9712, isIsland: true },
+              { name: 'Bundle Island (Bhandar)', lat: 24.7501, lng: 67.1255, isIsland: true },
+              { name: 'Churna Island', lat: 24.8961, lng: 66.6056, isIsland: true },
             ],
           },
           {
@@ -838,6 +845,7 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
               { name: 'Sangar Housing', lat: 25.1338, lng: 62.3397 },
               { name: 'Jiwani', lat: 25.0489, lng: 61.7458 },
               { name: 'Pasni', lat: 25.2631, lng: 63.4711 },
+              { name: 'Astola Island', lat: 25.1228, lng: 63.8481, isIsland: true },
             ],
           },
           {
@@ -1097,6 +1105,8 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
               { name: 'Andheri East', lat: 19.1136, lng: 72.8697 },
               { name: 'Powai', lat: 19.1176, lng: 72.906 },
               { name: 'Gorai Village', lat: 19.242, lng: 72.7858 },
+              { name: 'Madh Island', lat: 19.1322, lng: 72.7947, isIsland: true },
+              { name: 'Elephanta Island', lat: 18.9633, lng: 72.9315, isIsland: true },
             ],
           },
           {
@@ -1260,6 +1270,40 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
           },
         ],
       },
+      {
+        name: 'Andaman & Nicobar Islands',
+        isIsland: true,
+        cities: [
+          {
+            name: 'Port Blair',
+            lat: 11.6234,
+            lng: 92.7265,
+            isIsland: true,
+            villages: [
+              { name: 'Havelock Island (Swaraj Dweep)', lat: 11.9761, lng: 92.9876, isIsland: true },
+              { name: 'Neil Island (Shaheed Dweep)', lat: 11.8326, lng: 93.0472, isIsland: true },
+              { name: 'Little Andaman Island', lat: 10.7449, lng: 92.4954, isIsland: true },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Lakshadweep Islands',
+        isIsland: true,
+        cities: [
+          {
+            name: 'Kavaratti Island',
+            lat: 10.5669,
+            lng: 72.642,
+            isIsland: true,
+            villages: [
+              { name: 'Kavaratti Island', lat: 10.5669, lng: 72.642, isIsland: true },
+              { name: 'Agatti Island', lat: 10.8562, lng: 72.1942, isIsland: true },
+              { name: 'Minicoy Island', lat: 8.2833, lng: 73.05, isIsland: true },
+            ],
+          },
+        ],
+      },
     ],
   },
   {
@@ -1355,6 +1399,8 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
               { name: 'Al Barsha', lat: 25.1112, lng: 55.2016 },
               { name: 'Deira', lat: 25.2712, lng: 55.3292 },
               { name: 'Hatta Village', lat: 24.8019, lng: 56.1264 },
+              { name: 'Palm Jumeirah Island', lat: 25.1124, lng: 55.139, isIsland: true },
+              { name: 'Bluewaters Island', lat: 25.0793, lng: 55.1225, isIsland: true },
             ],
           },
         ],
@@ -1367,8 +1413,9 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             lat: 24.4539,
             lng: 54.3773,
             villages: [
-              { name: 'Al Reem Island', lat: 24.4988, lng: 54.4052 },
-              { name: 'Yas Island', lat: 24.4979, lng: 54.6054 },
+              { name: 'Al Reem Island', lat: 24.4988, lng: 54.4052, isIsland: true },
+              { name: 'Yas Island', lat: 24.4979, lng: 54.6054, isIsland: true },
+              { name: 'Saadiyat Island', lat: 24.5446, lng: 54.4426, isIsland: true },
               { name: 'Khalifa City', lat: 24.4201, lng: 54.5764 },
             ],
           },
@@ -1467,6 +1514,8 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             villages: [
               { name: 'Kolatoli', lat: 21.4158, lng: 91.9841 },
               { name: 'Ramu Village', lat: 21.4306, lng: 92.1044 },
+              { name: 'Saint Martin’s Island', lat: 20.6272, lng: 92.3231, isIsland: true },
+              { name: 'Maheshkhali Island', lat: 21.55, lng: 91.95, isIsland: true },
             ],
           },
         ],
@@ -1531,6 +1580,8 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
               { name: 'Greenwich Village', lat: 40.7336, lng: -74.0027 },
               { name: 'Williamsburg', lat: 40.7081, lng: -73.9571 },
               { name: 'Astoria', lat: 40.7644, lng: -73.9235 },
+              { name: 'Manhattan Island', lat: 40.7831, lng: -73.9712, isIsland: true },
+              { name: 'Staten Island', lat: 40.5795, lng: -74.1502, isIsland: true },
             ],
           },
           {
@@ -1577,6 +1628,33 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             villages: [
               { name: 'Coconut Grove', lat: 25.7271, lng: -80.2414 },
               { name: 'Coral Gables', lat: 25.7215, lng: -80.2684 },
+              { name: 'Key West Island', lat: 24.5551, lng: -81.78, isIsland: true },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Hawaii',
+        isIsland: true,
+        cities: [
+          {
+            name: 'Honolulu (Oahu Island)',
+            lat: 21.3069,
+            lng: -157.8583,
+            isIsland: true,
+            villages: [
+              { name: 'Waikiki (Oahu Island)', lat: 21.2793, lng: -157.8292, isIsland: true },
+              { name: 'Kailua', lat: 21.4022, lng: -157.7394, isIsland: true },
+            ],
+          },
+          {
+            name: 'Maui Island',
+            lat: 20.7984,
+            lng: -156.3319,
+            isIsland: true,
+            villages: [
+              { name: 'Kahului', lat: 20.8893, lng: -156.4729, isIsland: true },
+              { name: 'Lahaina', lat: 20.8783, lng: -156.6825, isIsland: true },
             ],
           },
         ],
@@ -1622,6 +1700,16 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
               { name: 'Edgbaston', lat: 52.467, lng: -1.9195 },
             ],
           },
+          {
+            name: 'Isle of Wight',
+            lat: 50.6938,
+            lng: -1.3047,
+            isIsland: true,
+            villages: [
+              { name: 'Newport (Isle of Wight)', lat: 50.7003, lng: -1.2925, isIsland: true },
+              { name: 'Cowes Island Port', lat: 50.7616, lng: -1.3007, isIsland: true },
+            ],
+          },
         ],
       },
       {
@@ -1643,6 +1731,16 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             villages: [
               { name: 'West End', lat: 55.8756, lng: -4.2923 },
               { name: 'Shawlands', lat: 55.8306, lng: -4.2839 },
+            ],
+          },
+          {
+            name: 'Isle of Skye',
+            lat: 57.4125,
+            lng: -6.196,
+            isIsland: true,
+            villages: [
+              { name: 'Portree (Isle of Skye)', lat: 57.4125, lng: -6.196, isIsland: true },
+              { name: 'Stornoway (Isle of Lewis)', lat: 58.2094, lng: -6.3849, isIsland: true },
             ],
           },
         ],
@@ -1983,14 +2081,18 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
       },
       {
         name: 'Bali',
+        isIsland: true,
         cities: [
           {
             name: 'Denpasar',
             lat: -8.6705,
             lng: 115.2126,
+            isIsland: true,
             villages: [
-              { name: 'Ubud Village', lat: -8.5069, lng: 115.2625 },
-              { name: 'Canggu', lat: -8.6478, lng: 115.1385 },
+              { name: 'Ubud Village', lat: -8.5069, lng: 115.2625, isIsland: true },
+              { name: 'Canggu', lat: -8.6478, lng: 115.1385, isIsland: true },
+              { name: 'Nusa Penida Island', lat: -8.7278, lng: 115.5444, isIsland: true },
+              { name: 'Gili Trawangan Island', lat: -8.3483, lng: 116.0384, isIsland: true },
             ],
           },
         ],
@@ -2035,14 +2137,17 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
       },
       {
         name: 'Penang',
+        isIsland: true,
         cities: [
           {
-            name: 'George Town',
+            name: 'George Town (Penang Island)',
             lat: 5.4141,
             lng: 100.3288,
+            isIsland: true,
             villages: [
-              { name: 'Batu Ferringhi', lat: 5.4737, lng: 100.2454 },
-              { name: 'Balik Pulau', lat: 5.3514, lng: 100.2367 },
+              { name: 'Batu Ferringhi', lat: 5.4737, lng: 100.2454, isIsland: true },
+              { name: 'Balik Pulau', lat: 5.3514, lng: 100.2367, isIsland: true },
+              { name: 'Langkawi Island', lat: 6.35, lng: 99.8, isIsland: true },
             ],
           },
         ],
@@ -2059,15 +2164,19 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
     states: [
       {
         name: 'Central Region',
+        isIsland: true,
         cities: [
           {
             name: 'Singapore',
             lat: 1.3521,
             lng: 103.8198,
+            isIsland: true,
             villages: [
               { name: 'Tiong Bahru', lat: 1.2862, lng: 103.8273 },
               { name: 'Kampong Glam', lat: 1.3022, lng: 103.8596 },
               { name: 'Holland Village', lat: 1.3119, lng: 103.7962 },
+              { name: 'Sentosa Island', lat: 1.2494, lng: 103.8303, isIsland: true },
+              { name: 'Pulau Ubin Island', lat: 1.4126, lng: 103.9577, isIsland: true },
             ],
           },
         ],
@@ -2093,6 +2202,7 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
               { name: 'Shimokitazawa', lat: 35.6616, lng: 139.6682 },
               { name: 'Daikanyama', lat: 35.6481, lng: 139.7032 },
               { name: 'Okutama Village', lat: 35.8092, lng: 139.0956 },
+              { name: 'Odaiba Island', lat: 35.6272, lng: 139.7764, isIsland: true },
             ],
           },
         ],
@@ -2107,6 +2217,22 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             villages: [
               { name: 'Namba', lat: 34.6659, lng: 135.5013 },
               { name: 'Nakazakicho', lat: 34.7069, lng: 135.5048 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Okinawa Islands',
+        isIsland: true,
+        cities: [
+          {
+            name: 'Naha (Okinawa Island)',
+            lat: 26.2124,
+            lng: 127.6809,
+            isIsland: true,
+            villages: [
+              { name: 'Okinawa Island', lat: 26.3344, lng: 127.8056, isIsland: true },
+              { name: 'Ishigaki Island', lat: 24.3407, lng: 124.1556, isIsland: true },
             ],
           },
         ],
@@ -2367,14 +2493,35 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
       },
       {
         name: 'Central Visayas',
+        isIsland: true,
         cities: [
           {
             name: 'Cebu City',
             lat: 10.3157,
             lng: 123.8854,
+            isIsland: true,
             villages: [
               { name: 'Lahug', lat: 10.3304, lng: 123.8981 },
               { name: 'Banilad', lat: 10.3401, lng: 123.9114 },
+              { name: 'Mactan Island', lat: 10.2994, lng: 123.9639, isIsland: true },
+              { name: 'Bantayan Island', lat: 11.167, lng: 123.7204, isIsland: true },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Palawan & Visayas Islands',
+        isIsland: true,
+        cities: [
+          {
+            name: 'Boracay & Palawan',
+            lat: 11.9674,
+            lng: 121.9248,
+            isIsland: true,
+            villages: [
+              { name: 'Boracay Island', lat: 11.9674, lng: 121.9248, isIsland: true },
+              { name: 'El Nido (Palawan Island)', lat: 11.1956, lng: 119.4075, isIsland: true },
+              { name: 'Siargao Island', lat: 9.8482, lng: 126.0458, isIsland: true },
             ],
           },
         ],
@@ -2569,6 +2716,49 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
       },
     ],
   },
+  {
+    code: 'MV',
+    name: 'Maldives',
+    currency: 'USD',
+    defaultLanguage: 'en',
+    lat: 4.1755,
+    lng: 73.5093,
+    states: [
+      {
+        name: 'Kaafu Atoll (Malé)',
+        isIsland: true,
+        cities: [
+          {
+            name: 'Malé Island',
+            lat: 4.1755,
+            lng: 73.5093,
+            isIsland: true,
+            villages: [
+              { name: 'Malé Island', lat: 4.1755, lng: 73.5093, isIsland: true },
+              { name: 'Hulhumalé Island', lat: 4.2137, lng: 73.5403, isIsland: true },
+              { name: 'Maafushi Island', lat: 3.9422, lng: 73.4908, isIsland: true },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Addu Atoll',
+        isIsland: true,
+        cities: [
+          {
+            name: 'Addu City (Gan Island)',
+            lat: -0.6929,
+            lng: 73.1558,
+            isIsland: true,
+            villages: [
+              { name: 'Gan Island', lat: -0.6929, lng: 73.1558, isIsland: true },
+              { name: 'Hithadhoo Island', lat: -0.6061, lng: 73.0894, isIsland: true },
+            ],
+          },
+        ],
+      },
+    ],
+  },
 ];
 
 /**
@@ -2617,9 +2807,15 @@ const DEFAULT_LANGUAGE_BY_COUNTRY: Record<string, LanguageCode> = {
   VN: 'vi', TH: 'th', NL: 'nl', PL: 'pl', UA: 'uk', KE: 'sw', TZ: 'sw',
 };
 
+const ISLAND_NATION_CODES = new Set([
+  'AG','BS','BH','BB','BN','CV','KM','CU','CY','DM','DO','FJ','GD','HT','IS','ID','IE',
+  'JM','JP','KI','MG','MV','MT','MH','MU','FM','NR','NZ','PW','PG','PH','KN','LC','VC',
+  'WS','ST','SC','SG','SB','LK','TW','TL','TO','TT','TV','GB','VU',
+]);
+
 /**
  * Resolves any ISO country code into a complete WorldCountry object with clean
- * regional fallback when not explicitly listed above.
+ * regional + island fallback when not explicitly listed above.
  */
 export function getWorldCountry(code: string): WorldCountry {
   const upper = (code || 'US').toUpperCase();
@@ -2629,6 +2825,7 @@ export function getWorldCountry(code: string): WorldCountry {
   const displayName = regionFormatter?.of(upper) || upper;
   const currency = DEFAULT_CURRENCY_BY_COUNTRY[upper] || 'USD';
   const defaultLanguage = DEFAULT_LANGUAGE_BY_COUNTRY[upper] || 'en';
+  const isIslandCountry = ISLAND_NATION_CODES.has(upper);
 
   return {
     code: upper,
@@ -2639,28 +2836,35 @@ export function getWorldCountry(code: string): WorldCountry {
     lng: 0,
     states: [
       {
-        name: 'Capital Region',
+        name: isIslandCountry ? `${displayName} Main Island` : 'Capital Region',
+        isIsland: isIslandCountry,
         cities: [
           {
             name: `${displayName} Central`,
             lat: 20,
             lng: 0,
+            isIsland: isIslandCountry,
             villages: [
-              { name: 'City Center', lat: 20.01, lng: 0.01 },
+              { name: 'City Center', lat: 20.01, lng: 0.01, isIsland: isIslandCountry },
               { name: 'Suburb District', lat: 20.05, lng: 0.02 },
-              { name: 'Township Area', lat: 19.96, lng: -0.02 },
+              { name: 'Township & Village Area', lat: 19.96, lng: -0.02 },
             ],
           },
         ],
       },
       {
-        name: 'Regional Province',
+        name: 'Islands & Coastal Districts',
+        isIsland: true,
         cities: [
           {
-            name: 'Regional Hub',
+            name: `${displayName} Coastal & Islands`,
             lat: 20.4,
             lng: 0.1,
-            villages: [{ name: 'Main Town', lat: 20.41, lng: 0.11 }],
+            isIsland: true,
+            villages: [
+              { name: `${displayName} Harbor Island`, lat: 20.41, lng: 0.11, isIsland: true },
+              { name: 'Main Coastal Village', lat: 20.38, lng: 0.09 },
+            ],
           },
         ],
       },
@@ -2683,6 +2887,7 @@ const TIMEZONE_TO_COUNTRY: Record<string, string> = {
   'Asia/Singapore': 'SG',
   'Asia/Seoul': 'KR',
   'Asia/Shanghai': 'CN',
+  'Asia/Taipei': 'TW',
   'Asia/Karachi': 'PK',
   'Asia/Dhaka': 'BD',
   'Asia/Jakarta': 'ID',
@@ -2699,10 +2904,20 @@ const TIMEZONE_TO_COUNTRY: Record<string, string> = {
   'Asia/Kuwait': 'KW',
   'Asia/Muscat': 'OM',
   'Asia/Bahrain': 'BH',
+  'Asia/Nicosia': 'CY',
+  'Asia/Baku': 'AZ',
+  'Asia/Almaty': 'KZ',
+  'Asia/Tashkent': 'UZ',
+  'Indian/Maldives': 'MV',
+  'Indian/Mauritius': 'MU',
   'Africa/Cairo': 'EG',
   'Africa/Lagos': 'NG',
   'Africa/Johannesburg': 'ZA',
+  'Africa/Nairobi': 'KE',
+  'Africa/Accra': 'GH',
+  'Africa/Casablanca': 'MA',
   'Europe/London': 'GB',
+  'Europe/Dublin': 'IE',
   'Europe/Berlin': 'DE',
   'Europe/Paris': 'FR',
   'Europe/Madrid': 'ES',
@@ -2714,18 +2929,46 @@ const TIMEZONE_TO_COUNTRY: Record<string, string> = {
   'Europe/Moscow': 'RU',
   'Europe/Kyiv': 'UA',
   'Europe/Kiev': 'UA',
+  'Europe/Malta': 'MT',
+  'Atlantic/Reykjavik': 'IS',
   'America/New_York': 'US',
   'America/Chicago': 'US',
   'America/Denver': 'US',
   'America/Los_Angeles': 'US',
+  'Pacific/Honolulu': 'US',
   'America/Toronto': 'CA',
   'America/Vancouver': 'CA',
   'America/Sao_Paulo': 'BR',
   'America/Mexico_City': 'MX',
+  'America/Jamaica': 'JM',
+  'America/Bogota': 'CO',
+  'America/Lima': 'PE',
+  'America/Santiago': 'CL',
   'America/Argentina/Buenos_Aires': 'AR',
   'Australia/Sydney': 'AU',
   'Australia/Melbourne': 'AU',
   'Pacific/Auckland': 'NZ',
+  'Pacific/Fiji': 'FJ',
+};
+
+const TIMEZONE_LOCAL_HINTS: Record<
+  string,
+  { stateName?: string; cityName?: string; villageName?: string; islandName?: string }
+> = {
+  'Asia/Karachi': { stateName: 'Sindh', cityName: 'Karachi', villageName: 'Clifton Block 5' },
+  'Asia/Makassar': { stateName: 'Bali', cityName: 'Denpasar', villageName: 'Ubud Village', islandName: 'Bali' },
+  'Pacific/Honolulu': {
+    stateName: 'Hawaii',
+    cityName: 'Honolulu (Oahu Island)',
+    villageName: 'Waikiki (Oahu Island)',
+    islandName: 'Honolulu (Oahu Island)',
+  },
+  'Indian/Maldives': {
+    stateName: 'Kaafu Atoll (Malé)',
+    cityName: 'Malé Island',
+    villageName: 'Malé Island',
+    islandName: 'Malé Island',
+  },
 };
 
 export interface AutoDetectedLocation {
@@ -2734,6 +2977,7 @@ export interface AutoDetectedLocation {
   stateName: string;
   cityName: string;
   villageName: string;
+  islandName?: string;
   lat: number;
   lng: number;
   method: 'gps' | 'timezone_locale';
@@ -2749,8 +2993,19 @@ function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): nu
   return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+function detectIslandLabel(
+  state: StateNode,
+  city: CityNode,
+  village: VillageNode
+): string {
+  if (village.isIsland || /\bisland\b|\batoll\b/i.test(village.name)) return village.name;
+  if (city.isIsland || /\bisland\b|\batoll\b/i.test(city.name)) return city.name;
+  if (state.isIsland || /\bisland\b|\batoll\b/i.test(state.name)) return state.name;
+  return '';
+}
+
 /**
- * Automatically detects the user's country, state/province, city, and village
+ * Automatically detects the user's country, state/province, city, village, and island
  * from GPS coordinates (if supplied) or browser timezone + locale.
  */
 export function autoDetectLocationFromSignals(coords?: {
@@ -2767,6 +3022,14 @@ export function autoDetectLocationFromSignals(coords?: {
     for (const country of FEATURED_WORLD_COUNTRIES) {
       for (const state of country.states) {
         for (const city of state.cities) {
+          const cityDist = haversineKm(coords.lat, coords.lng, city.lat, city.lng);
+          if (cityDist < minDist && city.villages.length > 0) {
+            minDist = cityDist;
+            bestCountry = country;
+            bestState = state;
+            bestCity = city;
+            bestVillage = city.villages[0];
+          }
           for (const village of city.villages) {
             const d = haversineKm(coords.lat, coords.lng, village.lat, village.lng);
             if (d < minDist) {
@@ -2781,12 +3044,14 @@ export function autoDetectLocationFromSignals(coords?: {
       }
     }
 
+    const islandName = detectIslandLabel(bestState, bestCity, bestVillage);
     return {
       countryCode: bestCountry.code,
       countryName: bestCountry.name,
       stateName: bestState.name,
       cityName: bestCity.name,
       villageName: bestVillage.name,
+      islandName,
       lat: coords.lat,
       lng: coords.lng,
       method: 'gps',
@@ -2794,8 +3059,9 @@ export function autoDetectLocationFromSignals(coords?: {
   }
 
   let detectedCode = 'US';
+  let tz = '';
   try {
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
     if (tz && TIMEZONE_TO_COUNTRY[tz]) {
       detectedCode = TIMEZONE_TO_COUNTRY[tz];
     } else if (typeof navigator !== 'undefined' && navigator.language.includes('-')) {
@@ -2809,9 +3075,11 @@ export function autoDetectLocationFromSignals(coords?: {
   }
 
   const country = getWorldCountry(detectedCode);
-  const state = country.states[0];
-  const city = state.cities[0];
-  const village = city.villages[0];
+  const hint = tz ? TIMEZONE_LOCAL_HINTS[tz] : undefined;
+  const state = (hint?.stateName && country.states.find((s) => s.name === hint.stateName)) || country.states[0];
+  const city = (hint?.cityName && state.cities.find((c) => c.name === hint.cityName)) || state.cities[0];
+  const village = (hint?.villageName && city.villages.find((v) => v.name === hint.villageName)) || city.villages[0];
+  const islandName = hint?.islandName || detectIslandLabel(state, city, village);
 
   return {
     countryCode: country.code,
@@ -2819,10 +3087,45 @@ export function autoDetectLocationFromSignals(coords?: {
     stateName: state.name,
     cityName: city.name,
     villageName: village.name,
+    islandName,
     lat: village.lat,
     lng: village.lng,
     method: 'timezone_locale',
   };
+}
+
+export interface IslandOption {
+  name: string;
+  stateName: string;
+  cityName: string;
+  lat: number;
+  lng: number;
+}
+
+/**
+ * Returns all known Islands for a given country (optionally scoped to a state/province).
+ */
+export function getCountryIslands(countryCode: string, stateName?: string): IslandOption[] {
+  const country = getWorldCountry(countryCode);
+  const seen = new Set<string>();
+  const list: IslandOption[] = [];
+
+  for (const st of country.states) {
+    if (stateName && stateName !== 'ALL' && st.name !== stateName) continue;
+    for (const ct of st.cities) {
+      if (ct.isIsland && !seen.has(ct.name)) {
+        seen.add(ct.name);
+        list.push({ name: ct.name, stateName: st.name, cityName: ct.name, lat: ct.lat, lng: ct.lng });
+      }
+      for (const v of ct.villages) {
+        if ((v.isIsland || /\bisland\b|\batoll\b/i.test(v.name)) && !seen.has(v.name)) {
+          seen.add(v.name);
+          list.push({ name: v.name, stateName: st.name, cityName: ct.name, lat: v.lat, lng: v.lng });
+        }
+      }
+    }
+  }
+  return list;
 }
 
 export interface LocationQuickMatch {
@@ -2831,6 +3134,8 @@ export interface LocationQuickMatch {
   stateName: string;
   cityName: string;
   villageName: string;
+  islandName?: string;
+  isIsland?: boolean;
   lat: number;
   lng: number;
   displayLabel: string;
@@ -2838,7 +3143,7 @@ export interface LocationQuickMatch {
 
 /**
  * Unified instant location search across Countries, Provinces/States, Cities/Villages,
- * and Nearest Areas/Localities. Prioritizes the active country first.
+ * Islands, and Nearest Areas/Localities. Prioritizes the active country first.
  */
 export function searchGlobalLocationHierarchy(
   query: string,
@@ -2854,10 +3159,12 @@ export function searchGlobalLocationHierarchy(
   for (const country of ALL_WORLD_COUNTRIES) {
     const isPrio = country.code === prio;
     const countryBonus = isPrio ? 50 : 0;
+    const isIslandNation = ISLAND_NATION_CODES.has(country.code);
 
     if (
       country.name.toLowerCase().includes(needle) ||
-      country.code.toLowerCase() === needle
+      country.code.toLowerCase() === needle ||
+      (needle === 'island' && isIslandNation)
     ) {
       const st = country.states[0];
       const ct = st?.cities[0];
@@ -2869,24 +3176,29 @@ export function searchGlobalLocationHierarchy(
           stateName: 'ALL',
           cityName: 'ALL',
           villageName: 'ALL',
+          islandName: isIslandNation ? country.name : undefined,
+          isIsland: isIslandNation,
           lat: ct?.lat ?? country.lat,
           lng: ct?.lng ?? country.lng,
-          displayLabel: `${country.name} (${country.code}) · Whole Country`,
+          displayLabel: `${country.name} (${country.code}) · ${isIslandNation ? 'Island Nation' : 'Whole Country'}`,
         },
       });
     }
 
     for (const st of country.states) {
+      const stateIsIsland = Boolean(st.isIsland || /\bisland\b|\batoll\b/i.test(st.name));
       if (st.name.toLowerCase().includes(needle)) {
         const ct = st.cities[0];
         matches.push({
-          score: 85 + countryBonus,
+          score: 85 + countryBonus + (stateIsIsland ? 8 : 0),
           item: {
             countryCode: country.code,
             countryName: country.name,
             stateName: st.name,
             cityName: 'ALL',
             villageName: 'ALL',
+            islandName: stateIsIsland ? st.name : undefined,
+            isIsland: stateIsIsland,
             lat: ct?.lat ?? country.lat,
             lng: ct?.lng ?? country.lng,
             displayLabel: `${st.name}, ${country.name}`,
@@ -2895,35 +3207,41 @@ export function searchGlobalLocationHierarchy(
       }
 
       for (const ct of st.cities) {
+        const cityIsIsland = Boolean(ct.isIsland || /\bisland\b|\batoll\b/i.test(ct.name));
         if (ct.name.toLowerCase().includes(needle)) {
           matches.push({
-            score: 100 + countryBonus + (ct.name.toLowerCase().startsWith(needle) ? 15 : 0),
+            score: 100 + countryBonus + (ct.name.toLowerCase().startsWith(needle) ? 15 : 0) + (cityIsIsland ? 6 : 0),
             item: {
               countryCode: country.code,
               countryName: country.name,
               stateName: st.name,
               cityName: ct.name,
               villageName: 'ALL',
+              islandName: cityIsIsland ? ct.name : undefined,
+              isIsland: cityIsIsland,
               lat: ct.lat,
               lng: ct.lng,
-              displayLabel: `${ct.name}, ${st.name} (${country.code})`,
+              displayLabel: `${ct.name}${cityIsIsland ? ' (Island)' : ''}, ${st.name} (${country.code})`,
             },
           });
         }
 
         for (const v of ct.villages) {
+          const vIsIsland = Boolean(v.isIsland || /\bisland\b|\batoll\b/i.test(v.name));
           if (v.name.toLowerCase().includes(needle)) {
             matches.push({
-              score: 110 + countryBonus + (v.name.toLowerCase().startsWith(needle) ? 15 : 0),
+              score: 110 + countryBonus + (v.name.toLowerCase().startsWith(needle) ? 15 : 0) + (vIsIsland ? 8 : 0),
               item: {
                 countryCode: country.code,
                 countryName: country.name,
                 stateName: st.name,
                 cityName: ct.name,
                 villageName: v.name,
+                islandName: vIsIsland ? v.name : undefined,
+                isIsland: vIsIsland,
                 lat: v.lat,
                 lng: v.lng,
-                displayLabel: `${v.name} · ${ct.name}, ${st.name}`,
+                displayLabel: `${v.name}${vIsIsland ? ' (Island)' : ''} · ${ct.name}, ${st.name}`,
               },
             });
           }

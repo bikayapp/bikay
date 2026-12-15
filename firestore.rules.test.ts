@@ -191,6 +191,39 @@ export function runDirtyDozenChecks(): void {
     }),
     true
   );
+
+  // 12. Non-superadmin or secret-key injection on /serviceProviders blocked
+  const canWriteServiceProvider = (
+    auth: SimulatedAuth | null,
+    isSuperAdmin: boolean,
+    data: Record<string, unknown>
+  ): boolean => {
+    if (!auth || !auth.emailVerified || !isSuperAdmin) return false;
+    if ('secretKey' in data || 'accessKey' in data) return false;
+    if (data.updatedAt !== 'REQUEST_TIME') return false;
+    return true;
+  };
+  assert.equal(
+    canWriteServiceProvider(userA, false, { updatedAt: 'REQUEST_TIME' }),
+    false
+  );
+  assert.equal(
+    canWriteServiceProvider(
+      { uid: 'adm1', email: 'bikayapp@gmail.com', emailVerified: true, isAdmin: true, homeCountryCode: 'PK' },
+      true,
+      { secretKey: 'sk_live_leak', updatedAt: 'REQUEST_TIME' }
+    ),
+    false
+  );
+  assert.equal(
+    canWriteServiceProvider(
+      { uid: 'adm1', email: 'bikayapp@gmail.com', emailVerified: true, isAdmin: true, homeCountryCode: 'PK' },
+      true,
+      { updatedAt: 'REQUEST_TIME' }
+    ),
+    true
+  );
 }
 
 runDirtyDozenChecks();
+

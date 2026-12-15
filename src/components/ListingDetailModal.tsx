@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -7,6 +7,8 @@ import {
   Building2,
   Calendar,
   Car,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Copy,
   CreditCard,
@@ -140,6 +142,23 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
   const [chatBusy, setChatBusy] = useState(false);
   const [selectedVariant, setSelectedVariant] = useState<string>(listing.variants?.[0] || '');
   const [sellerProfile, setSellerProfile] = useState<UserPublic | null>(null);
+  const [activeSectionTab, setActiveSectionTab] = useState<
+    'details' | 'description' | 'posted_by' | 'related'
+  >('details');
+
+  const detailsRef = useRef<HTMLDivElement | null>(null);
+  const descriptionRef = useRef<HTMLDivElement | null>(null);
+  const postedByRef = useRef<HTMLDivElement | null>(null);
+  const relatedRef = useRef<HTMLDivElement | null>(null);
+  const actionsPanelRef = useRef<HTMLDivElement | null>(null);
+
+  const scrollToSection = (
+    tab: 'details' | 'description' | 'posted_by' | 'related',
+    ref: React.RefObject<HTMLDivElement | null>
+  ) => {
+    setActiveSectionTab(tab);
+    ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   useEffect(() => {
     if (!codEnabled && paymentMethod === 'cod_verified') {
@@ -166,6 +185,7 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
     setActiveImageIndex(0);
     setShowCheckout(false);
     setShowMakeOffer(false);
+    setActiveSectionTab('details');
     setSelectedVariant(listing.variants?.[0] || '');
     setPaymentMethod(
       (listing.codAvailable || listing.listingMode === 'store_product') && codEnabled
@@ -476,12 +496,12 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
       className="mx-auto max-w-7xl px-4 pb-24 pt-4 sm:px-6 lg:px-8 space-y-6"
     >
       {/* Full-Page Top Breadcrumb & Action Bar */}
-      <div className="bk-surface sticky top-16 z-20 flex flex-wrap items-center justify-between gap-3 border border-slate-200 dark:border-slate-800 backdrop-blur-md px-4 py-3 shadow-sm">
+      <div className="bk-surface sm:sticky sm:top-16 z-20 flex flex-wrap items-center justify-between gap-2.5 border border-slate-200 dark:border-slate-800 backdrop-blur-md px-3.5 py-2.5 sm:px-4 sm:py-3 shadow-sm">
         <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
             onClick={onClose}
-            className="bk-btn-primary inline-flex h-10 items-center gap-1.5 px-3.5 text-xs font-semibold cursor-pointer shrink-0"
+            className="bk-btn-primary inline-flex min-h-[40px] items-center gap-1.5 px-3.5 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
           >
             <ArrowLeft className="h-4 w-4" />
             <span>Back to Marketplace</span>
@@ -513,11 +533,11 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
           </nav>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => void handleShare()}
-            className="bk-control inline-flex items-center gap-1.5 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            className="bk-control inline-flex min-h-[40px] items-center gap-1.5 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap shrink-0"
           >
             <Share2 className="h-3.5 w-3.5" />
             Share
@@ -525,7 +545,7 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
           <button
             type="button"
             onClick={() => void toggleSaveListing(listing.id)}
-            className={`bk-control inline-flex items-center gap-1.5 border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors ${
+            className={`bk-control inline-flex min-h-[40px] items-center gap-1.5 border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
               isSaved
                 ? 'bk-active-accent'
                 : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -537,19 +557,82 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
         </div>
       </div>
 
+      {/* Quick Section Jump Tabs */}
+      <nav
+        aria-label="Listing sections"
+        className="bk-surface flex items-center gap-1.5 overflow-x-auto border border-slate-200 dark:border-slate-800 p-1.5 shadow-sm"
+      >
+        {(
+          [
+            { id: 'details', label: 'Details', ref: detailsRef },
+            { id: 'description', label: 'Description', ref: descriptionRef },
+            { id: 'posted_by', label: 'Posted By', ref: postedByRef },
+            { id: 'related', label: 'Related Ads', ref: relatedRef },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => scrollToSection(tab.id, tab.ref)}
+            className={`bk-control min-h-[40px] px-4 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+              activeSectionTab === tab.id
+                ? 'bk-btn-primary'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </nav>
+
       {/* Main 12-Column Full-Page Split */}
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
         {/* Left Content Column */}
         <div className="space-y-6 lg:col-span-7">
           {/* Primary Media Stage & Thumbnail Strip */}
           <div className="space-y-3">
-            <div className="bk-surface aspect-[16/10] sm:aspect-[4/3] overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900">
+            <div className="relative bk-surface aspect-[16/10] sm:aspect-[4/3] overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900">
               <ListingVisual
                 imageUrls={orderedImageUrls}
                 title={listing.title}
                 category={listing.category}
                 dataSaver={dataSaverMode}
               />
+
+              {listing.imageUrls && listing.imageUrls.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    aria-label="Previous photo"
+                    onClick={() =>
+                      setActiveImageIndex((prev) =>
+                        prev === 0 ? listing.imageUrls.length - 1 : prev - 1
+                      )
+                    }
+                    className="absolute left-2.5 top-1/2 -translate-y-1/2 z-10 inline-flex h-11 w-11 items-center justify-center rounded-full bg-slate-950/65 text-white backdrop-blur-sm hover:bg-slate-950/85 cursor-pointer transition-colors"
+                  >
+                    <ChevronLeft className="h-5 w-5" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Next photo"
+                    onClick={() =>
+                      setActiveImageIndex((prev) =>
+                        prev >= listing.imageUrls.length - 1 ? 0 : prev + 1
+                      )
+                    }
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 z-10 inline-flex h-11 w-11 items-center justify-center rounded-full bg-slate-950/65 text-white backdrop-blur-sm hover:bg-slate-950/85 cursor-pointer transition-colors"
+                  >
+                    <ChevronRight className="h-5 w-5" />
+                  </button>
+                </>
+              )}
+
+              {listing.imageUrls && listing.imageUrls.length > 0 && (
+                <span className="absolute bottom-3 right-3 z-10 rounded-lg bg-slate-950/75 px-2.5 py-1 font-mono-tabular text-xs font-semibold text-white backdrop-blur-sm">
+                  {activeImageIndex + 1} / {listing.imageUrls.length}
+                </span>
+              )}
             </div>
 
             {listing.imageUrls && listing.imageUrls.length > 1 && (
@@ -595,7 +678,10 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
           </div>
 
           {/* Core Headline, Mode Badges & Full Description */}
-          <div className="bk-surface border border-slate-200 dark:border-slate-800 p-6 space-y-5">
+          <div
+            ref={detailsRef}
+            className="scroll-mt-24 bk-surface border border-slate-200 dark:border-slate-800 p-6 space-y-5"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
               <span className="inline-flex items-center gap-1.5 font-mono-tabular">
                 <Eye className="h-3.5 w-3.5" />
@@ -766,9 +852,12 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
               )}
             </div>
 
-            <div className="border-t border-slate-100 dark:border-slate-800 pt-4 space-y-2.5">
+            <div
+              ref={descriptionRef}
+              className="scroll-mt-24 border-t border-slate-100 dark:border-slate-800 pt-4 space-y-3"
+            >
               <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
-                Full Description
+                Description
               </h2>
               <p className="whitespace-pre-line text-sm leading-relaxed text-slate-600 dark:text-slate-300">
                 {listing.description}
@@ -783,6 +872,39 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
                   Tags: {listing.seoKeywords.join(' · ')}
                 </p>
               )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 dark:border-slate-800 pt-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(listing.id);
+                    showToast('Ad ID copied');
+                  }}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 font-mono-tabular text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  <span>Ad ID: {listing.id}</span>
+                </button>
+
+                {abuseReportingEnabled && !isOwnListing && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openReportModal({
+                        targetType: 'listing',
+                        targetId: listing.id,
+                        targetTitle: listing.title,
+                        targetOwnerId: listing.sellerId,
+                        subtitle: `${listing.category} · ${listing.city}`,
+                      })
+                    }
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Flag className="h-3.5 w-3.5" />
+                    <span>Report This Ad</span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
@@ -883,7 +1005,10 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
         {/* Right Sticky Purchase, Location & Seller Trust Sidebar */}
         <div className="space-y-5 lg:col-span-5">
           <div className="lg:sticky lg:top-36 space-y-5">
-            <div className="bk-surface border border-slate-200 dark:border-slate-800 p-6 space-y-5 shadow-sm">
+            <div
+              ref={actionsPanelRef}
+              className="scroll-mt-24 bk-surface border border-slate-200 dark:border-slate-800 p-6 space-y-5 shadow-sm"
+            >
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-xs text-slate-500 dark:text-slate-400">Listed Price</p>
@@ -964,8 +1089,14 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
                 </div>
               </div>
 
-              <div className="border-t border-slate-200 dark:border-slate-800 pt-4 space-y-3">
-                <div className="flex items-center justify-between">
+              <div
+                ref={postedByRef}
+                className="scroll-mt-24 border-t border-slate-200 dark:border-slate-800 pt-4 space-y-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    Posted by
+                  </span>
                   <button
                     type="button"
                     onClick={() =>
@@ -976,15 +1107,33 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
                         countryCode: listing.countryCode,
                       })
                     }
-                    className="text-left group cursor-pointer"
+                    className="inline-flex min-h-[36px] items-center gap-1 text-xs font-semibold bk-primary-text hover:underline cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <span>Public Profile</span>
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onViewProfile?.({
+                        userId: listing.sellerId,
+                        displayName: listing.sellerName,
+                        verified: listing.sellerVerified,
+                        countryCode: listing.countryCode,
+                      })
+                    }
+                    className="text-left group cursor-pointer min-w-0 flex-1"
                   >
                     <p className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-white group-hover:underline">
                       {listing.listingMode === 'store_product' ? (
-                        <Store className="h-4 w-4 bk-primary-text" />
+                        <Store className="h-4 w-4 bk-primary-text shrink-0" />
                       ) : (
-                        <User className="h-4 w-4 bk-primary-text" />
+                        <User className="h-4 w-4 bk-primary-text shrink-0" />
                       )}
-                      <span>
+                      <span className="truncate">
                         {listing.storeName || listing.sellerName}
                       </span>
                       {listing.sellerUsername && (
@@ -1000,8 +1149,8 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
                       />
                       <span>
                         {listing.sellerVerified
-                          ? `${t.verifiedSeller} · View Store & Profile →`
-                          : 'Local Member · View Profile →'}
+                          ? `${t.verifiedSeller} · View Store & Ads`
+                          : 'Local Member · View Ads'}
                       </span>
                       {typeof sellerProfile?.avgResponseMinutes === 'number' && (
                         <>
@@ -1015,7 +1164,7 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
                     </div>
                   </button>
                   {sellerRatingAvg > 0 && (
-                    <div className="text-right">
+                    <div className="text-right shrink-0">
                       <span className="inline-flex items-center gap-1 font-mono-tabular text-sm font-semibold text-slate-900 dark:text-white">
                         <Star className="h-4 w-4 fill-amber-500 text-amber-500" />
                         {sellerRatingAvg.toFixed(1)}
@@ -1390,14 +1539,14 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
 
             {/* Meetup Safety Checklist */}
             <div className="bk-surface border border-slate-200 dark:border-slate-800 p-4 space-y-2">
-              <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-white">
-                <AlertTriangle className="h-3.5 w-3.5 bk-accent-text" />
-                Buyer Safety Tips
+              <p className="inline-flex items-center gap-1.5 text-sm font-bold text-slate-900 dark:text-white">
+                <AlertTriangle className="h-4 w-4 bk-accent-text shrink-0" />
+                <span>Your Safety Matters To Us!</span>
               </p>
-              <ul className="space-y-1 text-xs text-slate-600 dark:text-slate-300">
+              <ul className="space-y-1.5 text-xs text-slate-600 dark:text-slate-300">
                 <li>1. Meet in a busy, well-lit public location inside {listing.city}.</li>
                 <li>2. Inspect item specs, property papers, or vehicle VIN before handover.</li>
-                <li>3. Keep chats & payments inside protected checkout.</li>
+                <li>3. Keep chats & payments inside Bikay protected checkout — never share OTPs.</li>
               </ul>
               {supportEnabled && (
                 <button
@@ -1410,7 +1559,7 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
                       pageContext: 'listing_detail',
                     })
                   }
-                  className="pt-1 inline-flex items-center gap-1.5 text-xs font-semibold bk-primary-text hover:underline cursor-pointer"
+                  className="pt-1 inline-flex min-h-[36px] items-center gap-1.5 text-xs font-semibold bk-primary-text hover:underline cursor-pointer"
                 >
                   <LifeBuoy className="h-3.5 w-3.5" />
                   Need Order, Escrow or Safety Help?
@@ -1430,44 +1579,46 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
       </div>
 
       {/* Similar Local Ads Carousel */}
-      {similarAds.length > 0 && (
-        <div className="bk-surface border border-slate-200 dark:border-slate-800 p-6 space-y-4">
-          <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
-            Similar Ads Nearby in {listing.countryCode}
-          </h3>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            {similarAds.map((sim) => (
-              <button
-                key={sim.id}
-                type="button"
-                onClick={() => onSwitchListing?.(sim)}
-                className="bk-inset bk-hover-primary flex items-center gap-3 rounded-xl border border-slate-200 dark:border-slate-800 p-3 text-left cursor-pointer"
-              >
-                <div className="h-16 w-16 shrink-0 overflow-hidden rounded-lg bg-slate-100 dark:bg-slate-900">
-                  <ListingVisual
-                    imageUrls={sim.imageUrls}
-                    title={sim.title}
-                    category={sim.category}
-                    dataSaver={dataSaverMode}
-                  />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-xs font-semibold text-slate-900 dark:text-white">
-                    {sim.title}
-                  </p>
-                  <p className="mt-0.5 font-mono-tabular text-xs font-bold bk-primary-text">
-                    {formatCurrency(sim.price, sim.currency, currency)}
-                  </p>
-                  <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
-                    {sim.village ? `${sim.village}, ` : ''}
-                    {sim.city}
-                  </p>
-                </div>
-              </button>
-            ))}
+      <div ref={relatedRef} className="scroll-mt-24">
+        {similarAds.length > 0 && (
+          <div className="bk-surface border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+            <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+              Related Ads Nearby in {listing.countryCode}
+            </h3>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              {similarAds.map((sim) => (
+                <button
+                  key={sim.id}
+                  type="button"
+                  onClick={() => onSwitchListing?.(sim)}
+                  className="bk-inset bk-hover-primary flex items-center gap-3 rounded-xl border border-slate-200 dark:border-slate-800 p-3 text-left cursor-pointer"
+                >
+                  <div className="h-16 w-16 shrink-0 overflow-hidden rounded-lg bg-slate-100 dark:bg-slate-900">
+                    <ListingVisual
+                      imageUrls={sim.imageUrls}
+                      title={sim.title}
+                      category={sim.category}
+                      dataSaver={dataSaverMode}
+                    />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-semibold text-slate-900 dark:text-white">
+                      {sim.title}
+                    </p>
+                    <p className="mt-0.5 font-mono-tabular text-xs font-bold bk-primary-text">
+                      {formatCurrency(sim.price, sim.currency, currency)}
+                    </p>
+                    <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                      {sim.village ? `${sim.village}, ` : ''}
+                      {sim.city}
+                    </p>
+                  </div>
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
       {/* Full-Width Bottom AdSpace Zone */}
       <DynamicAdZone
@@ -1476,6 +1627,96 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
         onSelectListing={onSwitchListing}
         onOpenCreateAd={() => onPromoteListing?.(listing)}
       />
+
+      {/* Sticky Thumb-Zone Mobile Bottom CTA Bar */}
+      <div className="lg:hidden fixed bottom-0 inset-x-0 z-40 bk-bar-surface border-t border-slate-200 dark:border-slate-800 px-3 py-2 shadow-2xl backdrop-blur-md">
+        {isOwnListing ? (
+          <div className="mx-auto flex max-w-xl items-center gap-2">
+            {onPromoteListing && (selfServeAdsEnabled || isAdmin) && (
+              <button
+                type="button"
+                onClick={() => onPromoteListing(listing)}
+                className="bk-btn-accent flex flex-1 min-h-[44px] items-center justify-center gap-1.5 px-3 text-xs font-semibold cursor-pointer whitespace-nowrap"
+              >
+                <Megaphone className="h-4 w-4 shrink-0" />
+                <span>Boost / Promote</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void handleShare()}
+              className="bk-control flex flex-1 min-h-[44px] items-center justify-center gap-1.5 border border-slate-300 dark:border-slate-700 px-3 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer whitespace-nowrap"
+            >
+              <Share2 className="h-4 w-4 shrink-0" />
+              <span>Share Ad</span>
+            </button>
+          </div>
+        ) : (
+          <div className="mx-auto flex max-w-xl items-center gap-2">
+            <button
+              type="button"
+              disabled={chatBusy || !chatOffersEnabled}
+              onClick={() =>
+                void handleStartChat({
+                  initialText: `Hi ${listing.sellerName}, is "${listing.title.slice(0, 40)}" still available?`,
+                })
+              }
+              className="bk-control bk-primary-text flex flex-1 min-h-[44px] items-center justify-center gap-1.5 border border-slate-300 dark:border-slate-700 px-3 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+            >
+              {chatBusy ? (
+                <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+              ) : (
+                <MessageSquare className="h-4 w-4 shrink-0" />
+              )}
+              <span>Chat</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={chatBusy || !chatOffersEnabled}
+              onClick={() => {
+                setShowMakeOffer(true);
+                setShowCheckout(false);
+                setTimeout(() => {
+                  actionsPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }, 80);
+              }}
+              className="bk-control bk-primary-text flex flex-1 min-h-[44px] items-center justify-center gap-1.5 border border-slate-300 dark:border-slate-700 px-3 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+            >
+              <Tag className="h-4 w-4 shrink-0" />
+              <span>Offer</span>
+            </button>
+
+            {escrowEnabled && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowCheckout(true);
+                  setShowMakeOffer(false);
+                  setTimeout(() => {
+                    actionsPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                  }, 80);
+                }}
+                className="bk-btn-accent flex flex-[1.35] min-h-[44px] items-center justify-center gap-1.5 px-3 text-xs font-semibold cursor-pointer whitespace-nowrap"
+              >
+                <ShieldCheck className="h-4 w-4 shrink-0" />
+                <span>{listing.codAvailable && codEnabled ? 'Order COD' : 'Buy Safe'}</span>
+              </button>
+            )}
+
+            {listing.listingMode === 'store_product' && escrowEnabled && (
+              <button
+                type="button"
+                aria-label="Add to Store Cart"
+                onClick={() => addToCart(listing, selectedVariant || undefined, 1)}
+                className="bk-control bk-primary-text inline-flex min-h-[44px] min-w-[44px] items-center justify-center border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+              >
+                <ShoppingBag className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+        )}
+      </div>
     </article>
   );
 };

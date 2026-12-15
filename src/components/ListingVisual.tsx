@@ -39,6 +39,7 @@ interface ListingVisualProps {
   category: ListingCategory;
   className?: string;
   dataSaver?: boolean;
+  priority?: boolean;
 }
 
 const CATEGORY_ICON_MAP: Record<ListingCategory, React.ComponentType<{ className?: string }>> = {
@@ -108,24 +109,46 @@ export const ListingVisual: React.FC<ListingVisualProps> = ({
   category,
   className = '',
   dataSaver = false,
+  priority = false,
 }) => {
-  const [failed, setFailed] = useState(false);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
   const [forceLoadInSaver, setForceLoadInSaver] = useState(false);
   const candidateUrl = imageUrls?.[0] ?? '';
+  const failed = failedUrl === candidateUrl;
+  const imgLoaded = loadedUrl === candidateUrl;
   const hasValidPhoto = Boolean(candidateUrl && isSafeDisplayImageUrl(candidateUrl) && !failed);
   const showImage = hasValidPhoto && (!dataSaver || forceLoadInSaver);
   const Icon = CATEGORY_ICON_MAP[category] || Package;
 
   if (showImage) {
     return (
-      <img
-        src={candidateUrl}
-        alt={title}
-        referrerPolicy="no-referrer"
-        loading="lazy"
-        onError={() => setFailed(true)}
-        className={`h-full w-full object-cover ${className}`}
-      />
+      <div className="relative h-full w-full overflow-hidden bg-slate-100 dark:bg-slate-900">
+        {!imgLoaded && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 animate-pulse bg-gradient-to-br from-slate-200/80 via-slate-100 to-slate-200/80 dark:from-slate-800/80 dark:via-slate-900 dark:to-slate-800/80"
+          />
+        )}
+        <img
+          ref={(el) => {
+            if (el && el.complete && el.naturalWidth > 0 && loadedUrl !== candidateUrl) {
+              setLoadedUrl(candidateUrl);
+            }
+          }}
+          src={candidateUrl}
+          alt={title}
+          referrerPolicy="no-referrer"
+          loading={priority ? 'eager' : 'lazy'}
+          decoding="async"
+          fetchPriority={priority ? 'high' : 'auto'}
+          onLoad={() => setLoadedUrl(candidateUrl)}
+          onError={() => setFailedUrl(candidateUrl)}
+          className={`h-full w-full object-cover transition-opacity duration-200 ${
+            imgLoaded ? 'opacity-100' : 'opacity-0'
+          } ${className}`}
+        />
+      </div>
     );
   }
 
