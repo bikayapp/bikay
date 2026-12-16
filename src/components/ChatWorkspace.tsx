@@ -11,6 +11,7 @@ import {
   Loader2,
   MessageSquare,
   Mic,
+  MoreVertical,
   RotateCcw,
   Search,
   Send,
@@ -23,6 +24,7 @@ import {
 import {
   collection,
   doc,
+  limit,
   onSnapshot,
   orderBy,
   query,
@@ -32,7 +34,7 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { uploadMediaFile } from '../lib/imageUploader';
-import { formatCurrency } from '../data/localization';
+import { formatCurrency, formatRelativeTime } from '../data/localization';
 import { useBikay } from '../context/BikayContext';
 import { BLUEPRINT_LIMITS, type ChatMessage, type Listing } from '../types/marketplace';
 
@@ -96,6 +98,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     conversations,
     listings,
     currency,
+    language,
     openAuthModal,
     createNotification,
     openReportModal,
@@ -120,6 +123,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const [draftText, setDraftText] = useState('');
   const [offerInput, setOfferInput] = useState('');
   const [showOfferBox, setShowOfferBox] = useState(false);
+  const [showThreadMenu, setShowThreadMenu] = useState(false);
   const [hideSafetyTip, setHideSafetyTip] = useState(false);
   const [sending, setSending] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
@@ -159,6 +163,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const activeConversation = conversations.find((c) => c.id === selectedId) || null;
 
   useEffect(() => {
+    setShowThreadMenu(false);
     if (!user || !selectedId) {
       setMessages([]);
       return;
@@ -166,7 +171,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
     const q = query(
       collection(db, 'conversations', selectedId, 'messages'),
-      orderBy('createdAt', 'asc')
+      orderBy('createdAt', 'asc'),
+      limit(150)
     );
 
     const unsub = onSnapshot(
@@ -469,16 +475,33 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     );
   }
 
+  const getTimestampMs = (ts: unknown): number => {
+    if (!ts) return 0;
+    if (typeof ts === 'number') return ts;
+    if (typeof ts === 'string') return Date.parse(ts) || 0;
+    const obj = ts as { toMillis?: () => number; seconds?: number };
+    if (typeof obj.toMillis === 'function') return obj.toMillis();
+    if (typeof obj.seconds === 'number') return obj.seconds * 1000;
+    return 0;
+  };
+
   return (
-    <div className="bk-container px-4 py-6 pb-24 sm:px-6 lg:px-8">
-      <div className="mb-6 space-y-3">
-        <div>
-          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
-            Messages
-          </h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            Real-time buyer and seller threads synced across devices with anti-scam protection.
-          </p>
+    <div className="bk-container px-4 py-4 sm:py-6 pb-24 sm:px-6 lg:px-8">
+      <div className="mb-4 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-900 dark:text-white">
+              Messages
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 bk-short-hide">
+              Fast buyer &amp; seller chat with 1-tap offers and escrow protection.
+            </p>
+          </div>
+          {conversations.length > 0 && (
+            <span className="font-mono-tabular text-xs font-semibold text-slate-500 dark:text-slate-400">
+              {conversations.filter((c) => c.status !== 'closed').length} active chats
+            </span>
+          )}
         </div>
         {!chatAllowed && (
           <div className="bk-control border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 px-4 py-2.5 text-xs font-medium text-amber-900 dark:text-amber-200">
@@ -487,12 +510,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         )}
       </div>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 min-h-[540px]">
+      <div className="grid grid-cols-1 gap-6 md:grid-cols-12 min-h-[540px]">
         {/* Conversation List */}
         <aside
           className={`${
-            mobileShowingThread && activeConversation ? 'hidden lg:block' : 'block'
-          } bk-surface border border-slate-200 dark:border-slate-800 lg:col-span-4 overflow-hidden`}
+            mobileShowingThread && activeConversation ? 'hidden md:block' : 'block'
+          } bk-surface border border-slate-200 dark:border-slate-800 md:col-span-5 lg:col-span-4 overflow-hidden`}
         >
           <div className="border-b border-slate-200 dark:border-slate-800 p-3.5 space-y-2.5">
             <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
@@ -515,13 +538,13 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               </div>
             </div>
             <div className="relative">
-              <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-slate-400" />
+              <Search className="pointer-events-none absolute start-2.5 top-2.5 h-3.5 w-3.5 text-slate-400" />
               <input
                 type="search"
                 value={threadQuery}
                 onChange={(e) => setThreadQuery(e.target.value)}
                 placeholder="Search threads, item, or user..."
-                className="bk-control w-full border border-slate-200 dark:border-slate-700 bk-inset pl-8 pr-3 py-1.5 text-xs text-slate-900 dark:text-slate-100"
+                className="bk-control w-full border border-slate-200 dark:border-slate-700 bk-inset ps-8 pe-3 py-1.5 text-xs text-slate-900 dark:text-slate-100"
               />
             </div>
           </div>
@@ -532,10 +555,14 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 : 'No conversations match your filter.'}
             </div>
           ) : (
-            <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[520px] overflow-y-auto">
+            <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[580px] overflow-y-auto">
               {filteredConversations.map((c) => {
                 const active = c.id === selectedId;
-                const peerName = user.uid === c.buyerId ? c.sellerName : c.buyerName;
+                const isBuying = user.uid === c.buyerId;
+                const peerName = isBuying ? c.sellerName : c.buyerName;
+                const threadListing = listings.find((l) => l.id === c.listingId);
+                const thumbUrl = threadListing?.imageUrls?.[0];
+                const updatedMs = getTimestampMs(c.updatedAt);
                 return (
                   <button
                     key={c.id}
@@ -544,31 +571,51 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       setSelectedId(c.id);
                       setMobileShowingThread(true);
                     }}
-                    className={`w-full px-4 py-3.5 text-left transition-colors cursor-pointer ${
+                    className={`flex w-full items-start gap-3 px-4 py-3.5 text-start transition-colors cursor-pointer min-h-[72px] ${
                       active
                         ? 'bg-slate-100/90 dark:bg-slate-800/70'
                         : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-sm font-semibold text-slate-900 dark:text-white">
-                        {peerName}
-                        {c.status === 'closed' ? (
-                          <span className="ml-1.5 text-[11px] font-medium text-slate-400">
-                            · Closed
+                    {thumbUrl ? (
+                      <img
+                        src={thumbUrl}
+                        alt={c.listingTitle}
+                        referrerPolicy="no-referrer"
+                        className="h-11 w-11 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                      />
+                    ) : (
+                      <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-400 shrink-0">
+                        <ShoppingBag className="h-5 w-5" />
+                      </span>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+                          {peerName}
+                        </span>
+                        <span className="font-mono-tabular text-[11px] font-semibold bk-primary-text shrink-0">
+                          {formatCurrency(c.listingPrice, c.listingCurrency, currency)}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 flex items-center justify-between gap-2">
+                        <p className="truncate text-xs font-medium text-slate-600 dark:text-slate-300">
+                          <span className="text-[10px] font-bold uppercase tracking-wide text-slate-400 me-1">
+                            {isBuying ? 'Buy' : 'Sell'}
                           </span>
-                        ) : null}
-                      </span>
-                      <span className="font-mono-tabular text-xs font-semibold bk-primary-text">
-                        {formatCurrency(c.listingPrice, c.listingCurrency, currency)}
-                      </span>
+                          · {c.listingTitle}
+                        </p>
+                        {updatedMs > 0 && (
+                          <span className="text-[10px] text-slate-400 shrink-0">
+                            {formatRelativeTime(updatedMs, language)}
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1 truncate text-xs text-slate-500 dark:text-slate-400">
+                        {c.status === 'closed' ? 'Closed · ' : ''}
+                        {c.lastMessage}
+                      </p>
                     </div>
-                    <p className="mt-0.5 truncate text-xs font-medium text-slate-600 dark:text-slate-300">
-                      {c.listingTitle}
-                    </p>
-                    <p className="mt-1 truncate text-xs text-slate-500 dark:text-slate-400">
-                      {c.lastMessage}
-                    </p>
                   </button>
                 );
               })}
@@ -579,8 +626,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         {/* Active Thread */}
         <section
           className={`${
-            !mobileShowingThread && conversations.length > 0 ? 'hidden lg:flex' : 'flex'
-          } bk-surface flex-col border border-slate-200 dark:border-slate-800 lg:col-span-8 overflow-hidden`}
+            !mobileShowingThread && conversations.length > 0 ? 'hidden md:flex' : 'flex'
+          } bk-surface flex-col border border-slate-200 dark:border-slate-800 md:col-span-7 lg:col-span-8 overflow-hidden`}
         >
           {!activeConversation ? (
             <div className="flex flex-1 items-center justify-center p-8 text-sm text-slate-500 dark:text-slate-400">
@@ -588,22 +635,46 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             </div>
           ) : (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 px-4 sm:px-5 py-4">
-                <div className="flex items-center gap-3 min-w-0">
+              <div className="flex items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 px-4 sm:px-5 py-3.5">
+                <div className="flex items-center gap-2.5 min-w-0">
                   <button
                     type="button"
                     onClick={() => setMobileShowingThread(false)}
                     aria-label="Back to conversation threads"
-                    className="bk-control lg:hidden flex h-9 w-9 items-center justify-center border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer shrink-0"
+                    className="bk-control md:hidden flex h-10 w-10 items-center justify-center border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer shrink-0"
                   >
-                    <ArrowLeft className="h-4 w-4" />
+                    <ArrowLeft className="h-4 w-4 rtl:rotate-180" />
                   </button>
+                  {activeListingObj?.imageUrls?.[0] && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenListing?.(activeListingObj)}
+                      aria-label={`Open ${activeConversation.listingTitle}`}
+                      className="hidden sm:block shrink-0 cursor-pointer rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700"
+                    >
+                      <img
+                        src={activeListingObj.imageUrls[0]}
+                        alt={activeConversation.listingTitle}
+                        referrerPolicy="no-referrer"
+                        className="h-10 w-10 object-cover"
+                      />
+                    </button>
+                  )}
                   <div className="min-w-0">
-                    <h2 className="truncate text-sm font-semibold text-slate-900 dark:text-white">
-                      {activeConversation.listingTitle}
-                    </h2>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <h2 className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+                        {activeConversation.listingTitle}
+                      </h2>
+                      <span className="font-mono-tabular text-xs font-bold bk-primary-text shrink-0">
+                        {formatCurrency(
+                          activeConversation.listingPrice,
+                          activeConversation.listingCurrency,
+                          currency
+                        )}
+                      </span>
+                    </div>
                     <p className="truncate text-xs text-slate-500 dark:text-slate-400">
-                      Chatting with{' '}
+                      With{' '}
                       <button
                         type="button"
                         onClick={() => {
@@ -628,96 +699,131 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                  <span className="font-mono-tabular text-sm font-semibold bk-primary-text mr-1">
-                    {formatCurrency(
-                      activeConversation.listingPrice,
-                      activeConversation.listingCurrency,
-                      currency
-                    )}
-                  </span>
-                  {activeListingObj && onOpenListing && !isSellerInThread && escrowEnabled && (
+                <div className="relative flex items-center gap-1.5 shrink-0">
+                  {activeListingObj && onOpenListing && !isSellerInThread && escrowEnabled ? (
                     <button
                       type="button"
                       onClick={() => onOpenListing(activeListingObj)}
-                      className="bk-btn-accent inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                      className="bk-btn-accent inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap min-h-[40px]"
                     >
                       <ShoppingBag className="h-3.5 w-3.5" />
-                      Buy / Checkout
+                      <span>Buy Now</span>
                     </button>
+                  ) : (
+                    activeListingObj &&
+                    onOpenListing && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenListing(activeListingObj)}
+                        className="bk-control inline-flex items-center gap-1 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap min-h-[40px]"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        <span className="hidden sm:inline">View Ad</span>
+                      </button>
+                    )
                   )}
-                  {activeListingObj && onOpenListing && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenListing(activeListingObj)}
-                      className="bk-control inline-flex items-center gap-1 border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
-                    >
-                      <ExternalLink className="h-3.5 w-3.5" />
-                      View Ad
-                    </button>
-                  )}
+
                   <button
                     type="button"
-                    onClick={() => {
-                      const peerId =
-                        user.uid === activeConversation.buyerId
-                          ? activeConversation.sellerId
-                          : activeConversation.buyerId;
-                      const peerName =
-                        user.uid === activeConversation.buyerId
-                          ? activeConversation.sellerName
-                          : activeConversation.buyerName;
-                      blockSellerLocally(peerId, peerName);
-                    }}
-                    className="bk-control inline-flex items-center gap-1 border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+                    onClick={() => setShowThreadMenu((v) => !v)}
+                    aria-label="Chat options"
+                    aria-expanded={showThreadMenu}
+                    className="bk-control inline-flex h-10 w-10 items-center justify-center border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                   >
-                    <Ban className="h-3.5 w-3.5" />
-                    Block
+                    <MoreVertical className="h-4 w-4" />
                   </button>
-                  {abuseReportingEnabled && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const peerId =
-                          user.uid === activeConversation.buyerId
-                            ? activeConversation.sellerId
-                            : activeConversation.buyerId;
-                        const peerName =
-                          user.uid === activeConversation.buyerId
-                            ? activeConversation.sellerName
-                            : activeConversation.buyerName;
-                        openReportModal({
-                          targetType: 'message',
-                          targetId: activeConversation.id,
-                          targetTitle: activeConversation.listingTitle,
-                          targetOwnerId: peerId,
-                          subtitle: `Chat with ${peerName}`,
-                        });
-                      }}
-                      className="bk-control inline-flex items-center gap-1 border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer whitespace-nowrap shrink-0"
+
+                  {showThreadMenu && (
+                    <div
+                      role="menu"
+                      className="bk-surface absolute end-0 top-full z-30 mt-1.5 w-48 border border-slate-200 dark:border-slate-700 p-1.5 shadow-xl space-y-0.5"
                     >
-                      <Flag className="h-3.5 w-3.5" />
-                      Report Chat
-                    </button>
+                      {activeListingObj && onOpenListing && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setShowThreadMenu(false);
+                            onOpenListing(activeListingObj);
+                          }}
+                          className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-start text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                          <span>View Full Listing</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={sending}
+                        onClick={() => {
+                          setShowThreadMenu(false);
+                          void handleToggleThreadStatus();
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-start text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        {activeConversation.status === 'closed' ? (
+                          <>
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            <span>Reopen Chat</span>
+                          </>
+                        ) : (
+                          <>
+                            <Archive className="h-3.5 w-3.5" />
+                            <span>Mark Deal Closed</span>
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setShowThreadMenu(false);
+                          const peerId =
+                            user.uid === activeConversation.buyerId
+                              ? activeConversation.sellerId
+                              : activeConversation.buyerId;
+                          const peerName =
+                            user.uid === activeConversation.buyerId
+                              ? activeConversation.sellerName
+                              : activeConversation.buyerName;
+                          blockSellerLocally(peerId, peerName);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-start text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        <Ban className="h-3.5 w-3.5" />
+                        <span>Block User</span>
+                      </button>
+                      {abuseReportingEnabled && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setShowThreadMenu(false);
+                            const peerId =
+                              user.uid === activeConversation.buyerId
+                                ? activeConversation.sellerId
+                                : activeConversation.buyerId;
+                            const peerName =
+                              user.uid === activeConversation.buyerId
+                                ? activeConversation.sellerName
+                                : activeConversation.buyerName;
+                            openReportModal({
+                              targetType: 'message',
+                              targetId: activeConversation.id,
+                              targetTitle: activeConversation.listingTitle,
+                              targetOwnerId: peerId,
+                              subtitle: `Chat with ${peerName}`,
+                            });
+                          }}
+                          className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-start text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
+                        >
+                          <Flag className="h-3.5 w-3.5" />
+                          <span>Report Chat</span>
+                        </button>
+                      )}
+                    </div>
                   )}
-                  <button
-                    type="button"
-                    disabled={sending}
-                    onClick={() => void handleToggleThreadStatus()}
-                    className="bk-control inline-flex items-center gap-1 border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
-                  >
-                    {activeConversation.status === 'closed' ? (
-                      <>
-                        <RotateCcw className="h-3.5 w-3.5" />
-                        Reopen
-                      </>
-                    ) : (
-                      <>
-                        <Archive className="h-3.5 w-3.5" />
-                        Close Deal
-                      </>
-                    )}
-                  </button>
                 </div>
               </div>
 
@@ -794,7 +900,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 </div>
               )}
 
-              <div className="flex-1 space-y-3 overflow-y-auto p-5 max-h-[380px]">
+              <div className="flex-1 space-y-3 overflow-y-auto p-4 sm:p-5 min-h-[280px] max-h-[50dvh]">
                 {messages.length === 0 ? (
                   <p className="text-center text-xs text-slate-500 dark:text-slate-400 py-8">
                     Start the conversation below or tap a quick reply to arrange a safe local meetup or escrow checkout.
@@ -802,13 +908,14 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 ) : (
                   messages.map((m) => {
                     const mine = m.senderId === user.uid;
+                    const msgMs = getTimestampMs(m.createdAt);
                     return (
                       <div
                         key={m.id}
                         className={`flex flex-col ${mine ? 'items-end' : 'items-start'}`}
                       >
                         <div
-                          className={`bk-control max-w-[80%] px-4 py-2.5 text-sm ${
+                          className={`bk-control max-w-[82%] px-4 py-2.5 text-sm ${
                             mine
                               ? 'bk-btn-primary'
                               : 'bg-slate-100 text-slate-900 dark:bg-slate-800 dark:text-slate-100'
@@ -852,7 +959,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                           </button>
                         )}
                         <div className="mt-1 flex items-center gap-2 text-[11px] text-slate-400">
-                          <span>{m.senderName}</span>
+                          <span>{mine ? 'You' : m.senderName}</span>
+                          {msgMs > 0 && <span>· {formatRelativeTime(msgMs, language)}</span>}
                           {!mine && abuseReportingEnabled && (
                             <button
                               type="button"
@@ -886,17 +994,17 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
               <form
                 onSubmit={(e) => void handleSend(e)}
-                className="border-t border-slate-200 dark:border-slate-800 p-4 space-y-2.5"
+                className="border-t border-slate-200 dark:border-slate-800 p-3.5 sm:p-4 space-y-2.5"
               >
                 {/* One-Tap Quick Replies */}
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
                   {(isSellerInThread ? SELLER_QUICK_REPLIES : BUYER_QUICK_REPLIES).map((qr) => (
                     <button
                       key={qr}
                       type="button"
                       disabled={sending || !chatAllowed}
                       onClick={() => void sendMessageContent(qr)}
-                      className="bk-control bk-hover-primary border border-slate-200 dark:border-slate-700 bk-inset px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+                      className="bk-control bk-hover-primary border border-slate-200 dark:border-slate-700 bk-inset px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer min-h-[36px]"
                     >
                       {qr}
                     </button>
@@ -905,18 +1013,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
                 {showOfferBox && (
                   <div className="bk-control flex flex-wrap items-center gap-2 border border-slate-200 dark:border-slate-700 bk-inset p-2.5">
-                    <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                      Offer ({activeConversation.listingCurrency}):
+                    <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                      Quick Offer ({activeConversation.listingCurrency}):
                     </span>
-                    <input
-                      type="number"
-                      min={1}
-                      value={offerInput}
-                      onChange={(e) => setOfferInput(e.target.value)}
-                      placeholder="Amount"
-                      className="bk-control w-32 border border-slate-300 dark:border-slate-700 bk-surface px-3 py-1.5 font-mono-tabular text-xs"
-                    />
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       {[0.95, 0.9, 0.85].map((ratio) => {
                         const presetVal = Math.max(
                           1,
@@ -926,13 +1026,49 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                           <button
                             key={ratio}
                             type="button"
-                            onClick={() => setOfferInput(String(presetVal))}
-                            className="bk-control bk-hover-accent border border-slate-300 dark:border-slate-700 bk-surface px-2 py-1 font-mono-tabular text-[11px] font-medium cursor-pointer"
+                            disabled={sending || !chatAllowed}
+                            onClick={() => {
+                              setOfferInput(String(presetVal));
+                              void sendMessageContent(
+                                `Offer: ${presetVal.toLocaleString()} ${activeConversation.listingCurrency}`,
+                                presetVal
+                              );
+                              setShowOfferBox(false);
+                            }}
+                            className="bk-control bk-hover-accent border border-slate-300 dark:border-slate-700 bk-surface px-2.5 py-1.5 font-mono-tabular text-xs font-semibold cursor-pointer"
                           >
-                            {Math.round(ratio * 100)}% ({presetVal.toLocaleString()})
+                            Send {Math.round(ratio * 100)}% ({presetVal.toLocaleString()})
                           </button>
                         );
                       })}
+                    </div>
+                    <div className="flex items-center gap-1.5 ms-auto">
+                      <input
+                        type="number"
+                        min={1}
+                        value={offerInput}
+                        onChange={(e) => setOfferInput(e.target.value)}
+                        placeholder="Custom"
+                        className="bk-control w-28 border border-slate-300 dark:border-slate-700 bk-surface px-2.5 py-1.5 font-mono-tabular text-xs min-h-[36px]"
+                      />
+                      {offerInput && Number(offerInput) > 0 && (
+                        <button
+                          type="button"
+                          disabled={sending}
+                          onClick={() => {
+                            const val = Number(offerInput);
+                            void sendMessageContent(
+                              `Offer: ${val.toLocaleString()} ${activeConversation.listingCurrency}`,
+                              val
+                            );
+                            setOfferInput('');
+                            setShowOfferBox(false);
+                          }}
+                          className="bk-btn-accent px-3 py-1.5 text-xs font-semibold cursor-pointer min-h-[36px]"
+                        >
+                          Send
+                        </button>
+                      )}
                     </div>
                   </div>
                 )}
@@ -941,18 +1077,17 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   <button
                     type="button"
                     disabled={!chatAllowed}
-                    onClick={() => {
-                      setShowOfferBox((v) => !v);
-                      if (!showOfferBox) showToast('Include a price offer with your message');
-                    }}
-                    aria-label="Attach price offer"
-                    className={`bk-control flex h-10 w-10 items-center justify-center border shrink-0 disabled:opacity-50 cursor-pointer ${
+                    onClick={() => setShowOfferBox((v) => !v)}
+                    aria-label="Send price offer"
+                    title="Send a price offer"
+                    className={`bk-control inline-flex h-11 items-center justify-center gap-1 border px-3 text-xs font-semibold shrink-0 disabled:opacity-50 cursor-pointer ${
                       showOfferBox
                         ? 'bk-active-accent'
-                        : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                        : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
                     }`}
                   >
                     <Tag className="h-4 w-4" />
+                    <span className="hidden sm:inline">Offer</span>
                   </button>
                   {voiceNotesAllowed && (
                     <button
@@ -967,7 +1102,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       }}
                       aria-label={isRecording ? 'Stop and send voice note' : 'Record voice note'}
                       title={isRecording ? `Stop recording (${recordingSec}s / 30s)` : 'Record voice note (up to 30s)'}
-                      className={`bk-control inline-flex h-10 items-center justify-center gap-1 border px-3 text-xs font-semibold shrink-0 disabled:opacity-50 cursor-pointer ${
+                      className={`bk-control inline-flex h-11 items-center justify-center gap-1 border px-3 text-xs font-semibold shrink-0 disabled:opacity-50 cursor-pointer ${
                         isRecording
                           ? 'border-red-500 bg-red-600 text-white'
                           : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -993,20 +1128,20 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     onChange={(e) => setDraftText(e.target.value)}
                     placeholder={
                       isRecording
-                        ? `Recording voice note (${recordingSec}s / 30s max)... tap Stop to send`
+                        ? `Recording (${recordingSec}s)... tap Stop to send`
                         : chatAllowed
                         ? 'Write a message...'
                         : 'Chat paused in your area'
                     }
-                    className="bk-control flex-1 border border-slate-300 dark:border-slate-700 bk-inset px-4 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus:outline-none disabled:opacity-60"
+                    className="bk-control flex-1 min-w-0 border border-slate-300 dark:border-slate-700 bk-inset px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus:outline-none disabled:opacity-60 min-h-[44px]"
                   />
                   <button
                     type="submit"
                     disabled={sending || !chatAllowed || isRecording || uploadingAudio}
-                    className="bk-btn-accent inline-flex h-10 items-center gap-1.5 px-4 text-xs font-semibold disabled:opacity-50 shrink-0 cursor-pointer"
+                    className="bk-btn-accent inline-flex h-11 items-center gap-1.5 px-4 text-xs font-semibold disabled:opacity-50 shrink-0 cursor-pointer"
                   >
                     {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-                    Send
+                    <span className="hidden xs:inline">Send</span>
                   </button>
                 </div>
               </form>

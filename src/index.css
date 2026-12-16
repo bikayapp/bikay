@@ -443,7 +443,7 @@ html.dark .bk-bar-surface {
   }
 }
 
-/* Cross-Device Container: Phone -> iPad -> Laptop -> Desktop -> 4K Smart TV */
+/* Cross-Device Container: Phone -> Smart Home Display -> Foldable -> iPad -> Desktop -> 4K Smart TV */
 .bk-container {
   width: 100%;
   margin-inline: auto;
@@ -455,21 +455,54 @@ html[data-tv-overscan="true"] .bk-container {
   max-width: 96rem; /* 1536px wide TV stage */
 }
 
-/* Mobile & iPad comfortable touch controls */
-@media (max-width: 1023px) {
+/* Mobile, Foldable & Touch Display comfortable hit targets */
+@media (max-width: 1023px), (pointer: coarse) {
   html[data-device="mobile_thumb"] button,
   html[data-device="mobile_thumb"] select {
     min-height: 44px;
   }
 }
 
+/* Smart Home Displays (Nest Hub 1024x600, Echo Show 800x480/1280x800): short landscape touchscreens */
+@media (max-height: 640px) and (min-width: 600px) {
+  header.sticky > div {
+    min-height: 50px;
+  }
+  .bk-short-hide {
+    display: none !important;
+  }
+  .bk-listing-card:focus-visible {
+    transform: translateY(-2px);
+  }
+}
+
+/* Dual-Screen & Unfolded Foldables progressive spacing */
+@media (horizontal-viewport-segments: 2) {
+  .bk-container {
+    gap: env(viewport-segment-left 1 0, 24px);
+  }
+}
+
+/* 1080p–4K Smart TV & Set-Top Box 10-ft UI */
 @media (min-width: 1920px) {
   html[data-device="tv_cinema_focus"] {
     font-size: 18px;
   }
   html[data-tv-overscan="true"] main {
-    padding-inline: 2.5vw;
+    padding-inline: clamp(1.5rem, 2.8vw, 3.5rem);
     padding-block: 1.5vh;
+  }
+  .bk-listing-card:focus-visible {
+    outline: 3px solid var(--bk-accent);
+    outline-offset: 3px;
+    transform: translateY(-4px) scale(1.015);
+    box-shadow: 0 20px 40px -16px rgba(15, 23, 42, 0.25);
+  }
+}
+
+@media (min-width: 2560px) {
+  html[data-device="tv_cinema_focus"] {
+    font-size: 20px;
   }
 }
 

@@ -8,6 +8,7 @@ import { Header, type AppView } from './components/Header';
 import { MarketplaceExplore } from './components/MarketplaceExplore';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { ThemeIcon } from './components/ThemeIcon';
+import { useSpatialNavigation } from './hooks/useSpatialNavigation';
 
 const loadActivityDashboard = () =>
   import('./components/ActivityDashboard').then((m) => ({ default: m.ActivityDashboard }));
@@ -632,6 +633,12 @@ const BikayShell: React.FC = () => {
   );
 
   const canGoBack = Boolean(selectedListing) || viewHistory.length > 1 || activeView !== 'explore';
+
+  useSpatialNavigation({
+    enabled: true,
+    canGoBack,
+    onBack: handleBackStep,
+  });
 
   return (
     <div className="bk-app-canvas flex flex-col text-slate-900 dark:text-slate-100">

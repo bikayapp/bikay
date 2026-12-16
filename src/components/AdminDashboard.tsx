@@ -2298,43 +2298,128 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </button>
       </div>
 
-      {/* Mobile / Tablet Horizontal Segmented Tab Strip */}
-      <div
-        role="tablist"
-        aria-label="Admin sections"
-        className="bk-surface flex lg:hidden items-center gap-1.5 overflow-x-auto no-scrollbar border border-slate-200 dark:border-slate-800 p-1.5"
-      >
-        {tabs.map((tab) => {
-          const Icon = tab.icon;
-          const active = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => setActiveTab(tab.id)}
-              className={`bk-control inline-flex items-center gap-2 px-3.5 py-2.5 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors min-h-[44px] ${
-                active
-                  ? 'bk-btn-primary'
-                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
-              }`}
+      {/* 4-Pillar Master Navigation (Cuts 14 tabs into 4 plain-English workspaces) */}
+      {(() => {
+        const activeGroupId =
+          tabs.find((t) => t.id === activeTab)?.group || 'daily';
+        const pillars: {
+          id: 'daily' | 'growth' | 'rules' | 'system';
+          label: string;
+          hint: string;
+          badge?: number;
+        }[] = [
+          {
+            id: 'daily',
+            label: '1. Needs Action',
+            hint: 'Overview, Approvals, Support & Escrow',
+            badge: pendingModerationListings.length + openSupportAndReportsCount + openDisputesCount,
+          },
+          {
+            id: 'growth',
+            label: '2. Marketplace & Users',
+            hint: 'Listings, Ads & Member KYC',
+            badge: pendingAds.length + pendingUsers.length,
+          },
+          {
+            id: 'rules',
+            label: '3. Rules & Access',
+            hint: 'Feature Switches, Staff & Plans',
+          },
+          {
+            id: 'system',
+            label: '4. Design & Cloud',
+            hint: 'Themes, Providers, Storage & Tools',
+          },
+        ];
+        const activePillarTabs = tabs.filter((t) => t.group === activeGroupId);
+
+        return (
+          <div className="space-y-3">
+            <div
+              role="tablist"
+              aria-label="Admin workspace pillars"
+              className="grid grid-cols-2 gap-2 sm:grid-cols-4"
             >
-              <Icon className="h-3.5 w-3.5 shrink-0" />
-              <span>{tab.label}</span>
-              {typeof tab.badge === 'number' && tab.badge > 0 && (
-                <span
-                  className={`font-mono-tabular text-xs ${
-                    active ? 'text-white/90' : 'bk-accent-text'
-                  }`}
-                >
-                  {tab.badge}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
+              {pillars.map((pillar) => {
+                const isActive = activeGroupId === pillar.id;
+                const firstInPillar = tabs.find((t) => t.group === pillar.id)?.id || 'overview';
+                return (
+                  <button
+                    key={pillar.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => {
+                      if (!isActive) setActiveTab(firstInPillar);
+                    }}
+                    className={`bk-surface bk-control border px-3.5 py-2.5 text-start transition-all cursor-pointer min-h-[54px] ${
+                      isActive
+                        ? 'bk-border-primary ring-2 ring-[var(--bk-primary)]/15'
+                        : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`text-xs sm:text-sm font-bold truncate ${
+                          isActive ? 'bk-primary-text' : 'text-slate-800 dark:text-slate-100'
+                        }`}
+                      >
+                        {pillar.label}
+                      </span>
+                      {typeof pillar.badge === 'number' && pillar.badge > 0 && (
+                        <span className="font-mono-tabular text-xs font-bold bk-accent-text shrink-0">
+                          {pillar.badge}
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400 bk-short-hide">
+                      {pillar.hint}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Mobile / Tablet Focused Sub-Tab Strip (Only shows the 3-4 tabs of active pillar) */}
+            <div
+              role="tablist"
+              aria-label="Admin sub-sections"
+              className="bk-surface flex lg:hidden items-center gap-1.5 overflow-x-auto no-scrollbar border border-slate-200 dark:border-slate-800 p-1.5"
+            >
+              {activePillarTabs.map((tab) => {
+                const Icon = tab.icon;
+                const active = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`bk-control inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors min-h-[44px] ${
+                      active
+                        ? 'bk-btn-primary'
+                        : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5 shrink-0" />
+                    <span>{tab.label}</span>
+                    {typeof tab.badge === 'number' && tab.badge > 0 && (
+                      <span
+                        className={`font-mono-tabular text-xs ${
+                          active ? 'text-white/90' : 'bk-accent-text'
+                        }`}
+                      >
+                        {tab.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Responsive Desktop Sidebar Rail + Main Operations Viewport */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
@@ -2342,58 +2427,64 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <div className="bk-surface border border-slate-200 dark:border-slate-800 p-2.5 space-y-3">
             {/* Quick Jump Filter */}
             <div className="relative">
-              <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-slate-400" />
+              <Search className="pointer-events-none absolute start-2.5 top-2.5 h-3.5 w-3.5 text-slate-400" />
               <input
                 type="search"
                 value={adminQuickJump}
                 onChange={(e) => setAdminQuickJump(e.target.value)}
                 placeholder="Jump to tool or queue..."
-                className="bk-control bk-inset w-full border border-slate-200 dark:border-slate-700 pl-8 pr-2.5 py-2 text-xs"
+                className="bk-control bk-inset w-full border border-slate-200 dark:border-slate-700 ps-8 pe-2.5 py-2 text-xs"
               />
             </div>
 
             <nav aria-label="Admin sidebar navigation" className="space-y-3">
-              {tabGroups.map((grp) => {
-                const groupItems = filteredQuickTabs.filter((t) => t.group === grp.id);
-                if (groupItems.length === 0) return null;
-                return (
-                  <div key={grp.id} className="space-y-1">
-                    <p className="px-2.5 pt-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                      {grp.label}
-                    </p>
-                    {groupItems.map((tab) => {
-                      const Icon = tab.icon;
-                      const active = activeTab === tab.id;
-                      return (
-                        <button
-                          key={tab.id}
-                          type="button"
-                          onClick={() => setActiveTab(tab.id)}
-                          className={`bk-control flex w-full items-center justify-between gap-2.5 px-3 py-2 text-xs font-semibold transition-colors cursor-pointer min-h-[40px] ${
-                            active
-                              ? 'bk-btn-primary'
-                              : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
-                          }`}
-                        >
-                          <span className="flex items-center gap-2.5 min-w-0">
-                            <Icon className="h-4 w-4 shrink-0" />
-                            <span className="truncate">{tab.label}</span>
-                          </span>
-                          {typeof tab.badge === 'number' && tab.badge > 0 && (
-                            <span
-                              className={`font-mono-tabular text-xs shrink-0 ${
-                                active ? 'text-white/90' : 'bk-accent-text'
-                              }`}
-                            >
-                              {tab.badge}
+              {tabGroups
+                .filter((grp) => {
+                  if (adminQuickJump.trim()) return true;
+                  const activeGroupId = tabs.find((t) => t.id === activeTab)?.group || 'daily';
+                  return grp.id === activeGroupId;
+                })
+                .map((grp) => {
+                  const groupItems = filteredQuickTabs.filter((t) => t.group === grp.id);
+                  if (groupItems.length === 0) return null;
+                  return (
+                    <div key={grp.id} className="space-y-1">
+                      <p className="px-2.5 pt-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                        {grp.label}
+                      </p>
+                      {groupItems.map((tab) => {
+                        const Icon = tab.icon;
+                        const active = activeTab === tab.id;
+                        return (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => setActiveTab(tab.id)}
+                            className={`bk-control flex w-full items-center justify-between gap-2.5 px-3 py-2 text-xs font-semibold transition-colors cursor-pointer min-h-[40px] ${
+                              active
+                                ? 'bk-btn-primary'
+                                : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <Icon className="h-4 w-4 shrink-0" />
+                              <span className="truncate">{tab.label}</span>
                             </span>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                );
-              })}
+                            {typeof tab.badge === 'number' && tab.badge > 0 && (
+                              <span
+                                className={`font-mono-tabular text-xs shrink-0 ${
+                                  active ? 'text-white/90' : 'bk-accent-text'
+                                }`}
+                              >
+                                {tab.badge}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })}
             </nav>
           </div>
 

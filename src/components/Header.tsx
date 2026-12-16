@@ -110,7 +110,7 @@ export const Header: React.FC<HeaderProps> = ({
   return (
     <>
       <header className="bk-bar-surface sticky top-0 z-40 border-b border-slate-200/80 dark:border-slate-800/80 pt-safe">
-        <div className="bk-container flex h-14 lg:h-16 items-center justify-between gap-2 sm:gap-4 lg:gap-6 px-3 sm:px-6 lg:px-8">
+        <div className="bk-container flex h-[52px] lg:h-16 items-center justify-between gap-2 sm:gap-4 lg:gap-6 px-3 sm:px-6 lg:px-8">
           {/* Zone 1: Mobile/Tablet Back + Quick Drawer Menu + Brand Wordmark */}
           <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 shrink-0">
             {canGoBack && (
@@ -120,7 +120,7 @@ export const Header: React.FC<HeaderProps> = ({
                 aria-label="Back to previous page"
                 className="bk-control lg:hidden inline-flex h-10 w-10 items-center justify-center border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 cursor-pointer shrink-0"
               >
-                <ArrowLeft className="h-4 w-4" />
+                <ArrowLeft className="h-4 w-4 rtl:rotate-180" />
               </button>
             )}
             <button
@@ -268,7 +268,7 @@ export const Header: React.FC<HeaderProps> = ({
               : 'bottom-0 left-0 right-0 border-t md:bottom-3 md:left-1/2 md:right-auto md:-translate-x-1/2 md:w-[540px] md:rounded-2xl md:border md:shadow-xl'
           }`}
         >
-          <div className="mx-auto max-w-2xl grid grid-cols-5 h-[60px] items-center">
+          <div className="mx-auto max-w-2xl grid grid-cols-5 h-14 items-center">
             {mobileLeftTabs.map((item) => {
               const active = activeView === item.id;
               return (
@@ -346,7 +346,7 @@ export const Header: React.FC<HeaderProps> = ({
                     {item.slot && <ThemeIcon slot={item.slot} className="h-5 w-5" />}
                     {item.id === 'activity' && unreadNotificationCount > 0 && (
                       <span
-                        className="absolute -right-1.5 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 font-mono-tabular text-[9px] font-bold text-white"
+                        className="absolute -end-1.5 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 font-mono-tabular text-[9px] font-bold text-white"
                         style={{ backgroundColor: 'var(--bk-accent)' }}
                       >
                         {unreadNotificationCount > 9 ? '9+' : unreadNotificationCount}

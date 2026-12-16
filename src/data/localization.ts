@@ -333,3 +333,55 @@ const TRANSLATION_OVERRIDES: Partial<Record<LanguageCode, Partial<UIStrings>>> =
 export function getUIStrings(lang: LanguageCode): UIStrings {
   return { ...EN_BASE, ...(TRANSLATION_OVERRIDES[lang] || {}) };
 }
+
+export const VOICE_SPEECH_LOCALES: Record<LanguageCode, string> = {
+  en: 'en-US',
+  hi: 'hi-IN',
+  es: 'es-ES',
+  fr: 'fr-FR',
+  de: 'de-DE',
+  ar: 'ar-SA',
+  pt: 'pt-BR',
+  zh: 'zh-CN',
+  ja: 'ja-JP',
+  ko: 'ko-KR',
+  ru: 'ru-RU',
+  it: 'it-IT',
+  tr: 'tr-TR',
+  id: 'id-ID',
+  bn: 'bn-BD',
+  ur: 'ur-PK',
+  vi: 'vi-VN',
+  th: 'th-TH',
+  sw: 'sw-KE',
+  nl: 'nl-NL',
+  pl: 'pl-PL',
+  uk: 'uk-UA',
+};
+
+/**
+ * International locale-aware relative time formatter (e.g. "2 hours ago", "منذ ساعتين", "2 घंटे पहले").
+ */
+export function formatRelativeTime(
+  timestampMs: number | undefined | null,
+  lang: LanguageCode = 'en'
+): string {
+  if (!timestampMs || !Number.isFinite(timestampMs)) return '';
+  const diffSec = Math.round((timestampMs - Date.now()) / 1000);
+  const absSec = Math.abs(diffSec);
+  try {
+    const rtf = new Intl.RelativeTimeFormat(lang, { numeric: 'auto' });
+    if (absSec < 60) return rtf.format(diffSec, 'second');
+    const diffMin = Math.round(diffSec / 60);
+    if (Math.abs(diffMin) < 60) return rtf.format(diffMin, 'minute');
+    const diffHour = Math.round(diffSec / 3600);
+    if (Math.abs(diffHour) < 24) return rtf.format(diffHour, 'hour');
+    const diffDay = Math.round(diffSec / 86400);
+    if (Math.abs(diffDay) < 30) return rtf.format(diffDay, 'day');
+    const diffMonth = Math.round(diffDay / 30);
+    return rtf.format(diffMonth, 'month');
+  } catch {
+    const days = Math.max(0, Math.floor(absSec / 86400));
+    return days === 0 ? 'Today' : `${days}d ago`;
+  }
+}

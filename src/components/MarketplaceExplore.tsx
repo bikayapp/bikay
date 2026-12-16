@@ -12,6 +12,7 @@ import {
   Loader2,
   Map as MapIcon,
   MapPin,
+  Mic,
   Moon,
   MoreVertical,
   Navigation,
@@ -45,6 +46,7 @@ import {
   CURRENCIES,
   formatCurrency,
   LANGUAGES,
+  VOICE_SPEECH_LOCALES,
 } from '../data/localization';
 import { getWorldCountry } from '../data/worldLocations';
 import { useBikay, type SavedSearchPreset } from '../context/BikayContext';
@@ -272,9 +274,103 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
   const [aiLoading, setAiLoading] = useState(false);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [visibleCount, setVisibleCount] = useState(20);
+  const [isVoiceListening, setIsVoiceListening] = useState(false);
 
   const searchBoxRef = useRef<HTMLDivElement>(null);
   const catalogSectionRef = useRef<HTMLElement>(null);
+  const speechRecRef = useRef<{ stop: () => void; abort?: () => void } | null>(null);
+
+  const voiceSearchSupported = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    const win = window as unknown as {
+      SpeechRecognition?: unknown;
+      webkitSpeechRecognition?: unknown;
+    };
+    return Boolean(win.SpeechRecognition || win.webkitSpeechRecognition);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      try {
+        speechRecRef.current?.abort?.();
+      } catch {
+        // ignore cleanup error
+      }
+    };
+  }, []);
+
+  const handleToggleVoiceSearch = () => {
+    if (isVoiceListening) {
+      try {
+        speechRecRef.current?.stop();
+      } catch {
+        // ignore
+      }
+      setIsVoiceListening(false);
+      return;
+    }
+
+    const win = window as unknown as {
+      SpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        maxAlternatives: number;
+        onresult: ((ev: { results?: ArrayLike<ArrayLike<{ transcript?: string }>> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+        abort: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        maxAlternatives: number;
+        onresult: ((ev: { results?: ArrayLike<ArrayLike<{ transcript?: string }>> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+        abort: () => void;
+      };
+    };
+
+    const SpeechCtor = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!SpeechCtor) {
+      showToast('Voice search is not supported on this browser.');
+      return;
+    }
+
+    try {
+      const rec = new SpeechCtor();
+      rec.lang = VOICE_SPEECH_LOCALES[language] || 'en-US';
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      speechRecRef.current = rec;
+      setIsVoiceListening(true);
+
+      rec.onresult = (event) => {
+        const spoken = event.results?.[0]?.[0]?.transcript?.trim();
+        if (spoken) {
+          setQueryText(spoken);
+          recordSearchQuery(spoken);
+          setShowSuggestions(false);
+          showToast(`Searching for "${spoken}"`);
+        }
+      };
+      rec.onerror = () => {
+        setIsVoiceListening(false);
+        showToast('Microphone unavailable — please type or check mic permission.');
+      };
+      rec.onend = () => {
+        setIsVoiceListening(false);
+      };
+      rec.start();
+    } catch {
+      setIsVoiceListening(false);
+      showToast('Could not start voice search.');
+    }
+  };
 
   // Rotate search placeholder prompts cleanly like mobile marketplace discovery apps
   useEffect(() => {
@@ -1094,7 +1190,7 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                       <ThemeIcon slot={tab.slot} className="h-5 w-5" />
                     </span>
                   )}
-                  <div className="min-w-0 text-center sm:text-left">
+                  <div className="min-w-0 text-center sm:text-start">
                     <span
                       className={`block truncate text-xs sm:text-sm font-bold ${
                         active ? 'bk-primary-text' : 'text-slate-800 dark:text-slate-100'
@@ -1102,7 +1198,7 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                     >
                       {tab.shortName}
                     </span>
-                    <span className="hidden sm:block truncate text-[11px] text-slate-500 dark:text-slate-400">
+                    <span className="hidden sm:block bk-short-hide truncate text-[11px] text-slate-500 dark:text-slate-400">
                       {tab.subtitle}
                     </span>
                   </div>
@@ -1155,10 +1251,11 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
           <div className="flex items-center gap-2">
             {/* Search Input + Explicit Search Submit */}
             <div ref={searchBoxRef} className="relative flex-1 min-w-0">
-              <div className="bk-control bk-inset bk-focus-primary flex items-center border border-slate-300 dark:border-slate-700 pl-3.5 pr-1.5 min-h-[46px]">
+              <div className="bk-control bk-inset bk-focus-primary flex items-center border border-slate-300 dark:border-slate-700 ps-3.5 pe-1.5 min-h-[46px]">
                 <ThemeIcon slot="search" className="h-4 w-4 text-slate-400 shrink-0" />
                 <input
                   type="search"
+                  data-bikay-search="true"
                   value={queryText}
                   onFocus={() => setShowSuggestions(true)}
                   onChange={(e) => {
@@ -1169,6 +1266,9 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                     if (e.key === 'Enter' && queryText.trim()) {
                       recordSearchQuery(queryText);
                       setShowSuggestions(false);
+                    } else if (e.key === 'Escape') {
+                      setShowSuggestions(false);
+                      (e.currentTarget as HTMLInputElement).blur();
                     }
                   }}
                   placeholder={rotatingSearchHint}
@@ -1176,7 +1276,7 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                   className="w-full bg-transparent px-2.5 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
                 />
                 {aiLoading && (
-                  <Loader2 className="h-4 w-4 animate-spin bk-primary-text shrink-0 mr-1" />
+                  <Loader2 className="h-4 w-4 animate-spin bk-primary-text shrink-0 me-1" />
                 )}
                 {queryText && (
                   <button
@@ -1191,6 +1291,21 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                     <X className="h-4 w-4" />
                   </button>
                 )}
+                {voiceSearchSupported && (
+                  <button
+                    type="button"
+                    onClick={handleToggleVoiceSearch}
+                    aria-label={isVoiceListening ? 'Stop voice search' : 'Search by voice'}
+                    title={isVoiceListening ? 'Listening... tap to stop' : 'Speak to search'}
+                    className={`ms-1 inline-flex h-9 w-9 items-center justify-center rounded-xl transition-colors cursor-pointer shrink-0 ${
+                      isVoiceListening
+                        ? 'bg-rose-500 text-white animate-pulse'
+                        : 'text-slate-500 hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <Mic className="h-4 w-4" />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -1200,7 +1315,7 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                     setShowSuggestions(false);
                   }}
                   aria-label="Search marketplace"
-                  className="bk-btn-primary ml-1 inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold cursor-pointer shrink-0 min-h-[36px]"
+                  className="bk-btn-primary ms-1 inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold cursor-pointer shrink-0 min-h-[36px]"
                 >
                   <Search className="h-3.5 w-3.5" />
                   <span className="hidden sm:inline">Search</span>
@@ -1343,7 +1458,7 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
             <button
               type="button"
               onClick={() => setShowLocationPicker(true)}
-              className="group inline-flex items-center gap-1.5 min-w-0 text-left cursor-pointer rounded-lg py-1 pr-2 hover:bg-slate-100/70 dark:hover:bg-slate-800/60"
+              className="group inline-flex items-center gap-1.5 min-w-0 text-start cursor-pointer rounded-lg py-1 pe-2 hover:bg-slate-100/70 dark:hover:bg-slate-800/60"
             >
               <MapPin className="h-4 w-4 bk-primary-text shrink-0" />
               <span className="truncate text-xs sm:text-sm font-bold text-slate-900 dark:text-white">
@@ -1452,7 +1567,7 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                 key={`hist-${term}`}
                 type="button"
                 onClick={() => setQueryText(term)}
-                className="bk-surface bk-control bk-hover-primary flex items-center gap-2 border border-slate-200 dark:border-slate-800 px-3 py-2 text-left shrink-0 cursor-pointer"
+                className="bk-surface bk-control bk-hover-primary flex items-center gap-2 border border-slate-200 dark:border-slate-800 px-3 py-2 text-start shrink-0 cursor-pointer"
               >
                 <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-500">
                   <Clock className="h-3.5 w-3.5" />
@@ -1851,9 +1966,34 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
               </div>
             )}
 
-          {/* Collapsible Filters & Preferences Drawer */}
+          {/* Collapsible Filters Drawer (Thumb-Zone Bottom Sheet on Phones, Clean Inline Panel on Tablets/Desktop/TV) */}
           {showFiltersDrawer && (
-            <div className="space-y-4 border-t border-slate-200 dark:border-slate-800 pt-4">
+            <div
+              className="fixed inset-0 z-50 flex items-end bg-black/50 backdrop-blur-sm sm:static sm:block sm:bg-transparent sm:backdrop-blur-none sm:border-t sm:border-slate-200 sm:dark:border-slate-800 sm:pt-4"
+              onClick={() => setShowFiltersDrawer(false)}
+            >
+              <div
+                role="dialog"
+                aria-label="Marketplace filters"
+                onClick={(e) => e.stopPropagation()}
+                className="bk-surface w-full max-h-[84dvh] overflow-y-auto rounded-t-3xl sm:rounded-none sm:max-h-none sm:overflow-visible p-4 sm:p-0 pb-safe space-y-4 shadow-2xl sm:shadow-none"
+              >
+                <div className="sm:hidden space-y-2 pb-1">
+                  <div className="mx-auto h-1.5 w-10 rounded-full bg-slate-300 dark:bg-slate-700" />
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                      Filter Listings
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setShowFiltersDrawer(false)}
+                      aria-label="Close filters"
+                      className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
               {/* Row 1: Distance & Price Range */}
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset px-3.5 py-2.5">
@@ -2099,6 +2239,18 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                   <RotateCcw className="h-3.5 w-3.5" />
                   Reset All
                 </button>
+              </div>
+
+              {/* Sticky Bottom Sheet Apply CTA on Mobile */}
+              <div className="sm:hidden sticky bottom-0 bg-gradient-to-t from-white via-white to-transparent dark:from-[#121C1B] dark:via-[#121C1B] pt-3 pb-1 flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowFiltersDrawer(false)}
+                  className="bk-btn-primary w-full h-12 text-sm font-bold flex items-center justify-center shadow-lg cursor-pointer"
+                >
+                  Show {filteredListings.length} Listings
+                </button>
+              </div>
               </div>
             </div>
           )}
@@ -2437,7 +2589,16 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
               return (
                 <article
                   key={item.id}
+                  tabIndex={0}
+                  role="button"
+                  aria-label={`${item.title}, ${formatCurrency(item.price, item.currency, currency)}`}
                   onClick={() => onSelectListing(item)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onSelectListing(item);
+                    }
+                  }}
                   className={`bk-listing-card bk-surface group relative flex flex-col border border-slate-200 dark:border-slate-800 hover:-translate-y-0.5 transition-transform cursor-pointer ${
                     menuOpen ? 'z-20' : ''
                   }`}
@@ -2459,7 +2620,7 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                         void toggleSaveListing(item.id);
                       }}
                       aria-label={isSaved ? 'Remove from saved' : 'Save listing'}
-                      className={`absolute right-2.5 top-2.5 flex h-9 w-9 items-center justify-center rounded-full shadow-sm backdrop-blur-md transition-colors cursor-pointer ${
+                      className={`absolute end-2.5 top-2.5 flex h-9 w-9 items-center justify-center rounded-full shadow-sm backdrop-blur-md transition-colors cursor-pointer ${
                         isSaved
                           ? 'bg-rose-500 text-white'
                           : 'bg-white/90 dark:bg-slate-900/85 text-slate-700 dark:text-slate-200 hover:bg-white'
@@ -2474,7 +2635,7 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                       <p className="font-mono-tabular text-sm sm:text-lg font-bold text-slate-900 dark:text-white">
                         {formatCurrency(item.price, item.currency, currency)}
                         {priceDropPct > 0 && item.previousPrice && (
-                          <span className="ml-1.5 text-[11px] font-medium bk-accent-text">
+                          <span className="ms-1.5 text-[11px] font-medium bk-accent-text">
                             -{priceDropPct}%
                           </span>
                         )}
@@ -2542,7 +2703,7 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                           <div
                             role="menu"
                             onClick={(e) => e.stopPropagation()}
-                            className="bk-surface absolute right-0 bottom-8 z-30 w-48 border border-slate-200 dark:border-slate-700 p-1.5 shadow-xl"
+                            className="bk-surface absolute end-0 bottom-8 z-30 w-48 border border-slate-200 dark:border-slate-700 p-1.5 shadow-xl"
                           >
                             <button
                               type="button"

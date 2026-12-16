@@ -898,7 +898,7 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <RoleSwitcher compact />
             {onOpenActivity && (
               <button
@@ -910,7 +910,7 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
                 <Bell className="h-4 w-4 bk-primary-text" />
                 {unreadNotificationCount > 0 && (
                   <span
-                    className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 font-mono-tabular text-[9px] font-bold text-white"
+                    className="absolute -end-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 font-mono-tabular text-[9px] font-bold text-white"
                     style={{ backgroundColor: 'var(--bk-accent)' }}
                   >
                     {unreadNotificationCount > 9 ? '9+' : unreadNotificationCount}
@@ -918,29 +918,6 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
                 )}
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => setShowWalletModal(true)}
-              className={`bk-control inline-flex items-center gap-1.5 border px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[40px] ${
-                isWalletEnabled
-                  ? 'bk-surface border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800'
-                  : 'border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300'
-              }`}
-            >
-              <Wallet className="h-3.5 w-3.5 bk-primary-text" />
-              <span className="font-mono-tabular">
-                Wallet:{' '}
-                {isWalletEnabled
-                  ? wallet?.hideBalanceInHeader
-                    ? `•••• ${wallet?.currency || homeCountry.currency}`
-                    : formatCurrency(
-                        wallet?.balance ?? 0,
-                        wallet?.currency || homeCountry.currency,
-                        currency
-                      )
-                  : 'Off by Admin'}
-              </span>
-            </button>
             {onViewProfile && (
               <button
                 type="button"
@@ -962,32 +939,12 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
               <button
                 type="button"
                 onClick={() => setShowStoreQr(true)}
-                className="bk-control inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer min-h-[40px]"
+                className="bk-control inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer min-h-[40px]"
               >
                 <QrCode className="h-3.5 w-3.5 bk-accent-text" />
-                <span>Store QR Poster</span>
+                <span>Store QR</span>
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                void navigator.clipboard?.writeText(storefrontDirectUrl);
-                void handleCopyProfileCard();
-              }}
-              className="bk-control inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer min-h-[40px]"
-            >
-              <Copy className="h-3.5 w-3.5" />
-              <span>Copy Link</span>
-            </button>
-            <PWAInstallButton />
-            <button
-              type="button"
-              onClick={() => void signOutUser()}
-              className="bk-control inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer min-h-[40px]"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              <span>Sign Out</span>
-            </button>
           </div>
         </div>
 
@@ -1248,148 +1205,179 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
             <ChevronRight className="h-5 w-5 shrink-0 bk-accent-text" />
           </button>
 
-          {/* Clean 1-Tap Chevron Menu List */}
-          <div className="bk-surface divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 overflow-hidden">
-            {[
-              {
-                id: 'profile_menu',
-                title: 'Profile',
-                subtitle: 'Edit profile, photo, @username & view your public profile',
-                icon: User,
-                tone: 'bg-sky-50 dark:bg-sky-950/40 text-sky-600 dark:text-sky-300',
-                onClick: () => setActiveTab('profile_menu'),
-              },
-              {
-                id: 'my_ads',
-                title: 'My Ads & Store Inventory',
-                subtitle: `${myListings.length} posted · manage status, price drops & boosts`,
-                icon: LayoutGrid,
-                tone: 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-300',
-                onClick: () =>
-                  onOpenActivity ? onOpenActivity('my_ads') : setActiveTab('storefront'),
-              },
-              {
-                id: 'orders_packages',
-                title: 'Orders & Bought Packages',
-                subtitle: `${myOrdersTotalCount} delivery orders · view active ad boosts & plans`,
-                icon: Package,
-                tone: 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-300',
-                onClick: () =>
-                  onOpenActivity ? onOpenActivity('orders') : setActiveTab('storefront'),
-              },
-              {
-                id: 'notifications',
-                title: 'Notifications & Price Drops',
-                subtitle:
-                  unreadNotificationCount > 0
-                    ? `${unreadNotificationCount} unread alerts waiting for you`
-                    : 'All order updates, messages & watchlist alerts',
-                icon: Bell,
-                tone: 'bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-300',
-                onClick: () =>
-                  onOpenActivity ? onOpenActivity('alerts') : setActiveTab('preferences'),
-              },
-              {
-                id: 'payments',
-                title: 'Wallet & Payment Options',
-                subtitle: 'Balance, top-up history, COD & escrow protection',
-                icon: CreditCard,
-                tone: 'bg-teal-50 dark:bg-teal-950/40 text-teal-600 dark:text-teal-300',
-                onClick: () => setShowWalletModal(true),
-              },
-              {
-                id: 'addresses',
-                title: 'Addresses & Local Market',
-                subtitle:
-                  [island, activeCity.name, activeState.name, homeCountry.name]
-                    .filter(Boolean)
-                    .join(', ') || 'Set your city, village or island',
-                icon: MapPin,
-                tone: 'bg-orange-50 dark:bg-orange-950/40 text-orange-600 dark:text-orange-300',
-                onClick: () => setActiveTab('profile'),
-              },
-              {
-                id: 'verification',
-                title: 'Verification, Ticks & Membership Plans',
-                subtitle: `${effectivePlan.name} · ${grantedTickSet.size} earned trust tick(s)`,
-                icon: ShieldCheck,
-                tone: 'bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-300',
-                onClick: () => setActiveTab('trust'),
-              },
-              {
-                id: 'settings',
-                title: 'Settings & Preferences',
-                subtitle: `Language (${language.toUpperCase()}), Currency (${currency}), Radius (${radiusKm >= 2500 ? 'Countrywide' : `${radiusKm}km`}) & Theme`,
-                icon: SlidersHorizontal,
-                tone: 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200',
-                onClick: () => setActiveTab('preferences'),
-              },
-              {
-                id: 'privacy',
-                title: 'Privacy & Account Data',
-                subtitle: 'Download JSON export, restore hidden ads & security',
-                icon: Shield,
-                tone: 'bg-purple-50 dark:bg-purple-950/40 text-purple-600 dark:text-purple-300',
-                onClick: () => setActiveTab('privacy'),
-              },
-              ...(supportEnabled
-                ? [
-                    {
-                      id: 'help',
-                      title: 'Feedback & Help Center',
-                      subtitle: 'Safety tips, order help & support tickets',
-                      icon: LifeBuoy,
-                      tone: 'bg-cyan-50 dark:bg-cyan-950/40 text-cyan-600 dark:text-cyan-300',
-                      onClick: () =>
-                        openSupportCenter({ initialTab: 'solutions', pageContext: 'profile' }),
-                    },
-                  ]
-                : []),
-              ...(onNavigateAdmin
-                ? [
-                    {
-                      id: 'admin',
-                      title: isSuperAdmin ? 'Super Admin Control Panel' : 'Team Operations Dashboard',
-                      subtitle: 'Manage listings, countries, themes, templates & users',
-                      icon: ShieldCheck,
-                      tone: 'bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-300',
-                      onClick: onNavigateAdmin,
-                    },
-                  ]
-                : []),
-            ].map((row) => {
-              const Icon = row.icon;
-              return (
-                <button
-                  key={row.id}
-                  type="button"
-                  onClick={row.onClick}
-                  className="flex w-full items-center justify-between gap-3 px-4 sm:px-5 py-3.5 text-left hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors cursor-pointer min-h-[60px]"
-                >
-                  <div className="flex items-center gap-3.5 min-w-0">
-                    <span
-                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${row.tone}`}
-                    >
-                      <Icon className="h-5 w-5" />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
-                        {row.title}
-                      </p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                        {row.subtitle}
-                      </p>
+          {/* Section 1: Everyday Account Essentials */}
+          <div className="space-y-2">
+            <p className="px-1 text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+              Account &amp; Preferences
+            </p>
+            <div className="bk-surface divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 overflow-hidden">
+              {[
+                {
+                  id: 'profile_menu',
+                  title: 'My Profile & Local Area',
+                  subtitle:
+                    [island, activeCity.name, activeState.name, homeCountry.name]
+                      .filter(Boolean)
+                      .join(', ') || 'Name, photo, @username & address',
+                  icon: User,
+                  tone: 'bg-sky-50 dark:bg-sky-950/40 text-sky-600 dark:text-sky-300',
+                  onClick: () => setActiveTab('profile_menu'),
+                },
+                {
+                  id: 'notifications',
+                  title: 'Notifications & Alerts',
+                  subtitle:
+                    unreadNotificationCount > 0
+                      ? `${unreadNotificationCount} unread alerts waiting for you`
+                      : 'Order updates, price drops & messages',
+                  icon: Bell,
+                  tone: 'bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-300',
+                  onClick: () =>
+                    onOpenActivity ? onOpenActivity('alerts') : setActiveTab('preferences'),
+                },
+                {
+                  id: 'settings',
+                  title: 'Language, Currency & Theme',
+                  subtitle: `${language.toUpperCase()} · ${currency} · ${radiusKm >= 2500 ? 'Countrywide' : `${radiusKm} km radius`}`,
+                  icon: SlidersHorizontal,
+                  tone: 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200',
+                  onClick: () => setActiveTab('preferences'),
+                },
+                {
+                  id: 'privacy',
+                  title: 'Privacy, Security & Data',
+                  subtitle: 'Export JSON, safety switches & hidden ads',
+                  icon: Shield,
+                  tone: 'bg-purple-50 dark:bg-purple-950/40 text-purple-600 dark:text-purple-300',
+                  onClick: () => setActiveTab('privacy'),
+                },
+                ...(supportEnabled
+                  ? [
+                      {
+                        id: 'help',
+                        title: 'Help & Support Center',
+                        subtitle: 'Order protection, safety tips & tickets',
+                        icon: LifeBuoy,
+                        tone: 'bg-cyan-50 dark:bg-cyan-950/40 text-cyan-600 dark:text-cyan-300',
+                        onClick: () =>
+                          openSupportCenter({ initialTab: 'solutions', pageContext: 'profile' }),
+                      },
+                    ]
+                  : []),
+              ].map((row) => {
+                const Icon = row.icon;
+                return (
+                  <button
+                    key={row.id}
+                    type="button"
+                    onClick={row.onClick}
+                    className="flex w-full items-center justify-between gap-3 px-4 sm:px-5 py-3.5 text-start hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors cursor-pointer min-h-[60px]"
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <span
+                        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${row.tone}`}
+                      >
+                        <Icon className="h-5 w-5" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                          {row.title}
+                        </p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                          {row.subtitle}
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                  <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
-                </button>
-              );
-            })}
+                    <ChevronRight className="h-4 w-4 shrink-0 text-slate-400 rtl:rotate-180" />
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          {/* Quick Install App + Sign Out Footer Row */}
+          {/* Section 2: Seller Store, Verification & Admin Tools */}
+          <div className="space-y-2">
+            <p className="px-1 text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+              {isBuyerRole ? 'Selling & Trust Badges' : 'Seller Store & Growth'}
+            </p>
+            <div className="bk-surface divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 overflow-hidden">
+              {[
+                {
+                  id: 'my_ads',
+                  title: 'My Ads & Store Inventory',
+                  subtitle: `${myListings.length} posted · 1-tap Mark Sold, -10% Price & Boost`,
+                  icon: LayoutGrid,
+                  tone: 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-300',
+                  onClick: () =>
+                    onOpenActivity ? onOpenActivity('my_ads') : setActiveTab('storefront'),
+                },
+                {
+                  id: 'verification',
+                  title: 'Verification, Ticks & Plans',
+                  subtitle: `${effectivePlan.name} · ${grantedTickSet.size} earned trust tick(s)`,
+                  icon: ShieldCheck,
+                  tone: 'bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-300',
+                  onClick: () => setActiveTab('trust'),
+                },
+                ...(onNavigateAdmin
+                  ? [
+                      {
+                        id: 'admin',
+                        title: isSuperAdmin ? 'Super Admin Control Panel' : 'Team Operations Dashboard',
+                        subtitle: 'Manage listings, countries, themes, templates & users',
+                        icon: ShieldCheck,
+                        tone: 'bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-300',
+                        onClick: onNavigateAdmin,
+                      },
+                    ]
+                  : []),
+              ].map((row) => {
+                const Icon = row.icon;
+                return (
+                  <button
+                    key={row.id}
+                    type="button"
+                    onClick={row.onClick}
+                    className="flex w-full items-center justify-between gap-3 px-4 sm:px-5 py-3.5 text-start hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors cursor-pointer min-h-[60px]"
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <span
+                        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${row.tone}`}
+                      >
+                        <Icon className="h-5 w-5" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                          {row.title}
+                        </p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                          {row.subtitle}
+                        </p>
+                      </div>
+                    </div>
+                    <ChevronRight className="h-4 w-4 shrink-0 text-slate-400 rtl:rotate-180" />
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Quick Share Link, Install App + Sign Out Footer Row */}
           <div className="bk-surface border border-slate-200 dark:border-slate-800 p-4 flex flex-wrap items-center justify-between gap-3">
-            <PWAInstallButton />
+            <div className="flex flex-wrap items-center gap-2">
+              <PWAInstallButton />
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(storefrontDirectUrl);
+                  void handleCopyProfileCard();
+                }}
+                className="bk-control inline-flex items-center gap-1.5 border border-slate-200 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-h-[44px]"
+              >
+                <Copy className="h-3.5 w-3.5" />
+                <span>Copy Store Link</span>
+              </button>
+            </div>
             <button
               type="button"
               onClick={() => void signOutUser()}
