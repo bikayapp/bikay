@@ -14,6 +14,7 @@ import {
 } from 'firebase/auth';
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocFromCache,
@@ -44,6 +45,7 @@ import {
   DEFAULT_AD_SPACES,
 } from '../data/catalogSeed';
 import { convertCurrency, formatCurrency, getUIStrings, LANGUAGES, type UIStrings } from '../data/localization';
+import { getPresetKeysForProfile } from '../data/countryMarketPresets';
 import {
   autoDetectLocationFromSignals,
   getWorldCountry,
@@ -64,9 +66,12 @@ import {
 } from '../data/siteTemplates';
 import { installSupportErrorCapture } from '../lib/supportDiagnostics';
 import {
+  BUILTIN_RESERVED_USERNAMES,
   DEFAULT_SUBSCRIPTION_PLANS,
   DEFAULT_TICK_DEFINITIONS,
   FEATURE_CATALOG,
+  type AdminAuditAction,
+  type AdminAuditLog,
   type AdminRecord,
   type AdminTeamPermission,
   type AdMetrics,
@@ -87,6 +92,7 @@ import {
   type PublicServiceRoutingConfig,
   type ReportStatus,
   type ReportTargetType,
+  type ReservedUsernameRecord,
   type Review,
   type ServiceProviderConfig,
   type SiteTemplateId,
@@ -100,6 +106,7 @@ import {
   type UserPrivate,
   type UserPublic,
   type VerificationRequest,
+  type VerificationStatus,
   type WalletAccount,
   type WalletTransaction,
   type WalletTransfer,
@@ -209,11 +216,59 @@ export type AuthModalMode = 'login' | 'register';
 interface BikayContextValue {
   authReady: boolean;
   user: User | null;
+  realUser: User | null;
+  isImpersonating: boolean;
+  impersonatedUid: string | null;
+  loginAsAccount: (target: UserPublic | string) => Promise<boolean>;
+  exitImpersonation: () => void;
   isAdmin: boolean;
   isSuperAdmin: boolean;
   isTeamMember: boolean;
   currentAdminRecord: AdminRecord | null;
   hasTeamPermission: (perm: AdminTeamPermission) => boolean;
+  reservedUsernames: ReservedUsernameRecord[];
+  isUsernameReservedOrTaken: (
+    username: string,
+    excludeUid?: string
+  ) => { blocked: boolean; reason?: string; ownerUid?: string; assignedToUid?: string };
+  checkUsernameAvailabilityRemote: (
+    username: string,
+    excludeUid?: string
+  ) => Promise<{ available: boolean; reason?: string }>;
+  reserveUsername: (params: {
+    username: string;
+    reason: string;
+    assignedToUid?: string;
+  }) => Promise<boolean>;
+  releaseReservedUsername: (username: string) => Promise<boolean>;
+  adminCreateOrRegisterAccount: (params: {
+    customUid?: string;
+    displayName: string;
+    username?: string;
+    email?: string;
+    phone?: string;
+    countryCode: string;
+    stateName?: string;
+    cityName?: string;
+    villageName?: string;
+    hasStore?: boolean;
+    storeName?: string;
+    storeCodEnabled?: boolean;
+    verificationStatus?: VerificationStatus;
+    subscriptionTier?: string;
+    grantedTicks?: string[];
+    teamRoleTitle?: string;
+    initialWalletBalance?: number;
+    autoLoginAfter?: boolean;
+  }) => Promise<UserPublic | null>;
+  adminAuditLogs: AdminAuditLog[];
+  logAdminAction: (params: {
+    action: AdminAuditAction;
+    targetType: AdminAuditLog['targetType'];
+    targetId: string;
+    countryCode?: string;
+    summary: string;
+  }) => Promise<void>;
   userPublic: UserPublic | null;
   userPrivate: UserPrivate | null;
   needsLocationRegistration: boolean;
@@ -420,6 +475,7 @@ interface BikayContextValue {
     note?: string
   ) => Promise<void>;
   applyCountryPreset: (countryCode: string, preset: CountryFeaturePreset) => Promise<void>;
+  applyCountryPresetToMany: (countryCodes: string[], preset: CountryFeaturePreset) => Promise<void>;
   isFeatureEnabledForUser: (featureKey: FeatureKey, targetUser?: UserPublic | null) => boolean;
   setUserFeatureToggle: (
     targetUid: string,
@@ -439,6 +495,11 @@ interface BikayContextValue {
     userId: string,
     fallback?: { displayName?: string; verified?: boolean; countryCode?: string }
   ) => Promise<UserPublic>;
+  subscribeToUserPresence: (
+    userId: string,
+    onUpdate: (profile: UserPublic | null) => void
+  ) => () => void;
+  unblockSellerLocally: (sellerId: string) => void;
   authModalState: { open: boolean; mode: AuthModalMode };
   openAuthModal: (mode?: AuthModalMode) => void;
   closeAuthModal: () => void;
@@ -520,12 +581,22 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const initialDetected = useMemo(() => autoDetectLocationFromSignals(), []);
 
   const [authReady, setAuthReady] = useState(false);
-  const [user, setUser] = useState<User | null>(null);
+  const [realUser, setRealUser] = useState<User | null>(null);
+  const [impersonatedUid, setImpersonatedUid] = useState<string | null>(() => {
+    try {
+      const saved = sessionStorage.getItem('bikay_impersonated_uid');
+      return saved && /^[a-zA-Z0-9_-]{1,128}$/.test(saved) ? saved : null;
+    } catch {
+      return null;
+    }
+  });
   const [authRevision, setAuthRevision] = useState(0);
   const [isAdminDoc, setIsAdminDoc] = useState(false);
   const [myAdminRecordDoc, setMyAdminRecordDoc] = useState<AdminRecord | null>(null);
   const [userPublic, setUserPublic] = useState<UserPublic | null>(null);
   const [userPrivate, setUserPrivate] = useState<UserPrivate | null>(null);
+  const [reservedUsernames, setReservedUsernames] = useState<ReservedUsernameRecord[]>([]);
+  const [adminAuditLogs, setAdminAuditLogs] = useState<AdminAuditLog[]>([]);
   const [needsLocationRegistration, setNeedsLocationRegistration] = useState(false);
   const [pendingRegistrationCountry, setPendingRegistrationCountry] =
     useState<AutoDetectedLocation>(initialDetected);
@@ -822,26 +893,71 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, []);
 
   const currentAdminRecord = useMemo<AdminRecord | null>(() => {
-    if (!user) return null;
-    const live = adminRecords.find((r) => r.uid === user.uid);
+    if (!realUser) return null;
+    const live = adminRecords.find((r) => r.uid === realUser.uid);
     return live || myAdminRecordDoc;
-  }, [user, adminRecords, myAdminRecordDoc]);
+  }, [realUser, adminRecords, myAdminRecordDoc]);
 
   const isSuperAdmin = Boolean(
-    user &&
-      user.emailVerified &&
-      (user.email === ADMIN_EMAIL ||
+    realUser &&
+      realUser.emailVerified &&
+      (realUser.email === ADMIN_EMAIL ||
         (currentAdminRecord?.role === 'admin' && currentAdminRecord?.active !== false))
   );
 
   const isTeamMember = Boolean(
-    user &&
-      user.emailVerified &&
+    realUser &&
+      realUser.emailVerified &&
       (isSuperAdmin ||
         (isAdminDoc && currentAdminRecord !== null && currentAdminRecord.active !== false))
   );
 
   const isAdmin = Boolean(isSuperAdmin || isTeamMember);
+
+  const activeImpersonatedUid =
+    isSuperAdmin && impersonatedUid && realUser && impersonatedUid !== realUser.uid
+      ? impersonatedUid
+      : null;
+  const isImpersonating = Boolean(activeImpersonatedUid);
+  const effectiveUid = activeImpersonatedUid || realUser?.uid || null;
+
+  const user = useMemo<User | null>(() => {
+    if (!realUser) return null;
+    if (!isImpersonating || !activeImpersonatedUid) return realUser;
+    const targetName =
+      userPublic?.uid === activeImpersonatedUid
+        ? userPublic.displayName
+        : adminAllUsers.find((u) => u.uid === activeImpersonatedUid)?.displayName ||
+          activeImpersonatedUid;
+    const targetAvatar =
+      userPublic?.uid === activeImpersonatedUid
+        ? userPublic.avatarUrl || null
+        : adminAllUsers.find((u) => u.uid === activeImpersonatedUid)?.avatarUrl || null;
+    const targetEmail =
+      userPrivate?.uid === activeImpersonatedUid && userPrivate.email
+        ? userPrivate.email
+        : `${
+            userPublic?.username || activeImpersonatedUid
+          }@bikay.app`;
+
+    return {
+      ...realUser,
+      uid: activeImpersonatedUid,
+      displayName: targetName,
+      photoURL: targetAvatar,
+      email: targetEmail,
+      emailVerified: true,
+      getIdToken: (forceRefresh?: boolean) => realUser.getIdToken(forceRefresh),
+      getIdTokenResult: (forceRefresh?: boolean) => realUser.getIdTokenResult(forceRefresh),
+    } as User;
+  }, [
+    realUser,
+    isImpersonating,
+    activeImpersonatedUid,
+    userPublic,
+    userPrivate,
+    adminAllUsers,
+  ]);
 
   const hasTeamPermission = useCallback(
     (perm: AdminTeamPermission): boolean => {
@@ -856,6 +972,583 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return true;
     },
     [isSuperAdmin, isTeamMember, currentAdminRecord]
+  );
+
+  const logAdminAction = useCallback(
+    async (params: {
+      action: AdminAuditAction;
+      targetType: AdminAuditLog['targetType'];
+      targetId: string;
+      countryCode?: string;
+      summary: string;
+    }): Promise<void> => {
+      if (!realUser || !realUser.emailVerified || !isAdmin) return;
+      const logId = `alog_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const actorName = (
+        currentAdminRecord?.displayName ||
+        realUser.displayName ||
+        realUser.email ||
+        'Admin'
+      )
+        .trim()
+        .slice(0, 80);
+      const payload: Record<string, unknown> = {
+        id: logId,
+        actorUid: realUser.uid,
+        actorName: actorName || 'Admin',
+        actorRole: isSuperAdmin ? 'super_admin' : 'team_member',
+        action: params.action,
+        targetType: params.targetType,
+        targetId: (params.targetId || 'platform').slice(0, 128),
+        summary: (params.summary || params.action).trim().slice(0, 240),
+        createdAt: serverTimestamp(),
+      };
+      if (params.countryCode) {
+        payload.countryCode = params.countryCode.slice(0, 10);
+      }
+      try {
+        await setDoc(doc(db, 'adminAuditLogs', logId), payload);
+      } catch {
+        // Non-blocking audit logging
+      }
+    },
+    [realUser, isAdmin, isSuperAdmin, currentAdminRecord]
+  );
+
+  const isUsernameReservedOrTaken = useCallback(
+    (
+      rawUsername: string,
+      excludeUid?: string
+    ): { blocked: boolean; reason?: string; ownerUid?: string; assignedToUid?: string } => {
+      const clean = rawUsername
+        .trim()
+        .toLowerCase()
+        .replace(/^_+|_+$/g, '');
+      if (!clean) return { blocked: false };
+
+      if (BUILTIN_RESERVED_USERNAMES.includes(clean)) {
+        return {
+          blocked: true,
+          reason: `Protected Bikay system handle (@${clean})`,
+        };
+      }
+
+      const reservedRec = reservedUsernames.find(
+        (r) => r.username.toLowerCase() === clean && r.active !== false
+      );
+      if (reservedRec && (!excludeUid || reservedRec.assignedToUid !== excludeUid)) {
+        return {
+          blocked: true,
+          reason: `Reserved by Super Admin (${reservedRec.reason})`,
+          assignedToUid: reservedRec.assignedToUid,
+        };
+      }
+
+      const existingOwner = adminAllUsers.find(
+        (u) =>
+          (u.username || '').trim().toLowerCase() === clean &&
+          (!excludeUid || u.uid !== excludeUid)
+      );
+      if (existingOwner) {
+        return {
+          blocked: true,
+          reason: `@${clean} is already registered to another member`,
+          ownerUid: existingOwner.uid,
+        };
+      }
+
+      return { blocked: false };
+    },
+    [reservedUsernames, adminAllUsers]
+  );
+
+  const checkUsernameAvailabilityRemote = useCallback(
+    async (
+      rawUsername: string,
+      excludeUid?: string
+    ): Promise<{ available: boolean; reason?: string }> => {
+      const clean = rawUsername
+        .trim()
+        .toLowerCase()
+        .replace(/^_+|_+$/g, '');
+      if (!clean) return { available: true };
+      if (!/^[a-z0-9_]{3,32}$/.test(clean)) {
+        return {
+          available: false,
+          reason: 'Use 3–32 lowercase letters, numbers, or underscores.',
+        };
+      }
+
+      const localCheck = isUsernameReservedOrTaken(clean, excludeUid);
+      if (localCheck.blocked) {
+        return { available: false, reason: localCheck.reason };
+      }
+
+      try {
+        const resSnap = await getDoc(doc(db, 'reservedUsernames', clean));
+        if (resSnap.exists()) {
+          const data = resSnap.data() as ReservedUsernameRecord;
+          if (data.active !== false && (!excludeUid || data.assignedToUid !== excludeUid)) {
+            return {
+              available: false,
+              reason: `Reserved by Super Admin (${data.reason})`,
+            };
+          }
+        }
+        const dupSnap = await getDocs(
+          query(collection(db, 'usersPublic'), where('username', '==', clean), limit(2))
+        );
+        const conflict = dupSnap.docs.find((d) => !excludeUid || d.id !== excludeUid);
+        if (conflict) {
+          return {
+            available: false,
+            reason: `@${clean} is already taken by another account`,
+          };
+        }
+      } catch {
+        // Fallback to local checks if offline
+      }
+      return { available: true };
+    },
+    [isUsernameReservedOrTaken]
+  );
+
+  const loginAsAccount = useCallback(
+    async (target: UserPublic | string): Promise<boolean> => {
+      if (!isSuperAdmin || !realUser) {
+        showToast('Only Super Admin can log into another account.');
+        return false;
+      }
+
+      let resolvedUid = '';
+      let resolvedName = '';
+
+      if (typeof target === 'string') {
+        const trimmed = target.trim();
+        if (!trimmed) {
+          showToast('Enter a valid Account ID or @username.');
+          return false;
+        }
+        const handleLookup = trimmed.replace(/^@/, '').toLowerCase();
+        const localMatch =
+          adminAllUsers.find((u) => u.uid === trimmed) ||
+          adminAllUsers.find((u) => (u.username || '').toLowerCase() === handleLookup);
+        if (localMatch) {
+          resolvedUid = localMatch.uid;
+          resolvedName = localMatch.displayName;
+        } else {
+          if (/^[a-zA-Z0-9_-]{1,128}$/.test(trimmed)) {
+            try {
+              const directSnap = await getDoc(doc(db, 'usersPublic', trimmed));
+              if (directSnap.exists()) {
+                const pub = directSnap.data() as UserPublic;
+                resolvedUid = pub.uid;
+                resolvedName = pub.displayName;
+              }
+            } catch {
+              // fallback to username query below
+            }
+          }
+          if (!resolvedUid && /^[a-z0-9_]{3,32}$/.test(handleLookup)) {
+            try {
+              const unameSnap = await getDocs(
+                query(collection(db, 'usersPublic'), where('username', '==', handleLookup), limit(1))
+              );
+              if (!unameSnap.empty) {
+                const pub = unameSnap.docs[0].data() as UserPublic;
+                resolvedUid = pub.uid;
+                resolvedName = pub.displayName;
+              }
+            } catch {
+              // ignore
+            }
+          }
+          if (!resolvedUid) {
+            showToast(`No registered account found for "${trimmed}". Create it first or check the ID.`);
+            return false;
+          }
+        }
+      } else {
+        resolvedUid = target.uid;
+        resolvedName = target.displayName;
+      }
+
+      if (resolvedUid === realUser.uid) {
+        try {
+          sessionStorage.removeItem('bikay_impersonated_uid');
+        } catch {
+          // ignore
+        }
+        setImpersonatedUid(null);
+        showToast('Returned to your Super Admin account');
+        return true;
+      }
+
+      try {
+        sessionStorage.setItem('bikay_impersonated_uid', resolvedUid);
+      } catch {
+        // ignore
+      }
+      setImpersonatedUid(resolvedUid);
+      setNeedsLocationRegistration(false);
+      void logAdminAction({
+        action: 'login_as_account',
+        targetType: 'user',
+        targetId: resolvedUid,
+        summary: `Super Admin logged into account ${resolvedName || resolvedUid} (${resolvedUid})`,
+      });
+      showToast(`Logged in as ${resolvedName || resolvedUid}`);
+      return true;
+    },
+    [isSuperAdmin, realUser, adminAllUsers, logAdminAction, showToast]
+  );
+
+  const exitImpersonation = useCallback(() => {
+    try {
+      sessionStorage.removeItem('bikay_impersonated_uid');
+    } catch {
+      // ignore
+    }
+    setImpersonatedUid(null);
+    showToast('Returned to Super Admin account');
+  }, [showToast]);
+
+  const reserveUsername = useCallback(
+    async (params: {
+      username: string;
+      reason: string;
+      assignedToUid?: string;
+    }): Promise<boolean> => {
+      if (!isSuperAdmin || !realUser) {
+        showToast('Only Super Admin can reserve usernames.');
+        return false;
+      }
+      const cleanUsername = params.username
+        .trim()
+        .toLowerCase()
+        .replace(/^@/, '')
+        .replace(/[^a-z0-9_]/g, '_')
+        .replace(/_+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 32);
+
+      if (!/^[a-z0-9_]{3,32}$/.test(cleanUsername)) {
+        showToast('Reserved username must be 3–32 lowercase letters, numbers, or underscores.');
+        return false;
+      }
+
+      const cleanAssignUid = params.assignedToUid?.trim() || '';
+      const payload: Record<string, unknown> = {
+        username: cleanUsername,
+        reason: (params.reason.trim() || 'Super Admin Reserved Handle').slice(0, 120),
+        reservedByUid: realUser.uid,
+        active: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (cleanAssignUid && /^[a-zA-Z0-9_-]{1,128}$/.test(cleanAssignUid)) {
+        payload.assignedToUid = cleanAssignUid;
+      }
+
+      try {
+        const existingRes = await getDoc(doc(db, 'reservedUsernames', cleanUsername));
+        if (existingRes.exists() && existingRes.data()?.createdAt) {
+          payload.createdAt = existingRes.data().createdAt;
+        }
+        await setDoc(doc(db, 'reservedUsernames', cleanUsername), payload);
+
+        if (cleanAssignUid) {
+          try {
+            await updateDoc(doc(db, 'usersPublic', cleanAssignUid), {
+              username: cleanUsername,
+              updatedAt: serverTimestamp(),
+            });
+          } catch {
+            // Target user doc may be created afterwards
+          }
+        }
+
+        void logAdminAction({
+          action: cleanAssignUid ? 'assign_username' : 'reserve_username',
+          targetType: 'username',
+          targetId: cleanUsername,
+          summary: cleanAssignUid
+            ? `Reserved @${cleanUsername} and assigned to ID ${cleanAssignUid}`
+            : `Reserved @${cleanUsername} (${String(payload.reason)})`,
+        });
+        showToast(
+          cleanAssignUid
+            ? `Reserved @${cleanUsername} & assigned to ${cleanAssignUid}`
+            : `Reserved @${cleanUsername} — blocked for public signup`
+        );
+        return true;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `reservedUsernames/${cleanUsername}`);
+        return false;
+      }
+    },
+    [isSuperAdmin, realUser, logAdminAction, showToast]
+  );
+
+  const releaseReservedUsername = useCallback(
+    async (rawUsername: string): Promise<boolean> => {
+      if (!isSuperAdmin) {
+        showToast('Only Super Admin can release reserved usernames.');
+        return false;
+      }
+      const cleanUsername = rawUsername.trim().toLowerCase().replace(/^@/, '');
+      if (!/^[a-z0-9_]{3,32}$/.test(cleanUsername)) return false;
+      try {
+        await deleteDoc(doc(db, 'reservedUsernames', cleanUsername));
+        void logAdminAction({
+          action: 'release_username',
+          targetType: 'username',
+          targetId: cleanUsername,
+          summary: `Released reserved username @${cleanUsername}`,
+        });
+        showToast(`Released @${cleanUsername}`);
+        return true;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `reservedUsernames/${cleanUsername}`);
+        return false;
+      }
+    },
+    [isSuperAdmin, logAdminAction, showToast]
+  );
+
+  const adminCreateOrRegisterAccount = useCallback(
+    async (params: {
+      customUid?: string;
+      displayName: string;
+      username?: string;
+      email?: string;
+      phone?: string;
+      countryCode: string;
+      stateName?: string;
+      cityName?: string;
+      villageName?: string;
+      hasStore?: boolean;
+      storeName?: string;
+      storeCodEnabled?: boolean;
+      verificationStatus?: VerificationStatus;
+      subscriptionTier?: string;
+      grantedTicks?: string[];
+      teamRoleTitle?: string;
+      initialWalletBalance?: number;
+      autoLoginAfter?: boolean;
+    }): Promise<UserPublic | null> => {
+      if (!isSuperAdmin || !realUser) {
+        showToast('Only Super Admin can register arbitrary accounts or IDs.');
+        return null;
+      }
+
+      const rawCustomId = (params.customUid || '')
+        .trim()
+        .replace(/[^a-zA-Z0-9_-]/g, '_')
+        .slice(0, 128);
+      const targetUid =
+        rawCustomId || `acct_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+      if (!/^[a-zA-Z0-9_-]{1,128}$/.test(targetUid)) {
+        showToast('Account ID must contain 1–128 letters, numbers, underscores, or hyphens.');
+        return null;
+      }
+
+      const countryObj = getWorldCountry(params.countryCode || 'US');
+      const stateObj =
+        countryObj.states.find((s) => s.name === params.stateName) || countryObj.states[0];
+      const cityObj =
+        stateObj.cities.find((c) => c.name === params.cityName) || stateObj.cities[0];
+      const villageObj =
+        cityObj.villages.find((v) => v.name === params.villageName) || cityObj.villages[0];
+
+      const cleanDisplayName = params.displayName.trim().slice(0, 80);
+      if (cleanDisplayName.length < 2) {
+        showToast('Display Name must be at least 2 characters.');
+        return null;
+      }
+
+      const cleanUsername = (params.username || '')
+        .trim()
+        .toLowerCase()
+        .replace(/^@/, '')
+        .replace(/[^a-z0-9_]/g, '_')
+        .replace(/_+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 32);
+
+      const hasStore = Boolean(params.hasStore && params.storeName?.trim());
+      const cleanStoreName = hasStore ? (params.storeName || '').trim().slice(0, 80) : '';
+      const cleanEmail =
+        (params.email || '').trim().slice(0, 120) ||
+        `${cleanUsername || targetUid}@bikay.app`;
+
+      const ticksArr = Array.isArray(params.grantedTicks)
+        ? params.grantedTicks.slice(0, 16)
+        : params.verificationStatus === 'verified'
+        ? ['identity_tick']
+        : [];
+
+      const verStatus: VerificationStatus =
+        params.verificationStatus || (ticksArr.length > 0 ? 'verified' : 'unverified');
+
+      const pubPayload: Record<string, unknown> = {
+        uid: targetUid,
+        displayName: cleanDisplayName,
+        bio: `Verified marketplace profile in ${cityObj.name}, ${countryObj.name}.`.slice(0, 320),
+        countryCode: countryObj.code,
+        countryLocked: true,
+        state: stateObj.name.slice(0, 80),
+        city: cityObj.name.slice(0, 80),
+        village: (villageObj?.name || cityObj.name).slice(0, 80),
+        preferredLanguage: language,
+        preferredCurrency: countryObj.currency,
+        hasStore,
+        storeName: cleanStoreName,
+        storeTagline: hasStore ? 'Direct store managed on Bikay' : '',
+        storeCodEnabled: hasStore ? params.storeCodEnabled !== false : false,
+        verificationStatus: verStatus,
+        subscriptionTier: (params.subscriptionTier || 'free').slice(0, 32),
+        walletEnabled: true,
+        ratingAvg: 0,
+        ratingCount: 0,
+        completedSales: 0,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+
+      if (cleanUsername && /^[a-z0-9_]{3,32}$/.test(cleanUsername)) {
+        pubPayload.username = cleanUsername;
+      }
+      if (ticksArr.length > 0) {
+        pubPayload.grantedTicks = ticksArr;
+      }
+      if (params.teamRoleTitle?.trim()) {
+        pubPayload.teamRoleTitle = params.teamRoleTitle.trim().slice(0, 60);
+      }
+
+      const privPayload: Record<string, unknown> = {
+        uid: targetUid,
+        email: cleanEmail,
+        phone: (params.phone || '').trim().slice(0, 32),
+        address: '',
+        pushEnabled: false,
+        emailAlerts: true,
+        darkMode: false,
+        savedListingIds: [],
+        updatedAt: serverTimestamp(),
+      };
+
+      const initBal = Math.max(
+        0,
+        Math.round((Number(params.initialWalletBalance) || 0) * 100) / 100
+      );
+
+      try {
+        const existingPub = await getDoc(doc(db, 'usersPublic', targetUid));
+        const batch = writeBatch(db);
+
+        if (existingPub.exists()) {
+          const prev = existingPub.data();
+          if (prev?.createdAt) pubPayload.createdAt = prev.createdAt;
+          if (typeof prev?.ratingAvg === 'number') pubPayload.ratingAvg = prev.ratingAvg;
+          if (typeof prev?.ratingCount === 'number') pubPayload.ratingCount = prev.ratingCount;
+          if (typeof prev?.completedSales === 'number') pubPayload.completedSales = prev.completedSales;
+        }
+
+        batch.set(doc(db, 'usersPublic', targetUid), pubPayload);
+        batch.set(doc(db, 'usersPrivate', targetUid), privPayload);
+
+        batch.set(doc(db, 'wallets', targetUid), {
+          uid: targetUid,
+          balance: initBal,
+          currency: countryObj.currency,
+          walletEnabled: true,
+          frozen: false,
+          totalTopUp: initBal,
+          totalSpent: 0,
+          totalReceived: 0,
+          totalWithdrawn: 0,
+          note: initBal > 0 ? 'Initial balance credited by Super Admin' : 'Initialized by Super Admin',
+          updatedAt: serverTimestamp(),
+        });
+
+        if (initBal > 0) {
+          const txId = `wtx_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+          batch.set(doc(db, 'walletTransactions', txId), {
+            id: txId,
+            userId: targetUid,
+            type: 'admin_adjustment',
+            amount: initBal,
+            currency: countryObj.currency,
+            balanceAfter: initBal,
+            status: 'completed',
+            method: 'admin_console',
+            note: 'Initial balance credited during account registration',
+            actorId: realUser.uid,
+            createdAt: serverTimestamp(),
+          });
+        }
+
+        if (cleanUsername && /^[a-z0-9_]{3,32}$/.test(cleanUsername)) {
+          const resSnap = await getDoc(doc(db, 'reservedUsernames', cleanUsername));
+          if (resSnap.exists()) {
+            batch.update(doc(db, 'reservedUsernames', cleanUsername), {
+              assignedToUid: targetUid,
+              active: true,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+
+        await batch.commit();
+
+        const created: UserPublic = {
+          uid: targetUid,
+          displayName: cleanDisplayName,
+          username: cleanUsername || undefined,
+          countryCode: countryObj.code,
+          countryLocked: true,
+          state: stateObj.name,
+          city: cityObj.name,
+          village: villageObj?.name || cityObj.name,
+          preferredLanguage: language,
+          preferredCurrency: countryObj.currency,
+          hasStore,
+          storeName: cleanStoreName,
+          storeCodEnabled: hasStore ? params.storeCodEnabled !== false : false,
+          verificationStatus: verStatus,
+          subscriptionTier: (params.subscriptionTier || 'free').slice(0, 32),
+          grantedTicks: ticksArr,
+          teamRoleTitle: params.teamRoleTitle?.trim() || undefined,
+          walletEnabled: true,
+          ratingAvg: (pubPayload.ratingAvg as number) || 0,
+          ratingCount: (pubPayload.ratingCount as number) || 0,
+          completedSales: (pubPayload.completedSales as number) || 0,
+        };
+
+        void logAdminAction({
+          action: 'create_account',
+          targetType: 'user',
+          targetId: targetUid,
+          countryCode: countryObj.code,
+          summary: `Super Admin registered account ${cleanDisplayName} (${cleanUsername ? `@${cleanUsername} · ` : ''}${targetUid})`,
+        });
+
+        showToast(
+          `Registered account "${cleanDisplayName}" (${targetUid})${cleanUsername ? ` · @${cleanUsername}` : ''}`
+        );
+
+        if (params.autoLoginAfter) {
+          await loginAsAccount(created);
+        }
+        return created;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `usersPublic/${targetUid}`);
+        return null;
+      }
+    },
+    [isSuperAdmin, realUser, language, logAdminAction, loginAsAccount, showToast]
   );
 
   const effectiveCountryCode = userPublic?.countryCode || detectedCountryCode;
@@ -1094,16 +1787,23 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
       bootstrapAttemptRef.current = 0;
 
-      setUser(firebaseUser);
+      setRealUser(firebaseUser);
       setAuthReady(true);
       initialNotifsLoaded.current = false;
       seenNotificationIds.current.clear();
 
       if (!firebaseUser) {
+        try {
+          sessionStorage.removeItem('bikay_impersonated_uid');
+        } catch {
+          // ignore
+        }
+        setImpersonatedUid(null);
         setIsAdminDoc(false);
         setMyAdminRecordDoc(null);
         setUserPublic(null);
         setUserPrivate(null);
+        setAdminAuditLogs([]);
         setNeedsLocationRegistration(false);
         setMyListings([]);
         setMyAds([]);
@@ -1195,6 +1895,14 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         .replace(/^_+|_+$/g, '')
         .slice(0, 32);
       const validUsername = /^[a-z0-9_]{3,32}$/.test(rawUsername) ? rawUsername : '';
+      if (validUsername && !isSuperAdmin) {
+        const availability = await checkUsernameAvailabilityRemote(validUsername, user.uid);
+        if (!availability.available) {
+          throw new Error(
+            availability.reason || `Username @${validUsername} is reserved or unavailable.`
+          );
+        }
+      }
       const hasStore = Boolean(params.hasStore && params.storeName?.trim());
       const cleanStoreName = hasStore ? (params.storeName || '').trim().slice(0, 80) : '';
       const cleanStoreTagline = hasStore ? (params.storeTagline || '').trim().slice(0, 160) : '';
@@ -1257,7 +1965,7 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         handleFirestoreError(err, OperationType.CREATE, `usersPublic/${user.uid}`);
       }
     },
-    [user, language, showToast]
+    [user, isSuperAdmin, checkUsernameAvailabilityRemote, language, showToast]
   );
 
   const cancelLocationRegistration = useCallback(async () => {
@@ -1320,6 +2028,7 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           ticksSnap,
           plansSnap,
           routingSnap,
+          reservedSnap,
         ] = await Promise.all([
           getDocs(query(collection(db, 'reviews'), where('rating', '>=', 1), limit(120))),
           getDocs(query(collection(db, 'advertisements'), where('status', '==', 'active'), limit(60))),
@@ -1329,6 +2038,7 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           getDocs(query(collection(db, 'tickDefinitions'), where('enabled', '==', true), limit(40))),
           getDocs(query(collection(db, 'subscriptionPlans'), where('active', '==', true), limit(20))),
           getDocs(query(collection(db, 'publicServiceRouting'), where('active', '==', true), limit(2))),
+          getDocs(query(collection(db, 'reservedUsernames'), limit(200))),
         ]);
         if (cancelled) return;
         setReviews(reviewsSnap.docs.map((d) => d.data() as Review));
@@ -1351,6 +2061,7 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           setPublicServiceRouting(merged);
           setActiveServiceRoutingConfig(merged);
         }
+        setReservedUsernames(reservedSnap.docs.map((d) => d.data() as ReservedUsernameRecord));
       } catch (err) {
         if (!cancelled && !isFirestoreOfflineError(err)) {
           handleListenerError(err, OperationType.LIST, 'publicConfig');
@@ -1366,10 +2077,36 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   // Authenticated profile, activity, chat, orders, notifications & moderation listeners
   useEffect(() => {
-    if (!isNetworkOnline || !authReady || !user || !user.emailVerified) return;
+    if (!isNetworkOnline || !authReady || !realUser || !realUser.emailVerified || !effectiveUid) return;
 
-    const uid = user.uid;
+    const uid = effectiveUid;
+    setUserPublic(null);
+    setUserPrivate(null);
+    setMyListings([]);
+    setBuyerConvos([]);
+    setSellerConvos([]);
+    setBuyerOrders([]);
+    setSellerOrders([]);
+    setNotifications([]);
+    setMyAds([]);
+    setWallet(null);
+    setWalletTransactions([]);
+    setIncomingTransfers([]);
+    setOutgoingTransfers([]);
+    setMyReports([]);
+    setMySupportTickets([]);
+    initialNotifsLoaded.current = false;
+    seenNotificationIds.current.clear();
+
     const unsubs: (() => void)[] = [];
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'reservedUsernames'), limit(200)),
+        (snap) => setReservedUsernames(snap.docs.map((d) => d.data() as ReservedUsernameRecord)),
+        (err) => handleListenerError(err, OperationType.LIST, 'reservedUsernames')
+      )
+    );
 
     unsubs.push(
       onSnapshot(
@@ -1653,7 +2390,7 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       )
     );
 
-    if (isAdmin) {
+    if (isSuperAdmin) {
       unsubs.push(
         onSnapshot(
           query(collection(db, 'wallets'), limit(200)),
@@ -1661,12 +2398,27 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           (err) => handleListenerError(err, OperationType.LIST, 'wallets')
         )
       );
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'adminAuditLogs'), limit(120)),
+          (snap) => {
+            const rows = snap.docs.map((d) => d.data() as AdminAuditLog);
+            rows.sort((a, b) => {
+              const ta = (a.createdAt as { toMillis?: () => number })?.toMillis?.() ?? 0;
+              const tb = (b.createdAt as { toMillis?: () => number })?.toMillis?.() ?? 0;
+              return tb - ta;
+            });
+            setAdminAuditLogs(rows);
+          },
+          (err) => handleListenerError(err, OperationType.LIST, 'adminAuditLogs')
+        )
+      );
     }
 
     return () => {
       unsubs.forEach((fn) => fn());
     };
-  }, [isNetworkOnline, authReady, user, authRevision, isAdmin, isSuperAdmin, showToast, handleListenerError]);
+  }, [isNetworkOnline, authReady, realUser, effectiveUid, authRevision, isAdmin, isSuperAdmin, showToast, handleListenerError]);
 
   const refreshAdMetrics = useCallback(async () => {
     try {
@@ -3263,10 +4015,17 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           status: 'completed',
           method: 'admin_console',
           note: (note.trim() || `Admin ${cleanDelta > 0 ? 'credit' : 'debit'}`).slice(0, 240),
-          actorId: user?.uid || 'admin',
+          actorId: realUser?.uid || user?.uid || 'admin',
           createdAt: serverTimestamp(),
         });
         await batch.commit();
+        void logAdminAction({
+          action: 'wallet_adjust',
+          targetType: 'wallet',
+          targetId: targetUid,
+          summary: `${cleanDelta > 0 ? 'Credited' : 'Debited'} ${Math.abs(cleanDelta)} ${targetCurrency} for ${resolvedUser?.displayName || targetUid}`,
+          countryCode: resolvedUser?.countryCode,
+        });
         showToast(
           `Updated ${resolvedUser?.displayName || 'member'} balance to ${nextBalance.toLocaleString()} ${targetCurrency}`
         );
@@ -3274,7 +4033,7 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         handleFirestoreError(err, OperationType.WRITE, `wallets/${targetUid}`);
       }
     },
-    [isAdmin, adminAllUsers, adminAllWallets, effectiveCountryCode, user?.uid, showToast]
+    [isAdmin, adminAllUsers, adminAllWallets, effectiveCountryCode, realUser?.uid, user?.uid, logAdminAction, showToast]
   );
 
   const adminSetUserWalletLimit = useCallback(
@@ -3497,56 +4256,10 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const scopeType = cc === 'GLOBAL' ? 'global' : 'country';
       const batch = writeBatch(db);
 
-      const coreKeys = new Set<FeatureKey>([
-        'classified_ads_posting',
-        'storefront_cod',
-        'real_estate_hub',
-        'auto_vehicles_hub',
-        'chat_offers',
-        'escrow_payments',
-        'seller_reviews',
-        'abuse_reporting',
-        'support_help_center',
-        'google_maps_view',
-        'saved_alerts_pins',
-        'dark_mode_switching',
-        'currency_selector',
-        'public_profile_discovery',
-      ]);
-
-      const classifiedsOnlyKeys = new Set<FeatureKey>([
-        'classified_ads_posting',
-        'real_estate_hub',
-        'auto_vehicles_hub',
-        'chat_offers',
-        'abuse_reporting',
-        'support_help_center',
-        'google_maps_view',
-        'saved_alerts_pins',
-        'dark_mode_switching',
-        'currency_selector',
-        'public_profile_discovery',
-      ]);
-
-      const readOnlyKeys = new Set<FeatureKey>([
-        'real_estate_hub',
-        'auto_vehicles_hub',
-        'support_help_center',
-        'abuse_reporting',
-        'google_maps_view',
-        'dark_mode_switching',
-        'currency_selector',
-      ]);
+      const targetKeys = getPresetKeysForProfile(preset);
 
       FEATURE_CATALOG.forEach((feat) => {
-        let enabled = true;
-        if (preset === 'commerce_core') {
-          enabled = coreKeys.has(feat.key);
-        } else if (preset === 'classifieds_only') {
-          enabled = classifiedsOnlyKeys.has(feat.key);
-        } else if (preset === 'maintenance_readonly') {
-          enabled = readOnlyKeys.has(feat.key);
-        }
+        const enabled = targetKeys.has(feat.key);
 
         const ruleId = `country_${cc}_${feat.key}`;
         batch.set(doc(db, 'featureToggles', ruleId), {
@@ -3564,6 +4277,60 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       try {
         await batch.commit();
         showToast(`Applied ${preset.replace(/_/g, ' ')} profile to ${cc}`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, 'featureToggles');
+      }
+    },
+    [isSuperAdmin, showToast]
+  );
+
+  const applyCountryPresetToMany = useCallback(
+    async (countryCodes: string[], preset: CountryFeaturePreset) => {
+      if (!isSuperAdmin) {
+        showToast('Only Super Admins can bulk-update country profiles.');
+        return;
+      }
+      const uniqueCodes = Array.from(
+        new Set(
+          countryCodes
+            .map((c) => c.trim().toUpperCase())
+            .filter(Boolean)
+            .map((c) => (c === 'GLOBAL' ? 'GLOBAL' : c.slice(0, 2)))
+        )
+      );
+      if (uniqueCodes.length === 0) {
+        showToast('Select at least one country first.');
+        return;
+      }
+      const targetKeys = getPresetKeysForProfile(preset);
+      const chunks: string[][] = [];
+      for (let i = 0; i < uniqueCodes.length; i += 14) {
+        chunks.push(uniqueCodes.slice(i, i + 14));
+      }
+      try {
+        for (const group of chunks) {
+          const batch = writeBatch(db);
+          group.forEach((cc) => {
+            const scopeType = cc === 'GLOBAL' ? 'global' : 'country';
+            FEATURE_CATALOG.forEach((feat) => {
+              const ruleId = `country_${cc}_${feat.key}`;
+              batch.set(doc(db, 'featureToggles', ruleId), {
+                id: ruleId,
+                featureKey: feat.key,
+                scopeType,
+                scopeValue: cc,
+                countryCode: cc,
+                enabled: targetKeys.has(feat.key),
+                note: `Bulk preset (${preset.replace(/_/g, ' ')}) applied for ${cc}`,
+                updatedAt: serverTimestamp(),
+              });
+            });
+          });
+          await batch.commit();
+        }
+        showToast(
+          `Applied ${preset.replace(/_/g, ' ')} to ${uniqueCodes.length} market(s)`
+        );
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, 'featureToggles');
       }
@@ -3701,7 +4468,7 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (!auth.currentUser) return false;
     await auth.currentUser.reload();
     const refreshed = auth.currentUser;
-    setUser(refreshed);
+    setRealUser(refreshed);
     if (refreshed?.emailVerified) {
       await refreshed.getIdToken(true);
       await bootstrapAuthenticatedProfile(refreshed);
@@ -3714,9 +4481,27 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [bootstrapAuthenticatedProfile, showToast]);
 
   const signOutUser = useCallback(async () => {
+    const activeRealUid = realUser?.uid;
+    if (activeRealUid && userPublic && activeRealUid === userPublic.uid && realUser?.emailVerified) {
+      try {
+        await updateDoc(doc(db, 'usersPublic', activeRealUid), {
+          isOnline: false,
+          lastActiveAt: Date.now(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch {
+        // Best-effort offline stamp on sign out
+      }
+    }
+    try {
+      sessionStorage.removeItem('bikay_impersonated_uid');
+    } catch {
+      // ignore
+    }
+    setImpersonatedUid(null);
     await signOut(auth);
     showToast('Signed out');
-  }, [showToast]);
+  }, [realUser?.uid, realUser?.emailVerified, userPublic, showToast]);
 
   const toggleDarkMode = useCallback(async () => {
     const next = !darkMode;
@@ -4019,11 +4804,40 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         } catch {
           // ignore
         }
+        if (user && userPrivate && !isImpersonating) {
+          void updateDoc(doc(db, 'usersPrivate', user.uid), {
+            blockedUserIds: next,
+            updatedAt: serverTimestamp(),
+          }).catch(() => {});
+        }
         return next;
       });
       showToast(label ? `Hidden listings from ${label} on this device` : 'Hidden seller listings on this device');
     },
-    [showToast]
+    [showToast, user, userPrivate, isImpersonating]
+  );
+
+  const unblockSellerLocally = useCallback(
+    (sellerId: string) => {
+      if (!sellerId) return;
+      setBlockedSellerIds((prev) => {
+        const next = prev.filter((id) => id !== sellerId);
+        try {
+          localStorage.setItem('bikay_blocked_sellers', JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        if (user && userPrivate && !isImpersonating) {
+          void updateDoc(doc(db, 'usersPrivate', user.uid), {
+            blockedUserIds: next,
+            updatedAt: serverTimestamp(),
+          }).catch(() => {});
+        }
+        return next;
+      });
+      showToast('Seller unblocked and listings restored');
+    },
+    [showToast, user, userPrivate, isImpersonating]
   );
 
   const clearBlockedSellers = useCallback(() => {
@@ -4033,8 +4847,14 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } catch {
       // ignore
     }
+    if (user && userPrivate && !isImpersonating) {
+      void updateDoc(doc(db, 'usersPrivate', user.uid), {
+        blockedUserIds: [],
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+    }
     showToast('Restored previously muted sellers and stores');
-  }, [showToast]);
+  }, [showToast, user, userPrivate, isImpersonating]);
 
   const hideAdLocally = useCallback(
     (adId: string) => {
@@ -4299,6 +5119,75 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     },
     [user, userPublic, adminAllUsers, listings, reviews, effectiveCountryCode]
   );
+
+  const subscribeToUserPresence = useCallback(
+    (userId: string, onUpdate: (profile: UserPublic | null) => void): (() => void) => {
+      if (!/^[a-zA-Z0-9_-]{1,128}$/.test(userId) || userId.startsWith('sample_seller_')) {
+        onUpdate(null);
+        return () => {};
+      }
+      const refDoc = doc(db, 'usersPublic', userId);
+      const unsub = onSnapshot(
+        refDoc,
+        (snap) => {
+          if (snap.exists()) {
+            const prof = snap.data() as UserPublic;
+            publicProfilesCacheRef.current[userId] = prof;
+            onUpdate(prof);
+          } else {
+            onUpdate(null);
+          }
+        },
+        () => {
+          onUpdate(publicProfilesCacheRef.current[userId] || null);
+        }
+      );
+      return unsub;
+    },
+    []
+  );
+
+  // Live online / last-seen presence heartbeat (quota-friendly 90s interval, respecting user privacy)
+  const presenceShowOnline = userPublic?.privacySettings?.showOnlineStatus !== false;
+  useEffect(() => {
+    if (!authReady || !realUser?.uid || !realUser.emailVerified || isImpersonating || !userPublic) {
+      return;
+    }
+    const uid = realUser.uid;
+    if (userPublic.uid !== uid) return;
+
+    const writePresence = (online: boolean) => {
+      const nextOnline = online && presenceShowOnline;
+      void updateDoc(doc(db, 'usersPublic', uid), {
+        isOnline: nextOnline,
+        ...(presenceShowOnline ? { lastActiveAt: Date.now() } : {}),
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+    };
+
+    writePresence(typeof document === 'undefined' ? true : document.visibilityState === 'visible');
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        writePresence(true);
+      }
+    }, 90_000);
+
+    const onVisibility = () => {
+      writePresence(document.visibilityState === 'visible');
+    };
+    const onPageHide = () => {
+      writePresence(false);
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, [authReady, realUser?.uid, realUser?.emailVerified, isImpersonating, userPublic?.uid, presenceShowOnline]);
 
   const createNotification = useCallback(
     async (params: {
@@ -4746,7 +5635,7 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const replyPayload: Record<string, unknown> = {
         id: replyId,
         ticketId: params.ticket.id,
-        senderId: user.uid,
+        senderId: actingAsSupport ? (realUser?.uid || user.uid) : user.uid,
         senderName: actingAsSupport
           ? 'Bikay Support Team'
           : (userPublic?.displayName || user.displayName || 'Member').slice(0, 80),
@@ -4792,7 +5681,7 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         );
       }
     },
-    [user, userPublic?.displayName, isAdmin, createNotification, showToast]
+    [user, realUser?.uid, userPublic?.displayName, isAdmin, createNotification, showToast]
   );
 
   const updateSupportTicketStatus = useCallback(
@@ -4973,8 +5862,8 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (next.heroImageUrl?.trim()) {
         payload.heroImageUrl = next.heroImageUrl.trim().slice(0, 500);
       }
-      if (user?.uid) {
-        payload.updatedBy = user.uid.slice(0, 128);
+      if (realUser?.uid || user?.uid) {
+        payload.updatedBy = (realUser?.uid || user?.uid || '').slice(0, 128);
       }
 
       try {
@@ -4985,7 +5874,7 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         handleFirestoreError(err, OperationType.WRITE, 'siteSettings/active_theme');
       }
     },
-    [isAdmin, user, showToast]
+    [isAdmin, realUser?.uid, user?.uid, showToast]
   );
 
   const resetSiteThemeToPreset = useCallback(
@@ -5004,11 +5893,24 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const value: BikayContextValue = {
     authReady,
     user,
+    realUser,
+    isImpersonating,
+    impersonatedUid: activeImpersonatedUid,
+    loginAsAccount,
+    exitImpersonation,
     isAdmin,
     isSuperAdmin,
     isTeamMember,
     currentAdminRecord,
     hasTeamPermission,
+    reservedUsernames,
+    isUsernameReservedOrTaken,
+    checkUsernameAvailabilityRemote,
+    reserveUsername,
+    releaseReservedUsername,
+    adminCreateOrRegisterAccount,
+    adminAuditLogs,
+    logAdminAction,
     userPublic,
     userPrivate,
     needsLocationRegistration,
@@ -5104,6 +6006,7 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     clearReportedListings,
     blockedSellerIds,
     blockSellerLocally,
+    unblockSellerLocally,
     clearBlockedSellers,
     hiddenAdIds,
     hideAdLocally,
@@ -5147,12 +6050,14 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     isFeatureEnabledForUser,
     setCountryFeatureToggle,
     applyCountryPreset,
+    applyCountryPresetToMany,
     setUserFeatureToggle,
     resetUserFeatureToggles,
     applyUserPreset,
     seedDefaultTicksToFirestore,
     seedDefaultPlansToFirestore,
     getPublicProfile,
+    subscribeToUserPresence,
     authModalState,
     openAuthModal,
     closeAuthModal,

@@ -39,7 +39,8 @@ interface AdminTeamManagementTabProps {
 export const AdminTeamManagementTab: React.FC<AdminTeamManagementTabProps> = ({
   onOpenTeamDashboard,
 }) => {
-  const { user, adminRecords, adminAllUsers, showToast } = useBikay();
+  const { user, realUser, adminRecords, adminAllUsers, logAdminAction, showToast } = useBikay();
+  const realActorUid = realUser?.uid || user?.uid;
 
   const [search, setSearch] = useState('');
   const [showAddForm, setShowAddForm] = useState(false);
@@ -191,6 +192,12 @@ export const AdminTeamManagementTab: React.FC<AdminTeamManagementTabProps> = ({
     setBusyId('save_team');
     try {
       await setDoc(doc(db, 'admins', targetUid), payload);
+      void logAdminAction({
+        action: 'admin_role',
+        targetType: 'admin',
+        targetId: targetUid,
+        summary: `${editingUid ? 'Updated' : 'Added'} team member ${payload.displayName} (${roleDraft}, dept: ${deptDraft}, scope: ${assignedCountriesVal.join(',')})`,
+      });
       showToast(
         editingUid
           ? `Updated team access for ${payload.displayName}`
@@ -205,7 +212,7 @@ export const AdminTeamManagementTab: React.FC<AdminTeamManagementTabProps> = ({
   };
 
   const handleToggleMemberActive = async (rec: AdminRecord) => {
-    if (rec.uid === user?.uid || rec.email === ADMIN_EMAIL) {
+    if (rec.uid === realActorUid || rec.email === ADMIN_EMAIL) {
       showToast('Primary executive account cannot be paused here.');
       return;
     }
@@ -216,6 +223,12 @@ export const AdminTeamManagementTab: React.FC<AdminTeamManagementTabProps> = ({
         active: nextActive,
         updatedAt: serverTimestamp(),
       });
+      void logAdminAction({
+        action: 'admin_role',
+        targetType: 'admin',
+        targetId: rec.uid,
+        summary: `${nextActive ? 'Reactivated' : 'Paused'} team member ${rec.displayName || rec.email}`,
+      });
       showToast(`${rec.displayName || rec.email} ${nextActive ? 'reactivated' : 'paused'}`);
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `admins/${rec.uid}`);
@@ -225,13 +238,19 @@ export const AdminTeamManagementTab: React.FC<AdminTeamManagementTabProps> = ({
   };
 
   const handleRemoveMember = async (rec: AdminRecord) => {
-    if (rec.uid === user?.uid || rec.email === ADMIN_EMAIL) {
+    if (rec.uid === realActorUid || rec.email === ADMIN_EMAIL) {
       showToast('Cannot delete primary Super Admin session.');
       return;
     }
     setBusyId(`del_${rec.uid}`);
     try {
       await deleteDoc(doc(db, 'admins', rec.uid));
+      void logAdminAction({
+        action: 'admin_role',
+        targetType: 'admin',
+        targetId: rec.uid,
+        summary: `Removed ${rec.displayName || rec.email} from Admin Team`,
+      });
       showToast(`Removed ${rec.displayName || rec.email} from Admin Team`);
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `admins/${rec.uid}`);
@@ -553,7 +572,7 @@ export const AdminTeamManagementTab: React.FC<AdminTeamManagementTabProps> = ({
           <div className="space-y-3">
             {filteredTeam.map((rec) => {
               const dept = ADMIN_TEAM_DEPARTMENTS.find((d) => d.id === rec.teamDepartment);
-              const isSelf = rec.uid === user?.uid || rec.email === ADMIN_EMAIL;
+              const isSelf = rec.uid === realActorUid || rec.email === ADMIN_EMAIL;
               const isPaused = rec.active === false;
               const countriesLabel =
                 !rec.assignedCountries ||

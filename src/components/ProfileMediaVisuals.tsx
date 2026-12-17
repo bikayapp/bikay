@@ -1,0 +1,271 @@
+import React from 'react';
+import { formatRelativeTime } from '../data/localization';
+import type {
+  AvatarFitMode,
+  AvatarMotionStyle,
+  CoverAnimationMode,
+  CoverFocusMode,
+  LanguageCode,
+  UserPublic,
+} from '../types/marketplace';
+
+export const COVER_ANIMATION_OPTIONS: {
+  id: CoverAnimationMode;
+  label: string;
+  description: string;
+  previewClass: string;
+}[] = [
+  {
+    id: 'aurora',
+    label: 'Aurora Glow',
+    description: 'Smooth flowing ambient colors',
+    previewClass: 'bk-cover-aurora',
+  },
+  {
+    id: 'mesh_shift',
+    label: 'Prism Mesh',
+    description: 'Dynamic marketplace color wave',
+    previewClass: 'bk-cover-mesh',
+  },
+  {
+    id: 'shimmer',
+    label: 'Velvet Shimmer',
+    description: 'Subtle diagonal glass sheen',
+    previewClass: 'bk-cover-shimmer',
+  },
+  {
+    id: 'pan_zoom',
+    label: 'Slow Motion Photo',
+    description: 'Gentle Ken Burns pan on wall photo',
+    previewClass: 'bk-cover-panzoom',
+  },
+  {
+    id: 'gif',
+    label: 'Animated GIF',
+    description: 'Native GIF / animated WebP motion',
+    previewClass: '',
+  },
+  {
+    id: 'none',
+    label: 'Static Clean',
+    description: 'Calm, crisp wall without motion',
+    previewClass: '',
+  },
+];
+
+export const AVATAR_MOTION_OPTIONS: {
+  id: AvatarMotionStyle;
+  label: string;
+  hint: string;
+}[] = [
+  { id: 'static', label: 'Classic Clean', hint: 'Crisp static border' },
+  { id: 'animated_ring', label: 'Aura Ring', hint: 'Rotating gradient halo' },
+  { id: 'animated_pulse', label: 'Soft Glow', hint: 'Gentle breathing highlight' },
+  { id: 'animated_float', label: 'Floating Card', hint: 'Smooth levitation motion' },
+  { id: 'gif', label: 'Animated GIF', hint: 'Play uploaded GIF frames' },
+];
+
+export function evaluateLivePresence(
+  profile?: Pick<UserPublic, 'isOnline' | 'lastActiveAt' | 'privacySettings'> | null
+): {
+  hiddenByPrivacy: boolean;
+  isOnlineNow: boolean;
+  lastActiveAt: number;
+} {
+  if (profile?.privacySettings?.showOnlineStatus === false) {
+    return { hiddenByPrivacy: true, isOnlineNow: false, lastActiveAt: 0 };
+  }
+  const lastActiveAt = typeof profile?.lastActiveAt === 'number' ? profile.lastActiveAt : 0;
+  const freshThresholdMs = 210_000; // 3.5 minutes heartbeat freshness
+  const isOnlineNow = Boolean(
+    profile?.isOnline && lastActiveAt > 0 && Date.now() - lastActiveAt <= freshThresholdMs
+  );
+  return { hiddenByPrivacy: false, isOnlineNow, lastActiveAt };
+}
+
+export const PresenceStatusBadge: React.FC<{
+  profile?: Pick<UserPublic, 'isOnline' | 'lastActiveAt' | 'privacySettings'> | null;
+  language?: LanguageCode;
+  size?: 'sm' | 'md';
+  showOfflineLabel?: boolean;
+}> = ({ profile, language = 'en', size = 'sm', showOfflineLabel = true }) => {
+  const { hiddenByPrivacy, isOnlineNow, lastActiveAt } = evaluateLivePresence(profile);
+
+  if (hiddenByPrivacy) {
+    if (!showOfflineLabel) return null;
+    return (
+      <span
+        className={`inline-flex items-center gap-1.5 font-medium text-slate-400 dark:text-slate-500 ${
+          size === 'sm' ? 'text-[11px]' : 'text-xs'
+        }`}
+      >
+        <span className="h-2 w-2 rounded-full bg-slate-300 dark:bg-slate-600 shrink-0" />
+        <span>Activity hidden</span>
+      </span>
+    );
+  }
+
+  if (isOnlineNow) {
+    return (
+      <span
+        className={`inline-flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-300 ${
+          size === 'sm' ? 'text-[11px]' : 'text-xs'
+        }`}
+      >
+        <span className="relative flex h-2.5 w-2.5 shrink-0">
+          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+          <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-emerald-500/20" />
+        </span>
+        <span>Online now</span>
+      </span>
+    );
+  }
+
+  if (!showOfflineLabel) return null;
+
+  const seenLabel =
+    lastActiveAt > 0 ? `Offline · Last seen ${formatRelativeTime(lastActiveAt, language)}` : 'Offline';
+
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 font-medium text-slate-500 dark:text-slate-400 ${
+        size === 'sm' ? 'text-[11px]' : 'text-xs'
+      }`}
+    >
+      <span className="h-2 w-2 rounded-full bg-slate-400 dark:bg-slate-500 shrink-0" />
+      <span className="truncate">{seenLabel}</span>
+    </span>
+  );
+};
+
+export const ProfileAvatar: React.FC<{
+  src?: string;
+  name?: string;
+  styleMode?: AvatarMotionStyle;
+  fitMode?: AvatarFitMode;
+  sizeClass?: string;
+  roundedClass?: string;
+  isOnline?: boolean;
+  showPresenceDot?: boolean;
+}> = ({
+  src,
+  name = 'B',
+  styleMode = 'static',
+  fitMode = 'cover',
+  sizeClass = 'h-16 w-16',
+  roundedClass = 'rounded-2xl',
+  isOnline,
+  showPresenceDot = false,
+}) => {
+  const fitClass =
+    fitMode === 'contain'
+      ? 'object-contain bg-slate-900/5 dark:bg-white/5 p-0.5'
+      : fitMode === 'top'
+      ? 'object-cover object-top'
+      : 'object-cover object-center';
+
+  const motionWrapperClass =
+    styleMode === 'animated_ring'
+      ? 'bk-avatar-ring-frame p-[2.5px]'
+      : styleMode === 'animated_pulse'
+      ? 'ring-2 ring-[var(--bk-accent)]/60 animate-pulse p-[2px]'
+      : styleMode === 'animated_float'
+      ? 'bk-avatar-float p-[2px] bg-gradient-to-tr from-[var(--bk-primary)] to-[var(--bk-accent)]'
+      : '';
+
+  return (
+    <div className={`relative inline-flex shrink-0 ${roundedClass} ${motionWrapperClass}`}>
+      {src ? (
+        <img
+          src={src}
+          alt={name}
+          referrerPolicy="no-referrer"
+          className={`${sizeClass} ${roundedClass} ${fitClass} border-2 border-white dark:border-slate-900 shadow-sm`}
+        />
+      ) : (
+        <div
+          className={`flex ${sizeClass} ${roundedClass} items-center justify-center text-xl font-bold text-white border-2 border-white dark:border-slate-900 shadow-sm`}
+          style={{ backgroundColor: 'var(--bk-primary)' }}
+        >
+          {(name || 'B').charAt(0).toUpperCase()}
+        </div>
+      )}
+      {showPresenceDot && typeof isOnline === 'boolean' && (
+        <span
+          title={isOnline ? 'Online now' : 'Offline'}
+          className="absolute -bottom-0.5 -end-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-white dark:bg-slate-900"
+        >
+          {isOnline ? (
+            <span className="relative flex h-2.5 w-2.5">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+              <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500" />
+            </span>
+          ) : (
+            <span className="h-2.5 w-2.5 rounded-full bg-slate-400 dark:bg-slate-600" />
+          )}
+        </span>
+      )}
+    </div>
+  );
+};
+
+export const ProfileCoverBackdrop: React.FC<{
+  coverUrl?: string;
+  coverFocus?: CoverFocusMode;
+  coverAnimation?: CoverAnimationMode;
+  dataSaverMode?: boolean;
+  heightClass?: string;
+  children?: React.ReactNode;
+}> = ({
+  coverUrl,
+  coverFocus = 'auto',
+  coverAnimation = 'aurora',
+  dataSaverMode = false,
+  heightClass = 'h-44 sm:h-56',
+  children,
+}) => {
+  const effectiveAnimation: CoverAnimationMode = dataSaverMode ? 'none' : coverAnimation;
+  const objectPosClass =
+    coverFocus === 'top'
+      ? 'object-top'
+      : coverFocus === 'bottom'
+      ? 'object-bottom'
+      : 'object-center';
+
+  const presetBgClass =
+    effectiveAnimation === 'aurora'
+      ? 'bk-cover-aurora'
+      : effectiveAnimation === 'mesh_shift'
+      ? 'bk-cover-mesh'
+      : effectiveAnimation === 'shimmer'
+      ? 'bk-cover-shimmer'
+      : 'bg-gradient-to-br from-[#0D4A47] via-[#135D58] to-[#FF5A36]';
+
+  return (
+    <div
+      className={`relative w-full overflow-hidden ${heightClass} ${
+        !coverUrl ? presetBgClass : 'bg-slate-900'
+      }`}
+    >
+      {coverUrl && (
+        <img
+          src={coverUrl}
+          alt="Profile wall cover"
+          referrerPolicy="no-referrer"
+          className={`h-full w-full object-cover ${objectPosClass} ${
+            effectiveAnimation === 'pan_zoom' ? 'bk-cover-panzoom' : ''
+          }`}
+        />
+      )}
+
+      {coverUrl && effectiveAnimation === 'shimmer' && (
+        <div className="pointer-events-none absolute inset-0 bk-cover-shimmer opacity-35 mix-blend-overlay" />
+      )}
+
+      {/* Measured scrim for legible overlay buttons & labels */}
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-black/25 to-black/15" />
+
+      {children}
+    </div>
+  );
+};

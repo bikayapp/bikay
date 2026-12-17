@@ -33,10 +33,13 @@ function sanitizeUsernameSlug(raw: string): string {
 export const RegistrationLocationModal: React.FC = () => {
   const {
     user,
+    isSuperAdmin,
     pendingRegistrationCountry,
     runAutoLocationDetector,
     completeRegistrationLocation,
     cancelLocationRegistration,
+    isUsernameReservedOrTaken,
+    checkUsernameAvailabilityRemote,
     siteTheme,
     showToast,
   } = useBikay();
@@ -122,6 +125,15 @@ export const RegistrationLocationModal: React.FC = () => {
       setErrorMsg(msg);
       showToast(msg);
       return;
+    }
+    if (cleanedUsername && !isSuperAdmin) {
+      const check = await checkUsernameAvailabilityRemote(cleanedUsername, user?.uid);
+      if (!check.available) {
+        const msg = check.reason || `Username @${cleanedUsername} is reserved or already taken.`;
+        setErrorMsg(msg);
+        showToast(msg);
+        return;
+      }
     }
     if (hasStore && storeName.trim().length < 2) {
       const msg = 'Enter your Store Name to register a Storefront.';
@@ -276,6 +288,30 @@ export const RegistrationLocationModal: React.FC = () => {
                 <span className="text-[11px] text-slate-500 dark:text-slate-400">
                   @{username.replace(/^_+|_+$/g, '') || 'your_handle'}
                 </span>
+                {(() => {
+                  const candidate = username.replace(/^_+|_+$/g, '');
+                  if (!candidate) return null;
+                  if (candidate.length < 3) {
+                    return (
+                      <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                        · Min 3 chars
+                      </span>
+                    );
+                  }
+                  const status = isUsernameReservedOrTaken(candidate, user?.uid);
+                  if (status.blocked && !isSuperAdmin) {
+                    return (
+                      <span className="text-[11px] font-semibold text-red-600 dark:text-red-400">
+                        · {status.reason || 'Reserved / unavailable'}
+                      </span>
+                    );
+                  }
+                  return (
+                    <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                      · Available
+                    </span>
+                  );
+                })()}
                 {displayName.trim() && (
                   <button
                     type="button"

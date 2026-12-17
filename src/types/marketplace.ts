@@ -231,6 +231,7 @@ export const BLUEPRINT_LIMITS = {
   STORE_NAME_MAX: 80,
   STORE_TAGLINE_MAX: 160,
   BIO_MAX: 320,
+  ABOUT_MAX: 1200,
   STATE_MAX: 80,
   CITY_MAX: 80,
   VILLAGE_MAX: 80,
@@ -248,12 +249,68 @@ export const BLUEPRINT_LIMITS = {
   MODERATION_NOTE_MAX: 300,
 } as const;
 
+export type SocialPlatformId =
+  | 'whatsapp'
+  | 'threads'
+  | 'pinterest'
+  | 'youtube'
+  | 'linkedin'
+  | 'twitter'
+  | 'tiktok'
+  | 'instagram'
+  | 'facebook'
+  | 'telegram'
+  | 'snapchat'
+  | 'github'
+  | 'website';
+
+export type SocialLinksMap = Partial<Record<SocialPlatformId, string>>;
+
+export type AvatarMotionStyle =
+  | 'static'
+  | 'animated_pulse'
+  | 'animated_ring'
+  | 'animated_float'
+  | 'gif';
+
+export type AvatarFitMode = 'cover' | 'contain' | 'top' | 'center';
+
+export type CoverFocusMode = 'auto' | 'center' | 'top' | 'bottom';
+
+export type CoverAnimationMode =
+  | 'none'
+  | 'aurora'
+  | 'mesh_shift'
+  | 'shimmer'
+  | 'pan_zoom'
+  | 'gif';
+
+export interface ProfilePrivacySettings {
+  showOnlineStatus?: boolean;
+  showLocationLevel?: 'full' | 'city_only' | 'country_only';
+  allowDirectMessages?: 'everyone' | 'verified_only';
+  showSocialLinks?: boolean;
+  showPhoneNumber?: boolean;
+  hideFromSearch?: boolean;
+}
+
 export interface UserPublic {
   uid: string;
   displayName: string;
   username?: string;
   avatarUrl?: string;
+  avatarStyle?: AvatarMotionStyle;
+  avatarFit?: AvatarFitMode;
+  coverUrl?: string;
+  coverFocus?: CoverFocusMode;
+  coverAnimation?: CoverAnimationMode;
+  profileVideoUrl?: string;
   bio?: string;
+  about?: string;
+  socialLinks?: SocialLinksMap;
+  isOnline?: boolean;
+  lastActiveAt?: number;
+  privacySettings?: ProfilePrivacySettings;
   countryCode: string;
   countryLocked: boolean;
   state?: string;
@@ -294,6 +351,10 @@ export interface UserPrivate {
   emailAlerts: boolean;
   darkMode: boolean;
   savedListingIds: string[];
+  loginAlerts?: boolean;
+  twoStepEmailLock?: boolean;
+  requireMeetupPin?: boolean;
+  blockedUserIds?: string[];
   updatedAt?: unknown;
 }
 
@@ -1665,3 +1726,97 @@ export interface PublicServiceRoutingConfig {
   updatedAt?: unknown;
 }
 
+// =========================================================================
+// Super Admin Reserved Usernames & Immutable Audit Logs
+// =========================================================================
+
+export const BUILTIN_RESERVED_USERNAMES: readonly string[] = [
+  'admin',
+  'administrator',
+  'bikay',
+  'bikayapp',
+  'support',
+  'help',
+  'helpdesk',
+  'official',
+  'verified',
+  'staff',
+  'moderator',
+  'security',
+  'system',
+  'root',
+  'ceo',
+  'founder',
+  'owner',
+  'superadmin',
+  'escrow',
+  'wallet',
+  'payments',
+  'safety',
+  'trust',
+];
+
+export interface ReservedUsernameRecord {
+  username: string;
+  reason: string;
+  reservedByUid: string;
+  assignedToUid?: string;
+  active: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type AdminAuditAction =
+  | 'login_as_account'
+  | 'create_account'
+  | 'reserve_username'
+  | 'release_username'
+  | 'assign_username'
+  | 'listing_moderation'
+  | 'moderate_listing'
+  | 'bulk_approve'
+  | 'listing_boost'
+  | 'boost_listing'
+  | 'listing_delete'
+  | 'delete_listing'
+  | 'ad_moderation'
+  | 'moderate_ad'
+  | 'kyc_decision'
+  | 'order_dispute'
+  | 'resolve_dispute'
+  | 'wallet_control'
+  | 'wallet_adjust'
+  | 'feature_toggle'
+  | 'team_role_change'
+  | 'admin_role'
+  | 'broadcast_notice'
+  | 'team_notice'
+  | 'support_reply'
+  | 'report_decision'
+  | 'admin_setting';
+
+export interface AdminAuditLog {
+  id: string;
+  actorUid: string;
+  actorName: string;
+  actorRole: 'super_admin' | 'team_member';
+  action: AdminAuditAction;
+  targetType:
+    | 'user'
+    | 'listing'
+    | 'ad'
+    | 'order'
+    | 'username'
+    | 'team'
+    | 'admin'
+    | 'setting'
+    | 'broadcast'
+    | 'ticket'
+    | 'report'
+    | 'system'
+    | 'wallet';
+  targetId: string;
+  countryCode?: string;
+  summary: string;
+  createdAt?: unknown;
+}

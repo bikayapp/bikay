@@ -30,6 +30,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { convertCurrency, formatCurrency } from '../data/localization';
+import { getCountryMarketToolkit } from '../data/countryMarketPresets';
 import { useBikay } from '../context/BikayContext';
 import {
   getWalletLimits,
@@ -46,20 +47,11 @@ type WalletTab =
   | 'gifts_rewards'
   | 'security';
 
-const DEPOSIT_METHODS = [
-  { id: 'card', label: 'Debit / Credit Card', icon: CreditCard, hint: 'Instant · Visa / Mastercard' },
-  { id: 'bank_iban', label: 'Bank Transfer / IBAN', icon: Landmark, hint: 'Local & International Wire' },
-  { id: 'jazzcash', label: 'JazzCash Wallet', icon: Smartphone, hint: 'Mobile Account · Instant' },
-  { id: 'easypaisa', label: 'EasyPaisa Wallet', icon: Smartphone, hint: 'Mobile Account · Instant' },
-  { id: 'sadapay', label: 'SadaPay / NayaPay / Digital', icon: Building2, hint: 'Zero-fee instant rail' },
-] as const;
-
-const WITHDRAW_METHODS = [
-  { id: 'bank_iban', label: 'Bank Account / IBAN', placeholder: 'PK36MEZN0002810101234567' },
-  { id: 'jazzcash', label: 'JazzCash Mobile', placeholder: '0300-1234567' },
-  { id: 'easypaisa', label: 'EasyPaisa Mobile', placeholder: '0345-1234567' },
-  { id: 'wire_intl', label: 'International Wire / SWIFT', placeholder: 'SWIFT / Account Number' },
-] as const;
+const BASE_INTL_WIRE = {
+  id: 'wire_intl',
+  label: 'International Wire / SWIFT',
+  placeholder: 'SWIFT / Account Number',
+};
 
 const TX_TYPE_LABELS: Record<WalletTransactionType, string> = {
   topup: 'Deposit',
@@ -209,6 +201,60 @@ export const WalletModal: React.FC = () => {
   const [ledgerFilter, setLedgerFilter] = useState<'all' | 'inflow' | 'outflow' | 'gifts_rewards'>('all');
 
   const walletCurrency = wallet?.currency || userPublic?.preferredCurrency || homeCountry.currency;
+  const activeCountryCode = userPublic?.countryCode || homeCountry.code;
+  const countryToolkit = useMemo(
+    () => getCountryMarketToolkit(activeCountryCode),
+    [activeCountryCode]
+  );
+
+  const depositMethods = useMemo(() => {
+    const mapped = countryToolkit.paymentRails
+      .filter((r) => r.kind !== 'cod')
+      .map((r) => ({
+        id: r.id,
+        label: r.label,
+        hint: r.hint,
+        icon:
+          r.kind === 'wallet'
+            ? Smartphone
+            : r.kind === 'bank'
+            ? Landmark
+            : CreditCard,
+      }));
+    if (mapped.length > 0) return mapped;
+    return [
+      { id: 'card', label: 'Debit / Credit Card', icon: CreditCard, hint: 'Visa / Mastercard' },
+      { id: 'bank_iban', label: 'Bank Transfer / IBAN', icon: Landmark, hint: countryToolkit.ibanOrBankHint },
+    ];
+  }, [countryToolkit]);
+
+  const withdrawMethods = useMemo(() => {
+    const payoutRails = countryToolkit.paymentRails
+      .filter((r) => r.kind === 'bank' || r.kind === 'wallet')
+      .map((r) => ({
+        id: r.id,
+        label: r.label,
+        placeholder: r.withdrawPlaceholder || countryToolkit.ibanOrBankHint,
+      }));
+    const list =
+      payoutRails.length > 0
+        ? payoutRails
+        : [{ id: 'bank_iban', label: 'Bank Account / IBAN', placeholder: countryToolkit.ibanOrBankHint }];
+    return [...list, BASE_INTL_WIRE];
+  }, [countryToolkit]);
+
+  useEffect(() => {
+    if (!depositMethods.some((m) => m.id === depositMethod) && depositMethods[0]) {
+      setDepositMethod(depositMethods[0].id);
+    }
+  }, [depositMethods, depositMethod]);
+
+  useEffect(() => {
+    if (!withdrawMethods.some((m) => m.id === withdrawMethod) && withdrawMethods[0]) {
+      setWithdrawMethod(withdrawMethods[0].id);
+    }
+  }, [withdrawMethods, withdrawMethod]);
+
   const balance = wallet?.balance ?? 0;
   const hideBalance = Boolean(wallet?.hideBalanceInHeader);
   const hasPinSet = Boolean(wallet?.pinHash && wallet.pinHash.length > 10);
@@ -337,7 +383,7 @@ export const WalletModal: React.FC = () => {
     setBusy(true);
     try {
       const methodLabel =
-        DEPOSIT_METHODS.find((m) => m.id === depositMethod)?.label || depositMethod;
+        depositMethods.find((m) => m.id === depositMethod)?.label || depositMethod;
       const ok = await topUpWallet(
         val,
         depositNote.trim() || `Deposit via ${methodLabel}`,
@@ -359,7 +405,7 @@ export const WalletModal: React.FC = () => {
     setBusy(true);
     try {
       const methodLabel =
-        WITHDRAW_METHODS.find((m) => m.id === withdrawMethod)?.label || withdrawMethod;
+        withdrawMethods.find((m) => m.id === withdrawMethod)?.label || withdrawMethod;
       const ok = await withdrawFromWallet(
         val,
         `${methodLabel}: ${withdrawDest.trim()}`,
@@ -961,10 +1007,10 @@ export const WalletModal: React.FC = () => {
                     <>
                       <div className="space-y-2">
                         <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                          Choose Deposit Channel
+                          Choose Deposit Channel ({countryToolkit.countryName || activeCountryCode})
                         </label>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                          {DEPOSIT_METHODS.map((m) => {
+                          {depositMethods.map((m) => {
                             const Icon = m.icon;
                             const active = depositMethod === m.id;
                             return (
@@ -1083,10 +1129,10 @@ export const WalletModal: React.FC = () => {
 
                       <div>
                         <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                          Payout Destination Channel
+                          Payout Destination Channel ({countryToolkit.countryName || activeCountryCode})
                         </label>
                         <div className="mt-1.5 grid grid-cols-2 gap-2">
-                          {WITHDRAW_METHODS.map((m) => (
+                          {withdrawMethods.map((m) => (
                             <button
                               key={m.id}
                               type="button"
@@ -1131,8 +1177,8 @@ export const WalletModal: React.FC = () => {
                             value={withdrawDest}
                             onChange={(e) => setWithdrawDest(e.target.value)}
                             placeholder={
-                              WITHDRAW_METHODS.find((m) => m.id === withdrawMethod)?.placeholder ||
-                              'Account details'
+                              withdrawMethods.find((m) => m.id === withdrawMethod)?.placeholder ||
+                              countryToolkit.ibanOrBankHint
                             }
                             className="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3.5 py-2.5 text-sm"
                           />

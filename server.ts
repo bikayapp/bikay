@@ -254,6 +254,7 @@ async function startServer() {
     webp: 'image/webp',
     jpg: 'image/jpeg',
     png: 'image/png',
+    gif: 'image/gif',
     mp4: 'video/mp4',
     webm: 'video/webm',
     ogg: 'audio/ogg',
@@ -264,7 +265,7 @@ async function startServer() {
 
   app.get('/uploads/:fileName', (req: Request, res: Response) => {
     const rawName = typeof req.params.fileName === 'string' ? req.params.fileName : '';
-    const match = /^[a-f0-9]{24}\.(webp|jpg|png|mp4|webm|ogg|mp3|m4a|wav)$/.exec(rawName);
+    const match = /^[a-f0-9]{24}\.(webp|jpg|png|gif|mp4|webm|ogg|mp3|m4a|wav)$/.exec(rawName);
     if (!match) {
       res.status(400).json({ error: 'Invalid upload asset name.' });
       return;
@@ -706,6 +707,46 @@ async function startServer() {
     });
   });
 
+  app.get('/api/admin/system-diagnostics', async (req: Request, res: Response) => {
+    const auth = await verifyFirebaseAdminFromRequest(req);
+    if (auth.ok === false) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+
+    let uploadsWritable = false;
+    try {
+      fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+      const probePath = path.join(UPLOADS_DIR, `.health-probe-${Date.now()}-${process.pid}.tmp`);
+      fs.writeFileSync(probePath, 'ok', 'utf8');
+      fs.unlinkSync(probePath);
+      uploadsWritable = true;
+    } catch {
+      uploadsWritable = false;
+    }
+
+    const geminiConfigured = Boolean(
+      process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
+    );
+    const firebaseConfigured = Boolean(
+      FIREBASE_CONFIG.projectId && FIREBASE_CONFIG.firestoreDatabaseId
+    );
+    const memoryMb = Math.round(process.memoryUsage().rss / (1024 * 1024));
+
+    res.json({
+      ok: uploadsWritable && firebaseConfigured,
+      uploadsWritable,
+      geminiConfigured,
+      firebaseConfigured,
+      activeCloudProviderId,
+      fallbackCloudProviderId,
+      configuredCloudVaultProviders: cloudProviderVault.size,
+      uptimeSec: Math.round(process.uptime()),
+      memoryMb,
+      timestamp: new Date().toISOString(),
+    });
+  });
+
   app.get('/api/admin/cloud-storage', async (req: Request, res: Response) => {
     const auth = await verifyFirebaseAdminFromRequest(req);
     if (auth.ok === false) {
@@ -1093,7 +1134,7 @@ async function startServer() {
   app.post('/api/uploads/presign', (req: Request, res: Response) => {
     const mediaKind = req.body?.mediaKind === 'video' ? 'video' : req.body?.mediaKind === 'audio' ? 'audio' : 'image';
     const rawExt = typeof req.body?.ext === 'string' ? req.body.ext.trim().toLowerCase() : 'webp';
-    const allowedExts = new Set(['webp', 'jpg', 'png', 'mp4', 'webm', 'ogg', 'mp3', 'm4a', 'wav']);
+    const allowedExts = new Set(['webp', 'jpg', 'png', 'gif', 'mp4', 'webm', 'ogg', 'mp3', 'm4a', 'wav']);
     if (!allowedExts.has(rawExt)) {
       res.status(400).json({ error: 'Unsupported media extension.' });
       return;
@@ -1189,26 +1230,163 @@ ${urls
     res.type('application/xml').send(xml);
   });
 
+  function buildDeterministicSearchAssist(rawQuery: string, countryCode: string) {
+    const typoDict: Record<string, string> = {
+      ifone: 'iPhone',
+      iphonee: 'iPhone',
+      iphon: 'iPhone',
+      iphne: 'iPhone',
+      samsng: 'Samsung',
+      samung: 'Samsung',
+      xiami: 'Xiaomi',
+      xaomi: 'Xiaomi',
+      redme: 'Redmi',
+      infnx: 'Infinix',
+      infinx: 'Infinix',
+      tekno: 'Tecno',
+      yadia: 'Yadea',
+      yadaa: 'Yadea',
+      jolt: 'Jolta',
+      scoty: 'Scooty',
+      scoti: 'Scooty',
+      skoty: 'Scooty',
+      scoter: 'Scooter',
+      motercycle: 'Motorcycle',
+      motorcyle: 'Motorcycle',
+      moterbike: 'Motorbike',
+      hnda: 'Honda',
+      hodna: 'Honda',
+      yamha: 'Yamaha',
+      suzki: 'Suzuki',
+      toyta: 'Toyota',
+      corola: 'Corolla',
+      civc: 'Civic',
+      hyndai: 'Hyundai',
+      soler: 'Solar',
+      solor: 'Solar',
+      inverx: 'Inverex',
+      lapotp: 'Laptop',
+      macbok: 'MacBook',
+      apartmnt: 'Apartment',
+      furnitur: 'Furniture',
+      fridg: 'Fridge',
+      trctor: 'Tractor',
+    };
+    const words = rawQuery.trim().split(/\s+/);
+    let changed = false;
+    const correctedWords = words.map((w) => {
+      const clean = w.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (typoDict[clean]) {
+        changed = true;
+        return typoDict[clean];
+      }
+      return w;
+    });
+    const correctedQuery = correctedWords.join(' ');
+    const low = correctedQuery.toLowerCase();
+
+    const budgetMatch = low.match(/(?:under|below|max|upto|<)\s*([\d.,]+)\s*(k|lac|lakh|cr|m)?/i);
+    let maxPriceHint: number | null = null;
+    if (budgetMatch) {
+      const num = Number(budgetMatch[1].replace(/,/g, ''));
+      const unit = (budgetMatch[2] || '').toLowerCase();
+      if (Number.isFinite(num) && num > 0) {
+        maxPriceHint =
+          unit === 'k'
+            ? Math.round(num * 1000)
+            : unit === 'lac' || unit === 'lakh'
+            ? Math.round(num * 100000)
+            : unit === 'cr'
+            ? Math.round(num * 10000000)
+            : unit === 'm'
+            ? Math.round(num * 1000000)
+            : Math.round(num);
+      }
+    }
+
+    let inferredCategory = 'All';
+    if (/\b(yadea|jolta|evee|vlektra|ola|ather|ev|electric|scooty)\b/i.test(low)) {
+      inferredCategory = 'Electric Vehicles';
+    } else if (/\b(cd\s?70|cg\s?125|ybr|motorcycle|motorbike|bike|activa|splendor|pulsar)\b/i.test(low)) {
+      inferredCategory = 'Motorcycles & Scooters';
+    } else if (/\b(corolla|civic|alto|cultus|car|sedan|hatchback|yaris|swift)\b/i.test(low)) {
+      inferredCategory = 'Cars & Sedans';
+    } else if (/\b(fortuner|hilux|revo|sportage|suv|4x4|land cruiser|haval)\b/i.test(low)) {
+      inferredCategory = 'SUVs & Trucks';
+    } else if (/\b(iphone|samsung|galaxy|infinix|tecno|xiaomi|redmi|pixel|mobile|phone|ipad)\b/i.test(low)) {
+      inferredCategory = 'Mobile Phones & Tablets';
+    } else if (/\b(laptop|macbook|pc|gaming|ps5|xbox|rtx)\b/i.test(low)) {
+      inferredCategory = 'Computers & Gaming';
+    } else if (/\b(solar|inverex|longi|jinko|panel|lithium)\b/i.test(low)) {
+      inferredCategory = 'Agriculture & Solar';
+    } else if (/\b(fridge|ac|inverter|dawlance|haier|washer|microwave)\b/i.test(low)) {
+      inferredCategory = 'Appliances';
+    } else if (/\b(house|villa|marla|kanal|bahria|dha)\b/i.test(low)) {
+      inferredCategory = 'Houses & Villas';
+    } else if (/\b(flat|apartment|bhk|studio)\b/i.test(low)) {
+      inferredCategory = 'Apartments & Flats';
+    } else if (/\b(plot|land|file)\b/i.test(low)) {
+      inferredCategory = 'Land & Plots';
+    }
+
+    const baseTerm =
+      correctedQuery
+        .replace(/\b(?:under|below|max|upto|up\s+to)\s+[\d.,]+\s*(?:k|lac|lakh|cr|crore|m)?\b/gi, '')
+        .replace(/\s+/g, ' ')
+        .trim() || correctedQuery;
+
+    const regionalSuffix = countryCode.toUpperCase() === 'PK' ? 'PTA / Verified' : 'Verified';
+    const autocompleteSuggestions = Array.from(
+      new Set([
+        baseTerm,
+        `${baseTerm} 1st Owner`,
+        `${baseTerm} Mint Condition`,
+        `${baseTerm} ${regionalSuffix}`,
+        inferredCategory !== 'All' ? `${inferredCategory} ${baseTerm}` : `${baseTerm} Best Price`,
+      ])
+    )
+      .filter((s) => s.trim().length > 1)
+      .slice(0, 5);
+
+    const keywords = Array.from(
+      new Set(
+        correctedWords
+          .map((w) => w.toLowerCase().replace(/[^a-z0-9]/g, ''))
+          .filter((w) => w.length >= 2 && !['under', 'below', 'max', 'upto', 'near', 'with'].includes(w))
+      )
+    ).slice(0, 6);
+
+    return {
+      correctedQuery,
+      didYouMean: changed && correctedQuery.toLowerCase() !== rawQuery.trim().toLowerCase(),
+      autocompleteSuggestions,
+      inferredCategory,
+      maxPriceHint,
+      keywords,
+    };
+  }
+
   /**
    * AI-Powered Search Optimization:
    * Auto-corrects typos, provides smart auto-complete suggestions, infers category & price ceiling.
+   * Falls back cleanly to deterministic search intelligence if GEMINI_API_KEY is not configured.
    */
   app.post('/api/ai/search-assist', async (req: Request, res: Response) => {
+    const rawQuery = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
+    const countryCode = typeof req.body?.countryCode === 'string' ? req.body.countryCode.slice(0, 8) : 'GLOBAL';
+    const language = typeof req.body?.language === 'string' ? req.body.language.slice(0, 8) : 'en';
+
+    if (!rawQuery || rawQuery.length < 2 || rawQuery.length > 200) {
+      res.status(400).json({ error: 'Query must be between 2 and 200 characters.' });
+      return;
+    }
+
+    const fallbackResult = buildDeterministicSearchAssist(rawQuery, countryCode);
+
     try {
-      const rawQuery = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
-      const countryCode = typeof req.body?.countryCode === 'string' ? req.body.countryCode.slice(0, 8) : 'GLOBAL';
-      const language = typeof req.body?.language === 'string' ? req.body.language.slice(0, 8) : 'en';
-
-      if (!rawQuery || rawQuery.length < 2 || rawQuery.length > 200) {
-        res.status(400).json({ error: 'Query must be between 2 and 200 characters.' });
-        return;
-      }
-
       const ai = getGeminiClient();
       if (!ai) {
-        res.status(503).json({
-          error: 'AI search optimization requires GEMINI_API_KEY in Secrets.',
-        });
+        res.json(fallbackResult);
         return;
       }
 
@@ -1255,26 +1433,29 @@ Tasks:
 
       const parsed = JSON.parse((response.text ?? '{}').trim());
       res.json({
-        correctedQuery: typeof parsed.correctedQuery === 'string' ? parsed.correctedQuery : rawQuery,
-        didYouMean: Boolean(parsed.didYouMean),
-        autocompleteSuggestions: Array.isArray(parsed.autocompleteSuggestions)
-          ? parsed.autocompleteSuggestions.slice(0, 5)
-          : [],
+        correctedQuery: typeof parsed.correctedQuery === 'string' ? parsed.correctedQuery : fallbackResult.correctedQuery,
+        didYouMean: typeof parsed.didYouMean === 'boolean' ? parsed.didYouMean : fallbackResult.didYouMean,
+        autocompleteSuggestions:
+          Array.isArray(parsed.autocompleteSuggestions) && parsed.autocompleteSuggestions.length > 0
+            ? parsed.autocompleteSuggestions.slice(0, 5)
+            : fallbackResult.autocompleteSuggestions,
         inferredCategory:
           typeof parsed.inferredCategory === 'string' &&
           (ALLOWED_CATEGORIES.includes(parsed.inferredCategory) || parsed.inferredCategory === 'All')
             ? parsed.inferredCategory
-            : 'All',
-        maxPriceHint: typeof parsed.maxPriceHint === 'number' && Number.isFinite(parsed.maxPriceHint)
-          ? parsed.maxPriceHint
-          : null,
-        keywords: Array.isArray(parsed.keywords) ? parsed.keywords.slice(0, 6) : [],
+            : fallbackResult.inferredCategory,
+        maxPriceHint:
+          typeof parsed.maxPriceHint === 'number' && Number.isFinite(parsed.maxPriceHint)
+            ? parsed.maxPriceHint
+            : fallbackResult.maxPriceHint,
+        keywords:
+          Array.isArray(parsed.keywords) && parsed.keywords.length > 0
+            ? parsed.keywords.slice(0, 6)
+            : fallbackResult.keywords,
       });
     } catch (error) {
-      console.error('AI search assist error:', error);
-      res.status(502).json({
-        error: error instanceof Error ? error.message : 'Failed to process AI search assist.',
-      });
+      console.warn('AI search assist fallback used:', error instanceof Error ? error.message : error);
+      res.json(fallbackResult);
     }
   });
 
@@ -1408,21 +1589,27 @@ Verify it does not advertise prohibited/illegal items, scams, or external off-pl
   });
 
   /**
-   * Compressed Client Image Upload Endpoint:
-   * Validates image data URL header & magic bytes (JPEG/PNG/WebP), enforces <= 2MB decoded size,
-   * and writes with a random hex filename inside UPLOADS_DIR.
+   * Client Image Upload Endpoint:
+   * Validates image data URL header & magic bytes (JPEG/PNG/WebP/GIF), enforces size cap
+   * (<= 2MB static, <= 5MB animated GIF/WebP), and writes safely inside UPLOADS_DIR or cloud storage.
    */
   app.post('/api/uploads/image', async (req: Request, res: Response) => {
     const dataUrl = typeof req.body?.dataUrl === 'string' ? req.body.dataUrl : '';
-    const match = /^data:image\/(webp|jpeg|jpg|png);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
+    const match = /^data:image\/(webp|jpeg|jpg|png|gif);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
     if (!match) {
-      res.status(400).json({ error: 'Only PNG, JPEG, or WebP images are supported.' });
+      res.status(400).json({ error: 'Only PNG, JPEG, WebP, or GIF images are supported.' });
       return;
     }
     const rawExt = match[1];
     const buffer = Buffer.from(match[2], 'base64');
-    if (buffer.length < 32 || buffer.length > 2 * 1024 * 1024) {
-      res.status(400).json({ error: 'Compressed image must be between 32 bytes and 2 MB.' });
+    const maxBytes = rawExt === 'gif' || rawExt === 'webp' ? 5 * 1024 * 1024 : 2 * 1024 * 1024;
+    if (buffer.length < 32 || buffer.length > maxBytes) {
+      res.status(400).json({
+        error:
+          rawExt === 'gif' || rawExt === 'webp'
+            ? 'Animated or WebP image must be between 32 bytes and 5 MB.'
+            : 'Compressed image must be between 32 bytes and 2 MB.',
+      });
       return;
     }
 
@@ -1431,22 +1618,31 @@ Verify it does not advertise prohibited/illegal items, scams, or external off-pl
     const isWebp =
       buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
       buffer.subarray(8, 12).toString('ascii') === 'WEBP';
+    const gifHdr = buffer.subarray(0, 6).toString('ascii');
+    const isGif = gifHdr === 'GIF87a' || gifHdr === 'GIF89a';
 
-    let ext: 'png' | 'jpg' | 'webp' | null = null;
+    let ext: 'png' | 'jpg' | 'webp' | 'gif' | null = null;
     if (isWebp && rawExt === 'webp') ext = 'webp';
     else if (isJpeg && (rawExt === 'jpeg' || rawExt === 'jpg')) ext = 'jpg';
     else if (isPng && rawExt === 'png') ext = 'png';
+    else if (isGif && rawExt === 'gif') ext = 'gif';
 
     if (!ext) {
       res.status(400).json({ error: 'Uploaded file signature does not match a valid image.' });
       return;
     }
 
+    const mimeByExt: Record<'png' | 'jpg' | 'webp' | 'gif', string> = {
+      png: 'image/png',
+      jpg: 'image/jpeg',
+      webp: 'image/webp',
+      gif: 'image/gif',
+    };
     const fileName = `${crypto.randomBytes(12).toString('hex')}.${ext}`;
     const cloudResult = await tryCloudStorageUpload(
       buffer,
       fileName,
-      ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg',
+      mimeByExt[ext],
       'image'
     );
     if (cloudResult) {
@@ -1811,12 +2007,14 @@ Verify it does not advertise prohibited/illegal items, scams, or external off-pl
         .send("self.addEventListener('install',()=>self.skipWaiting());self.addEventListener('activate',()=>self.clients.claim());");
     });
 
+    const hmrDisabled = process.env.DISABLE_HMR === 'true';
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
-        middlewareMode: true,
+        middlewareMode: { server: httpServer },
+        port: PORT,
         allowedHosts: true,
-        hmr: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
+        hmr: !hmrDisabled,
         ws: { server: httpServer },
       },
       appType: 'spa',

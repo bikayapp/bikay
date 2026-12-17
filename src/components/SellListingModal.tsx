@@ -47,7 +47,15 @@ import {
   getSubcategoriesForCategory,
 } from '../data/categories';
 import { PRESET_LISTING_IMAGES } from '../data/catalogSeed';
-import { CURRENCIES, formatCurrency } from '../data/localization';
+import {
+  formatAreaInCountryPrimaryUnit,
+  getCountryCategoryPreset,
+  getCountryJobsQuickFilters,
+  getCountryMobileQuickFilters,
+  getCountryQuickShortcuts,
+  getModelSpecForBrand,
+} from '../data/countryMarketPresets';
+import { CURRENCIES, formatCurrency, formatCurrencyOptionLabel } from '../data/localization';
 import { useBikay } from '../context/BikayContext';
 import {
   BLUEPRINT_LIMITS,
@@ -60,6 +68,7 @@ import {
   type ListingMode,
   type MarketplaceVertical,
 } from '../types/marketplace';
+import { BrandBadgeIcon } from './BrandBadgeIcon';
 import { CascadingLocationSelector } from './CascadingLocationSelector';
 import { ListingLocationPickerMap } from './GoogleMapLocation';
 
@@ -216,6 +225,9 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
   const [villageName, setVillageName] = useState<string>(
     userPublic?.village || activeCity.villages[0]?.name || ''
   );
+  const [islandName, setIslandName] = useState<string>(
+    userPublic?.island || ''
+  );
   const [customCoords, setCustomCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [showLocationEditor, setShowLocationEditor] = useState<boolean>(!userPublic?.city);
   const [showMapPicker, setShowMapPicker] = useState(false);
@@ -247,6 +259,10 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
   const [variantsText, setVariantsText] = useState('');
   const [safeZoneLabel, setSafeZoneLabel] = useState('');
   const [autoRelist, setAutoRelist] = useState(false);
+  const [selectedBrandName, setSelectedBrandName] = useState('');
+  const [selectedModelName, setSelectedModelName] = useState('');
+  const [selectedDetailChips, setSelectedDetailChips] = useState<string[]>([]);
+  const [titleAutoBuilt, setTitleAutoBuilt] = useState(false);
 
   const [imageUrls, setImageUrls] = useState<string[]>([]);
   const [showPresetPhotos, setShowPresetPhotos] = useState(false);
@@ -379,6 +395,33 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
     () => getSubcategoriesForCategory(category),
     [category]
   );
+  const countryShortcuts = useMemo(
+    () =>
+      getCountryQuickShortcuts(homeCountry.code).filter((s) =>
+        allowedVerticals.includes(s.vertical)
+      ),
+    [homeCountry.code, allowedVerticals]
+  );
+  const countryCategoryPreset = useMemo(
+    () => getCountryCategoryPreset(homeCountry.code, vertical, category),
+    [homeCountry.code, vertical, category]
+  );
+  const activeCountryBrandEntry = useMemo(
+    () => countryCategoryPreset.brands.find((b) => b.name === selectedBrandName) || null,
+    [countryCategoryPreset, selectedBrandName]
+  );
+  const activeModelSpec = useMemo(
+    () => getModelSpecForBrand(activeCountryBrandEntry, selectedModelName),
+    [activeCountryBrandEntry, selectedModelName]
+  );
+
+  useEffect(() => {
+    setSelectedBrandName('');
+    setSelectedModelName('');
+    setSelectedDetailChips([]);
+    setMakeModel((prev) => (selectedBrandName ? '' : prev));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vertical, category]);
 
   const pricePresets = useMemo(
     () => getSmartPricePresets(vertical, currency),
@@ -560,7 +603,11 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
       mileageKm,
       fuelType,
     });
-    setDescription(generated);
+    const detailLine =
+      selectedDetailChips.length > 0 ? `\n• Highlights: ${selectedDetailChips.join(' · ')}` : '';
+    const brandNote =
+      vertical !== 'auto' && makeModel.trim() ? `\n• Brand / Model: ${makeModel.trim()}` : '';
+    setDescription(`${generated}${brandNote}${detailLine}`.slice(0, BLUEPRINT_LIMITS.DESCRIPTION_MAX));
     showToast('Description written! Feel free to customize any line.');
   };
 
@@ -764,7 +811,20 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
             fuelType,
           })
         : description.trim();
-    const cleanDesc = rawDesc.slice(0, BLUEPRINT_LIMITS.DESCRIPTION_MAX);
+    const extraDetailLines = [
+      description.trim().length === 0 && vertical !== 'auto' && makeModel.trim()
+        ? `• Brand / Model: ${makeModel.trim()}`
+        : '',
+      description.trim().length === 0 && selectedDetailChips.length > 0
+        ? `• Key Details: ${selectedDetailChips.join(' · ')}`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+    const cleanDesc = `${rawDesc}${extraDetailLines ? `\n${extraDetailLines}` : ''}`.slice(
+      0,
+      BLUEPRINT_LIMITS.DESCRIPTION_MAX
+    );
     const numPrice = Number(price);
 
     if (cleanTitle.length < BLUEPRINT_LIMITS.TITLE_MIN) {
@@ -791,10 +851,14 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
       return;
     }
 
-    const cleanVillage = (villageName.trim() || activeCity.villages[0]?.name || '').slice(
-      0,
-      BLUEPRINT_LIMITS.VILLAGE_MAX
-    );
+    const baseVillage = villageName.trim() || activeCity.villages[0]?.name || '';
+    const trimmedIsland = islandName.trim();
+    const combinedArea = trimmedIsland
+      ? baseVillage && baseVillage.toLowerCase() !== trimmedIsland.toLowerCase()
+        ? `${baseVillage} (${trimmedIsland})`
+        : trimmedIsland
+      : baseVillage;
+    const cleanVillage = combinedArea.slice(0, BLUEPRINT_LIMITS.VILLAGE_MAX);
 
     const pendingUrl = customImageUrl.trim();
     const combinedImages = [...imageUrls];
@@ -839,7 +903,13 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
     });
     const finalKeywords = Array.from(
       new Set(
-        [priceType, handoverMode, ...baseKeywords]
+        [
+          priceType,
+          handoverMode,
+          ...(makeModel.trim() ? [makeModel.trim().toLowerCase()] : []),
+          ...selectedDetailChips.map((d) => d.toLowerCase()),
+          ...baseKeywords,
+        ]
           .map((k) => k.trim().slice(0, 40))
           .filter(Boolean)
       )
@@ -931,6 +1001,10 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
         payload.stockQty = parsedStock;
       }
 
+      if (makeModel.trim()) {
+        payload.makeModel = makeModel.trim().slice(0, 80);
+      }
+
       if (vertical === 'real_estate') {
         payload.listingIntent = listingIntent;
         const parsedBeds = Number(bedrooms);
@@ -942,9 +1016,6 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
           payload.areaSqFt = Math.round(parsedArea);
         }
       } else if (vertical === 'auto') {
-        if (makeModel.trim()) {
-          payload.makeModel = makeModel.trim().slice(0, 80);
-        }
         const parsedYear = Number(modelYear);
         if (Number.isFinite(parsedYear) && parsedYear >= 1900 && parsedYear <= 2035) {
           payload.modelYear = Math.round(parsedYear);
@@ -1374,6 +1445,69 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                   </div>
                 )}
 
+                {/* 0. ONE-TAP COUNTRY SHORTCUTS (Easiest start for mobile & desktop) */}
+                {countryShortcuts.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        Quick Sell in {homeCountry.name}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowCategoryPicker(true)}
+                        className="text-[11px] font-semibold bk-primary-text hover:underline cursor-pointer"
+                      >
+                        All Categories ›
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                      {countryShortcuts.map((sc) => {
+                        const active = vertical === sc.vertical && category === sc.category;
+                        return (
+                          <button
+                            key={sc.id}
+                            type="button"
+                            onClick={() => {
+                              if (listingMode === 'store_product' && sc.vertical === 'real_estate') {
+                                setListingMode('classified_ad');
+                              }
+                              setVertical(sc.vertical);
+                              setCategory(sc.category);
+                              const subs = getSubcategoriesForCategory(sc.category);
+                              setSubcategory(subs[0] || '');
+                              if (sc.defaultFuelType && sc.vertical === 'auto') {
+                                setFuelType(sc.defaultFuelType);
+                              }
+                              setCategoryManuallyLocked(true);
+                              setAutoMatched(false);
+                            }}
+                            className={`bk-control inline-flex items-center gap-2 border px-2.5 py-2 text-left whitespace-nowrap shrink-0 cursor-pointer transition-colors min-h-[44px] ${
+                              active
+                                ? 'bk-border-primary bg-[#0D4A47]/8 dark:bg-emerald-950/35 ring-1 ring-[var(--bk-primary)]/20'
+                                : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121C1B] bk-hover-primary'
+                            }`}
+                          >
+                            <BrandBadgeIcon
+                              iconKey={sc.iconKey}
+                              brandName={sc.label}
+                              brandColor={sc.color}
+                              size="sm"
+                            />
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold text-slate-900 dark:text-white leading-tight">
+                                {sc.label}
+                              </p>
+                              <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-tight">
+                                {sc.easySub}
+                              </p>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 {/* 1. PHOTOS — Clean Dropzone / Camera Snap */}
                 <div
                   onDragOver={(e) => {
@@ -1620,7 +1754,10 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                     required
                     maxLength={BLUEPRINT_LIMITS.TITLE_MAX}
                     value={title}
-                    onChange={(e) => setTitle(e.target.value)}
+                    onChange={(e) => {
+                      setTitle(e.target.value);
+                      setTitleAutoBuilt(false);
+                    }}
                     placeholder={titlePlaceholderOverride || activeCategoryMeta.titlePlaceholder}
                     className="bk-control w-full border border-slate-300 dark:border-slate-700 bg-transparent px-3.5 py-2.5 text-sm sm:text-base font-medium text-slate-900 dark:text-slate-100 focus:outline-none min-h-[46px]"
                   />
@@ -1650,6 +1787,217 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                       Change
                     </button>
                   </div>
+
+                  {/* Country-Relevant Top Companies, Brand Icons, Model Specs & Product Quick Highlights */}
+                  {(countryCategoryPreset.brands.length > 0 || countryCategoryPreset.quickDetails.length > 0) && (
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B1211] p-3.5 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                            {countryCategoryPreset.detailLabel || `${category} Quick Highlights`}
+                          </span>
+                          {countryCategoryPreset.easyPostingTip && (
+                            <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                              {countryCategoryPreset.easyPostingTip}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {makeModel.trim() && (
+                            <span className="font-mono-tabular text-[11px] font-semibold bk-primary-text">
+                              {makeModel}
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleAutoWriteDescription();
+                              setShowMoreDetails(true);
+                            }}
+                            className="bk-control inline-flex items-center gap-1 border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-2.5 py-1 text-[11px] font-semibold bk-primary-text cursor-pointer"
+                          >
+                            <Wand2 className="h-3 w-3" />
+                            Auto Description
+                          </button>
+                        </div>
+                      </div>
+
+                      {countryCategoryPreset.brands.length > 0 && (
+                        <div className="flex items-stretch gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                          {countryCategoryPreset.brands.map((brand) => {
+                            const active = selectedBrandName === brand.name;
+                            const labelText = brand.shortName || brand.name;
+                            return (
+                              <button
+                                key={brand.name}
+                                type="button"
+                                onClick={() => {
+                                  if (active) {
+                                    setSelectedBrandName('');
+                                    setSelectedModelName('');
+                                    return;
+                                  }
+                                  setSelectedBrandName(brand.name);
+                                  setSelectedModelName('');
+                                  const cleanBrand = (brand.shortName || brand.name).split('/')[0].trim();
+                                  setMakeModel(cleanBrand);
+                                  if (brand.defaultFuelType && vertical === 'auto') {
+                                    setFuelType(brand.defaultFuelType);
+                                  }
+                                }}
+                                className={`bk-control inline-flex items-center gap-2 border px-2.5 py-2 text-left whitespace-nowrap shrink-0 cursor-pointer min-h-[42px] transition-colors ${
+                                  active
+                                    ? 'bk-btn-primary border-transparent shadow-xs'
+                                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#121C1B] text-slate-800 dark:text-slate-100 bk-hover-primary'
+                                }`}
+                              >
+                                <BrandBadgeIcon
+                                  iconKey={brand.iconKey}
+                                  brandName={brand.name}
+                                  brandColor={brand.brandColor}
+                                  size="sm"
+                                />
+                                <div className="min-w-0">
+                                  <p className="text-xs font-bold leading-tight">{labelText}</p>
+                                  {brand.easyHint && (
+                                    <p
+                                      className={`text-[10px] leading-tight truncate max-w-[155px] ${
+                                        active
+                                          ? 'text-white/85'
+                                          : 'text-slate-500 dark:text-slate-400'
+                                      }`}
+                                    >
+                                      {brand.easyHint}
+                                    </p>
+                                  )}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {activeCountryBrandEntry && activeCountryBrandEntry.popularModels.length > 0 && (
+                        <div className="space-y-2 border-t border-slate-200/70 dark:border-slate-800 pt-2.5">
+                          <span className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                            Choose {activeCountryBrandEntry.shortName || activeCountryBrandEntry.name} Model:
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {activeCountryBrandEntry.popularModels.map((model) => {
+                              const spec = getModelSpecForBrand(activeCountryBrandEntry, model);
+                              const active = selectedModelName === model || makeModel === model;
+                              return (
+                                <button
+                                  key={model}
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedModelName(model);
+                                    const brandShort = (
+                                      activeCountryBrandEntry.shortName || activeCountryBrandEntry.name
+                                    )
+                                      .split('/')[0]
+                                      .trim();
+                                    const fullModel = model.toLowerCase().includes(brandShort.toLowerCase())
+                                      ? model
+                                      : `${brandShort} ${model}`;
+                                    setMakeModel(fullModel.slice(0, 80));
+                                    const targetFuel =
+                                      spec?.defaultFuelType || activeCountryBrandEntry.defaultFuelType;
+                                    if (targetFuel && vertical === 'auto') {
+                                      setFuelType(targetFuel);
+                                    }
+                                    if (!title.trim() || titleAutoBuilt) {
+                                      const prefix =
+                                        vertical === 'auto' && modelYear ? `${modelYear} ` : '';
+                                      setTitle(
+                                        `${prefix}${fullModel}`.slice(0, BLUEPRINT_LIMITS.TITLE_MAX)
+                                      );
+                                      setTitleAutoBuilt(true);
+                                    }
+                                  }}
+                                  className={`bk-control border px-2.5 py-1.5 text-left cursor-pointer min-h-[34px] transition-colors ${
+                                    active
+                                      ? 'bk-active-accent'
+                                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#121C1B] text-slate-800 dark:text-slate-200'
+                                  }`}
+                                >
+                                  <span className="block text-[11px] font-bold leading-tight">
+                                    {model}
+                                  </span>
+                                  {spec?.tagline && (
+                                    <span
+                                      className={`block text-[10px] leading-tight ${
+                                        active
+                                          ? 'text-slate-800/80 dark:text-white/85'
+                                          : 'text-slate-500 dark:text-slate-400'
+                                      }`}
+                                    >
+                                      {spec.tagline}
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Model-Specific Features + Country Quick Details */}
+                      {(() => {
+                        const modelSpecificList = activeModelSpec?.features || activeCountryBrandEntry?.brandFeatures || [];
+                        const combinedQuick = Array.from(
+                          new Set([...modelSpecificList, ...countryCategoryPreset.quickDetails])
+                        );
+                        if (combinedQuick.length === 0) return null;
+                        return (
+                          <div className="space-y-1.5 border-t border-slate-200/70 dark:border-slate-800 pt-2.5">
+                            <span className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                              {activeModelSpec
+                                ? `${activeModelSpec.name} Specs & Highlights (Tap to add):`
+                                : `${category} Quick Details (Tap to add):`}
+                            </span>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {combinedQuick.map((chip) => {
+                                const selected = selectedDetailChips.includes(chip);
+                                const isModelSpecific = modelSpecificList.includes(chip);
+                                return (
+                                  <button
+                                    key={chip}
+                                    type="button"
+                                    onClick={() => {
+                                      const next = selected
+                                        ? selectedDetailChips.filter((c) => c !== chip)
+                                        : [...selectedDetailChips, chip];
+                                      setSelectedDetailChips(next);
+                                      if (
+                                        !selected &&
+                                        title.trim() &&
+                                        !title.toLowerCase().includes(chip.toLowerCase())
+                                      ) {
+                                        const appended = `${title.trim()} · ${chip}`;
+                                        if (appended.length <= BLUEPRINT_LIMITS.TITLE_MAX) {
+                                          setTitle(appended);
+                                        }
+                                      }
+                                    }}
+                                    className={`bk-control border px-2.5 py-1 text-[11px] font-semibold cursor-pointer min-h-[30px] transition-colors ${
+                                      selected
+                                        ? 'bk-active-primary'
+                                        : isModelSpecific
+                                        ? 'border-[#0D4A47]/30 dark:border-emerald-700/50 bg-[#0D4A47]/5 dark:bg-emerald-950/20 text-slate-800 dark:text-slate-100'
+                                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#121C1B] text-slate-600 dark:text-slate-300'
+                                    }`}
+                                  >
+                                    {selected ? `✓ ${chip}` : `+ ${chip}`}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  )}
                 </div>
 
                 {/* Hub-Specific Specs (Shown automatically only for Property or Vehicles) */}
@@ -1682,9 +2030,22 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                        Area (sq.ft)
-                      </label>
+                      <div className="flex items-center justify-between gap-1">
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                          Area (sq.ft)
+                        </label>
+                        {(() => {
+                          const localUnit = formatAreaInCountryPrimaryUnit(
+                            Number(areaSqFt),
+                            homeCountry.code
+                          );
+                          return localUnit ? (
+                            <span className="font-mono-tabular text-[10px] font-semibold bk-primary-text">
+                              ≈ {localUnit}
+                            </span>
+                          ) : null;
+                        })()}
+                      </div>
                       <input
                         type="number"
                         min={1}
@@ -1758,6 +2119,98 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                   </div>
                 )}
 
+                {vertical === 'products' && category === 'Mobile Phones & Tablets' && (() => {
+                  const mQuick = getCountryMobileQuickFilters(homeCountry.code);
+                  const quickChips = [...mQuick.storageOptions, ...mQuick.localChecks];
+                  return (
+                    <div className="bk-control border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B1211] p-3.5 space-y-2">
+                      <span className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        Storage &amp; {homeCountry.code} Verification (Tap to add):
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {quickChips.map((chip) => {
+                          const selected = selectedDetailChips.includes(chip);
+                          return (
+                            <button
+                              key={chip}
+                              type="button"
+                              onClick={() => {
+                                const next = selected
+                                  ? selectedDetailChips.filter((c) => c !== chip)
+                                  : [...selectedDetailChips, chip];
+                                setSelectedDetailChips(next);
+                                if (
+                                  !selected &&
+                                  title.trim() &&
+                                  !title.toLowerCase().includes(chip.toLowerCase())
+                                ) {
+                                  const appended = `${title.trim()} · ${chip}`;
+                                  if (appended.length <= BLUEPRINT_LIMITS.TITLE_MAX) {
+                                    setTitle(appended);
+                                  }
+                                }
+                              }}
+                              className={`bk-control border px-2.5 py-1 text-[11px] font-semibold cursor-pointer min-h-[32px] ${
+                                selected
+                                  ? 'bk-active-primary'
+                                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#121C1B] text-slate-700 dark:text-slate-200'
+                              }`}
+                            >
+                              {selected ? `✓ ${chip}` : `+ ${chip}`}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {vertical === 'products' && category === 'Jobs & Freelance' && (() => {
+                  const jQuick = getCountryJobsQuickFilters(homeCountry.code);
+                  const quickChips = [...jQuick.workModes, ...jQuick.payPeriods];
+                  return (
+                    <div className="bk-control border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B1211] p-3.5 space-y-2">
+                      <span className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        Work Mode &amp; Pay Schedule (Tap to add):
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {quickChips.map((chip) => {
+                          const selected = selectedDetailChips.includes(chip);
+                          return (
+                            <button
+                              key={chip}
+                              type="button"
+                              onClick={() => {
+                                const next = selected
+                                  ? selectedDetailChips.filter((c) => c !== chip)
+                                  : [...selectedDetailChips, chip];
+                                setSelectedDetailChips(next);
+                                if (
+                                  !selected &&
+                                  title.trim() &&
+                                  !title.toLowerCase().includes(chip.toLowerCase())
+                                ) {
+                                  const appended = `${title.trim()} · ${chip}`;
+                                  if (appended.length <= BLUEPRINT_LIMITS.TITLE_MAX) {
+                                    setTitle(appended);
+                                  }
+                                }
+                              }}
+                              className={`bk-control border px-2.5 py-1 text-[11px] font-semibold cursor-pointer min-h-[32px] ${
+                                selected
+                                  ? 'bk-active-primary'
+                                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#121C1B] text-slate-700 dark:text-slate-200'
+                              }`}
+                            >
+                              {selected ? `✓ ${chip}` : `+ ${chip}`}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
+
                 {/* 3. PRICE & CONDITION */}
                 <div className="space-y-3">
                   <div className="grid grid-cols-12 gap-2.5 items-end">
@@ -1804,7 +2257,7 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                       >
                         {CURRENCIES.map((c) => (
                           <option key={c} value={c}>
-                            {c}
+                            {formatCurrencyOptionLabel(c)}
                           </option>
                         ))}
                       </select>
@@ -1836,6 +2289,31 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                       })}
                     </div>
                   </div>
+
+                  {pricePresets.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        Quick Price:
+                      </span>
+                      {pricePresets.map((presetVal) => {
+                        const isSelected = Number(price) === presetVal;
+                        return (
+                          <button
+                            key={presetVal}
+                            type="button"
+                            onClick={() => setPrice(String(presetVal))}
+                            className={`bk-control border px-2.5 py-1 font-mono-tabular text-[11px] font-semibold cursor-pointer min-h-[28px] transition-colors ${
+                              isSelected
+                                ? 'bk-active-primary'
+                                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B1211] text-slate-700 dark:text-slate-200'
+                            }`}
+                          >
+                            {formatCurrency(presetVal, currency, currency)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
 
                   {/* Clean 1-Tap Condition */}
                   <div>
@@ -1872,6 +2350,7 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                       <Globe className="h-3.5 w-3.5 bk-accent-text shrink-0" />
                       <span className="truncate">
                         <strong className="font-semibold">Area:</strong>{' '}
+                        {islandName ? `${islandName}, ` : ''}
                         {villageName ? `${villageName}, ` : ''}
                         {cityName || activeCity.name}, {activeState.name}
                       </span>
@@ -1910,6 +2389,8 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                         stateName={stateName}
                         cityName={cityName}
                         villageName={villageName}
+                        showIslandField
+                        islandName={islandName}
                         onChangeState={(nextS) => {
                           setStateName(nextS);
                           setCustomCoords(null);
@@ -1920,6 +2401,10 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                         }}
                         onChangeVillage={(nextV) => {
                           setVillageName(nextV);
+                          setCustomCoords(null);
+                        }}
+                        onChangeIsland={(nextIsl) => {
+                          setIslandName(nextIsl);
                           setCustomCoords(null);
                         }}
                         onPickQuickMatch={(match) => {
@@ -1937,6 +2422,7 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                               ? match.villageName
                               : targetState.cities[0]?.villages[0]?.name || ''
                           );
+                          setIslandName(match.islandName || (match.isIsland ? match.villageName : ''));
                           setCustomCoords({ lat: match.lat, lng: match.lng });
                         }}
                       />

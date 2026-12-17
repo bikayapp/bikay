@@ -21,6 +21,7 @@ import {
   Truck,
   UserCheck,
   UserPlus,
+  Video,
   X,
 } from 'lucide-react';
 import { formatCurrency } from '../data/localization';
@@ -28,6 +29,13 @@ import { getWorldCountry } from '../data/worldLocations';
 import { useBikay } from '../context/BikayContext';
 import type { Listing, ListingMode, MarketplaceVertical, UserPublic } from '../types/marketplace';
 import { ListingVisual } from './ListingVisual';
+import {
+  PresenceStatusBadge,
+  ProfileAvatar,
+  ProfileCoverBackdrop,
+  evaluateLivePresence,
+} from './ProfileMediaVisuals';
+import { SOCIAL_PLATFORMS, SocialMediaLinksBar } from './SocialMediaIcons';
 import { StoreQrModal } from './StoreQrModal';
 import { VerificationTicksBadge } from './VerificationTicksBadge';
 
@@ -63,9 +71,11 @@ export const PublicUserProfileModal: React.FC<PublicUserProfileModalProps> = ({
     followedSellerIds,
     toggleFollowSeller,
     getPublicProfile,
+    subscribeToUserPresence,
     subscriptionPlans,
     isFeatureEnabled,
     dataSaverMode,
+    language,
     cartCount,
     addToCart,
     setShowCartDrawer,
@@ -86,20 +96,34 @@ export const PublicUserProfileModal: React.FC<PublicUserProfileModalProps> = ({
   const [modeFilter, setModeFilter] = useState<'all' | ListingMode>('all');
   const [storeSearch, setStoreSearch] = useState('');
   const [showQrModal, setShowQrModal] = useState(false);
+  const [showFullAbout, setShowFullAbout] = useState(false);
+  const [showDataSaverVideo, setShowDataSaverVideo] = useState(false);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
+    setShowFullAbout(false);
+    setShowDataSaverVideo(false);
+
     void getPublicProfile(userId, fallback).then((resolved) => {
       if (active) {
-        setProfile(resolved);
+        setProfile((prev) => prev || resolved);
         setLoading(false);
       }
     });
+
+    const unsubPresence = subscribeToUserPresence(userId, (liveProfile) => {
+      if (active && liveProfile) {
+        setProfile(liveProfile);
+        setLoading(false);
+      }
+    });
+
     return () => {
       active = false;
+      unsubPresence();
     };
-  }, [userId, fallback, getPublicProfile]);
+  }, [userId, fallback, getPublicProfile, subscribeToUserPresence]);
 
   const isOwnProfile = Boolean(user && user.uid === userId);
   const isFollowed = followedSellerIds.includes(userId);
@@ -155,6 +179,23 @@ export const PublicUserProfileModal: React.FC<PublicUserProfileModalProps> = ({
   const countryInfo = getWorldCountry(profile?.countryCode || fallback?.countryCode || 'US');
   const displayName = profile?.displayName || fallback?.displayName || 'Bikay Member';
   const isVerified = profile?.verificationStatus === 'verified';
+  const presenceState = evaluateLivePresence(profile);
+  const locationLevel = profile?.privacySettings?.showLocationLevel || 'full';
+  const formattedLocation = useMemo(() => {
+    if (locationLevel === 'country_only') return countryInfo.name;
+    if (locationLevel === 'city_only') {
+      return [profile?.city, profile?.state, countryInfo.name].filter(Boolean).join(', ');
+    }
+    return [profile?.island, profile?.village, profile?.city, profile?.state, countryInfo.name]
+      .filter(Boolean)
+      .join(', ');
+  }, [locationLevel, profile?.island, profile?.village, profile?.city, profile?.state, countryInfo.name]);
+
+  const hasVisibleSocialLinks = useMemo(() => {
+    if (profile?.privacySettings?.showSocialLinks === false) return false;
+    if (!profile?.socialLinks) return false;
+    return SOCIAL_PLATFORMS.some((plat) => Boolean(profile.socialLinks?.[plat.id]?.trim()));
+  }, [profile?.privacySettings?.showSocialLinks, profile?.socialLinks]);
 
   const storefrontShareUrl = useMemo(() => {
     return `${window.location.origin}/?${
@@ -289,234 +330,319 @@ export const PublicUserProfileModal: React.FC<PublicUserProfileModalProps> = ({
           </div>
         ) : (
           <div className="p-5 sm:p-6 space-y-6">
-            {/* Member & Storefront Hero */}
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-5 space-y-4">
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div className="flex items-center gap-4 min-w-0">
-                  {profile?.avatarUrl ? (
-                    <img
-                      src={profile.avatarUrl}
-                      alt={displayName}
-                      referrerPolicy="no-referrer"
-                      className="h-16 w-16 rounded-2xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-                    />
-                  ) : (
-                    <div
-                      className="flex h-16 w-16 items-center justify-center rounded-2xl text-xl font-bold text-white shrink-0"
-                      style={{ backgroundColor: 'var(--bk-primary)' }}
-                    >
-                      {displayName.charAt(0).toUpperCase()}
-                    </div>
+            {/* Member & Storefront Hero with Animated Cover, Avatar, Bio, Video & Social Links */}
+            <div className="overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bk-inset">
+              <ProfileCoverBackdrop
+                coverUrl={profile?.coverUrl}
+                coverFocus={profile?.coverFocus}
+                coverAnimation={profile?.coverAnimation}
+                dataSaverMode={dataSaverMode}
+                heightClass="h-36 sm:h-48"
+              >
+                <div className="relative z-10 flex h-full items-start justify-between p-3.5 sm:p-5">
+                  <span className="inline-flex items-center gap-1.5 rounded-lg bg-black/50 backdrop-blur-md px-2.5 py-1 text-[11px] font-semibold text-white">
+                    <MapPin className="h-3 w-3 text-emerald-300" />
+                    <span>{countryInfo.name}</span>
+                  </span>
+                  {profile?.hasStore && profile.storeCodEnabled && (
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-600/90 backdrop-blur-md px-2.5 py-1 text-[11px] font-semibold text-white">
+                      <Truck className="h-3 w-3" />
+                      <span>COD Store</span>
+                    </span>
                   )}
+                </div>
+              </ProfileCoverBackdrop>
 
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="truncate font-display text-xl font-bold text-slate-900 dark:text-white">
-                        {displayName}
-                      </h2>
-                      {profile?.username && (
+              <div className="p-4 sm:p-6 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4 relative z-10">
+                  <div className="flex flex-col sm:flex-row sm:items-end gap-3 sm:gap-4 min-w-0">
+                    <div className="-mt-14 sm:-mt-16 shrink-0 self-start sm:self-auto">
+                      <ProfileAvatar
+                        src={profile?.avatarUrl}
+                        name={displayName}
+                        styleMode={profile?.avatarStyle}
+                        fitMode={profile?.avatarFit}
+                        sizeClass="h-20 w-20 sm:h-24 sm:w-24"
+                        roundedClass="rounded-2xl"
+                        isOnline={presenceState.isOnlineNow}
+                        showPresenceDot={!presenceState.hiddenByPrivacy}
+                      />
+                    </div>
+
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="truncate font-display text-lg sm:text-xl font-bold text-slate-900 dark:text-white">
+                          {displayName}
+                        </h2>
+                        {profile?.username && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void navigator.clipboard?.writeText(storefrontShareUrl);
+                              showToast(`Copied storefront link (@${profile.username})`);
+                            }}
+                            className="font-mono-tabular text-xs font-semibold bk-primary-text hover:underline cursor-pointer"
+                            title="Copy storefront link"
+                          >
+                            @{profile.username}
+                          </button>
+                        )}
+                        <VerificationTicksBadge
+                          grantedTicks={profile?.grantedTicks}
+                          legacyVerified={isVerified}
+                          teamRoleTitle={profile?.teamRoleTitle}
+                          subscriptionTier={profile?.subscriptionTier}
+                          showLabels
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                        <PresenceStatusBadge profile={profile} language={language} size="sm" />
+                        <span className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-300">
+                          <MapPin className="h-3.5 w-3.5 bk-accent-text shrink-0" />
+                          <span>{formattedLocation}</span>
+                        </span>
+                      </div>
+
+                      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                        <span>
+                          {subscriptionPlans.find((p) => p.id === (profile?.subscriptionTier || 'free'))
+                            ?.name || 'Free Starter'}
+                        </span>
+                        {profile?.phoneVerified && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="inline-flex items-center gap-1 font-sans font-semibold bk-primary-text">
+                              <Phone className="h-3 w-3" /> Phone Verified
+                            </span>
+                          </>
+                        )}
+                        {typeof profile?.avgResponseMinutes === 'number' && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="inline-flex items-center gap-1 font-sans font-semibold text-emerald-700 dark:text-emerald-300">
+                              <Clock className="h-3 w-3" /> ~{profile.avgResponseMinutes}m reply
+                            </span>
+                          </>
+                        )}
+                        <span aria-hidden="true">·</span>
                         <button
                           type="button"
                           onClick={() => {
-                            void navigator.clipboard?.writeText(storefrontShareUrl);
-                            showToast(`Copied storefront link (@${profile.username})`);
+                            void navigator.clipboard?.writeText(userId);
+                            showToast('Member ID copied');
                           }}
-                          className="font-mono-tabular text-xs font-semibold bk-primary-text hover:underline cursor-pointer"
-                          title="Copy storefront link"
+                          className="inline-flex items-center gap-1 underline hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
                         >
-                          @{profile.username}
+                          ID {userId.slice(0, 10)}
+                          <Copy className="h-2.5 w-2.5" />
+                        </button>
+                      </p>
+                    </div>
+                  </div>
+
+                  {!isOwnProfile && (
+                    <div className="flex flex-wrap items-center gap-2 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => toggleFollowSeller(userId, displayName)}
+                        className={`bk-control inline-flex items-center gap-1.5 border px-4 py-2 text-xs font-semibold cursor-pointer transition-colors min-h-[42px] ${
+                          isFollowed
+                            ? 'bk-btn-primary border-transparent'
+                            : 'border-slate-300 dark:border-slate-700 bk-surface text-slate-800 dark:text-slate-100 bk-hover-primary'
+                        }`}
+                      >
+                        {isFollowed ? (
+                          <>
+                            <UserCheck className="h-4 w-4" />
+                            <span>Following Seller</span>
+                          </>
+                        ) : (
+                          <>
+                            <UserPlus className="h-4 w-4" />
+                            <span>Follow Seller</span>
+                          </>
+                        )}
+                      </button>
+                      {abuseReportingEnabled && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openReportModal({
+                              targetType: profile?.hasStore ? 'service' : 'profile',
+                              targetId: userId,
+                              targetTitle: profile?.storeName || displayName,
+                              targetOwnerId: userId,
+                              subtitle: countryInfo.name,
+                            })
+                          }
+                          className="bk-control inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 bk-surface px-3.5 py-2 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer whitespace-nowrap shrink-0 min-h-[42px]"
+                        >
+                          <Flag className="h-3.5 w-3.5" />
+                          <span>{profile?.hasStore ? 'Report Store' : 'Report'}</span>
                         </button>
                       )}
-                      <VerificationTicksBadge
-                        grantedTicks={profile?.grantedTicks}
-                        legacyVerified={isVerified}
-                        teamRoleTitle={profile?.teamRoleTitle}
-                        subscriptionTier={profile?.subscriptionTier}
-                        showLabels
-                      />
                     </div>
-                    <p className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
-                      <MapPin className="h-3.5 w-3.5 bk-accent-text shrink-0" />
-                      <span>
-                        {[
-                          profile?.island,
-                          profile?.village,
-                          profile?.city,
-                          profile?.state,
-                          countryInfo.name,
-                        ]
-                          .filter(Boolean)
-                          .join(', ')}
-                      </span>
-                    </p>
-                    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
-                      <span>
-                        {subscriptionPlans.find((p) => p.id === (profile?.subscriptionTier || 'free'))
-                          ?.name || 'Free Starter'}
-                      </span>
-                      {profile?.phoneVerified && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="inline-flex items-center gap-1 font-sans font-semibold bk-primary-text">
-                            <Phone className="h-3 w-3" /> Phone Verified
-                          </span>
-                        </>
-                      )}
-                      {typeof profile?.avgResponseMinutes === 'number' && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="inline-flex items-center gap-1 font-sans font-semibold text-emerald-700 dark:text-emerald-300">
-                            <Clock className="h-3 w-3" /> ~{profile.avgResponseMinutes}m reply
-                          </span>
-                        </>
-                      )}
-                      <span aria-hidden="true">·</span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void navigator.clipboard?.writeText(userId);
-                          showToast('Member ID copied');
-                        }}
-                        className="inline-flex items-center gap-1 underline hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
-                      >
-                        ID {userId.slice(0, 10)}
-                        <Copy className="h-2.5 w-2.5" />
-                      </button>
-                    </p>
-                  </div>
+                  )}
                 </div>
 
-                {!isOwnProfile && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => toggleFollowSeller(userId, displayName)}
-                      className={`bk-control inline-flex items-center gap-1.5 border px-4 py-2 text-xs font-semibold cursor-pointer transition-colors min-h-[42px] ${
-                        isFollowed
-                          ? 'bk-btn-primary border-transparent'
-                          : 'border-slate-300 dark:border-slate-700 bk-surface text-slate-800 dark:text-slate-100 bk-hover-primary'
-                      }`}
-                    >
-                      {isFollowed ? (
-                        <>
-                          <UserCheck className="h-4 w-4" />
-                          <span>Following Seller</span>
-                        </>
-                      ) : (
-                        <>
-                          <UserPlus className="h-4 w-4" />
-                          <span>Follow Seller</span>
-                        </>
+                {profile?.hasStore && profile.storeName && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bk-surface px-4 py-3">
+                    <div className="min-w-0">
+                      <p className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold bk-primary-text">
+                        <Store className="h-4 w-4 bk-accent-text shrink-0" />
+                        {profile.storeName}
+                      </p>
+                      {profile.storeTagline && (
+                        <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
+                          {profile.storeTagline}
+                        </p>
                       )}
-                    </button>
-                    {abuseReportingEnabled && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          openReportModal({
-                            targetType: profile?.hasStore ? 'service' : 'profile',
-                            targetId: userId,
-                            targetTitle: profile?.storeName || displayName,
-                            targetOwnerId: userId,
-                            subtitle: countryInfo.name,
-                          })
-                        }
-                        className="bk-control inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 bk-surface px-3.5 py-2 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer whitespace-nowrap shrink-0 min-h-[42px]"
-                      >
-                        <Flag className="h-3.5 w-3.5" />
-                        <span>{profile?.hasStore ? 'Report Store' : 'Report'}</span>
-                      </button>
+                    </div>
+                    <div className="space-y-0.5 text-right">
+                      {profile.storeCodEnabled && (
+                        <span className="inline-flex items-center gap-1.5 font-mono-tabular text-xs font-semibold bk-primary-text">
+                          <Truck className="h-3.5 w-3.5 bk-accent-text" />
+                          Cash on Delivery (COD)
+                        </span>
+                      )}
+                      {(typeof profile.localDeliveryFee === 'number' ||
+                        typeof profile.nationalDeliveryFee === 'number') && (
+                        <p className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                          {typeof profile.localDeliveryFee === 'number' &&
+                            `Local: ${formatCurrency(
+                              profile.localDeliveryFee,
+                              profile.preferredCurrency || countryInfo.currency,
+                              currency
+                            )}`}
+                          {typeof profile.localDeliveryFee === 'number' &&
+                            typeof profile.nationalDeliveryFee === 'number' &&
+                            ' · '}
+                          {typeof profile.nationalDeliveryFee === 'number' &&
+                            `Nationwide: ${formatCurrency(
+                              profile.nationalDeliveryFee,
+                              profile.preferredCurrency || countryInfo.currency,
+                              currency
+                            )}`}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Short Bio & About Section on User Products / Storefront */}
+                {(profile?.bio || profile?.about) && (
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bk-surface p-3.5 sm:p-4 space-y-2">
+                    {profile?.bio && (
+                      <p className="text-xs sm:text-sm font-medium leading-relaxed text-slate-800 dark:text-slate-100">
+                        {profile.bio}
+                      </p>
+                    )}
+                    {profile?.about && (
+                      <div className={profile.bio ? 'border-t border-slate-100 dark:border-slate-800 pt-2' : ''}>
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500 mb-1">
+                          About {profile.storeName || displayName}
+                        </p>
+                        <p className="whitespace-pre-line text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                          {showFullAbout || profile.about.length <= 180
+                            ? profile.about
+                            : `${profile.about.slice(0, 180).trim()}...`}
+                        </p>
+                        {profile.about.length > 180 && (
+                          <button
+                            type="button"
+                            onClick={() => setShowFullAbout((v) => !v)}
+                            className="mt-1 text-[11px] font-semibold bk-primary-text hover:underline cursor-pointer"
+                          >
+                            {showFullAbout ? 'Show less' : 'Read full about'}
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
                 )}
-              </div>
 
-              {profile?.hasStore && profile.storeName && (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bk-surface px-4 py-3">
-                  <div className="min-w-0">
-                    <p className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold bk-primary-text">
-                      <Store className="h-4 w-4 bk-accent-text shrink-0" />
-                      {profile.storeName}
+                {/* Short 10-15s Profile Intro Video */}
+                {profile?.profileVideoUrl && (
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bk-surface p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100">
+                        <Video className="h-3.5 w-3.5 bk-accent-text" />
+                        <span>Intro Video (10–15s)</span>
+                      </span>
+                      {dataSaverMode && !showDataSaverVideo && (
+                        <button
+                          type="button"
+                          onClick={() => setShowDataSaverVideo(true)}
+                          className="bk-control border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-[11px] font-semibold bk-primary-text cursor-pointer"
+                        >
+                          Load video
+                        </button>
+                      )}
+                    </div>
+                    {(!dataSaverMode || showDataSaverVideo) && (
+                      <div className="overflow-hidden rounded-lg bg-black aspect-video max-h-64 w-full">
+                        <video
+                          src={profile.profileVideoUrl}
+                          controls
+                          playsInline
+                          muted
+                          loop
+                          preload="metadata"
+                          className="h-full w-full object-contain"
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Social Media Accounts with Brand Icons */}
+                {hasVisibleSocialLinks && (
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500">
+                      Connect on Social Media
                     </p>
-                    {profile.storeTagline && (
-                      <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
-                        {profile.storeTagline}
-                      </p>
-                    )}
+                    <SocialMediaLinksBar socialLinks={profile?.socialLinks} showLabels compact />
                   </div>
-                  <div className="space-y-0.5 text-right">
-                    {profile.storeCodEnabled && (
-                      <span className="inline-flex items-center gap-1.5 font-mono-tabular text-xs font-semibold bk-primary-text">
-                        <Truck className="h-3.5 w-3.5 bk-accent-text" />
-                        Cash on Delivery (COD)
-                      </span>
-                    )}
-                    {(typeof profile.localDeliveryFee === 'number' ||
-                      typeof profile.nationalDeliveryFee === 'number') && (
-                      <p className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
-                        {typeof profile.localDeliveryFee === 'number' &&
-                          `Local: ${formatCurrency(
-                            profile.localDeliveryFee,
-                            profile.preferredCurrency || countryInfo.currency,
-                            currency
-                          )}`}
-                        {typeof profile.localDeliveryFee === 'number' &&
-                          typeof profile.nationalDeliveryFee === 'number' &&
-                          ' · '}
-                        {typeof profile.nationalDeliveryFee === 'number' &&
-                          `Nationwide: ${formatCurrency(
-                            profile.nationalDeliveryFee,
-                            profile.preferredCurrency || countryInfo.currency,
-                            currency
-                          )}`}
-                      </p>
-                    )}
+                )}
+
+                {/* 4-Metric Trust Scorecard */}
+                <div className="grid grid-cols-2 gap-3 border-t border-slate-200 dark:border-slate-800 pt-4 sm:grid-cols-4">
+                  <div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">Trust Rating</p>
+                    <p className="mt-0.5 inline-flex items-center gap-1 font-mono-tabular text-base font-bold text-slate-900 dark:text-white">
+                      <Star className="h-4 w-4 fill-amber-500 text-amber-500" />
+                      {computedRating > 0 ? computedRating.toFixed(1) : 'New'}
+                      {memberReviews.length > 0 && (
+                        <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
+                          ({memberReviews.length})
+                        </span>
+                      )}
+                    </p>
                   </div>
-                </div>
-              )}
-
-              {profile?.bio && (
-                <p className="text-xs sm:text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-                  {profile.bio}
-                </p>
-              )}
-
-              {/* 4-Metric Trust Scorecard */}
-              <div className="grid grid-cols-2 gap-3 border-t border-slate-200 dark:border-slate-800 pt-4 sm:grid-cols-4">
-                <div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">Trust Rating</p>
-                  <p className="mt-0.5 inline-flex items-center gap-1 font-mono-tabular text-base font-bold text-slate-900 dark:text-white">
-                    <Star className="h-4 w-4 fill-amber-500 text-amber-500" />
-                    {computedRating > 0 ? computedRating.toFixed(1) : 'New'}
-                    {memberReviews.length > 0 && (
-                      <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
-                        ({memberReviews.length})
-                      </span>
-                    )}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">Completed Sales</p>
-                  <p className="mt-0.5 font-mono-tabular text-base font-bold bk-primary-text">
-                    {profile?.completedSales || 0}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">Store &amp; Ads</p>
-                  <p className="mt-0.5 font-mono-tabular text-base font-bold text-slate-900 dark:text-white">
-                    {allMemberListings.length}
-                    {storeProductsCount > 0 && (
-                      <span className="ml-1 text-[11px] font-normal text-slate-500 dark:text-slate-400">
-                        ({storeProductsCount} COD)
-                      </span>
-                    )}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">Marketplace</p>
-                  <p className="mt-0.5 font-mono-tabular text-base font-bold bk-accent-text">
-                    {countryInfo.name}
-                  </p>
+                  <div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">Completed Sales</p>
+                    <p className="mt-0.5 font-mono-tabular text-base font-bold bk-primary-text">
+                      {profile?.completedSales || 0}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">Store &amp; Ads</p>
+                    <p className="mt-0.5 font-mono-tabular text-base font-bold text-slate-900 dark:text-white">
+                      {allMemberListings.length}
+                      {storeProductsCount > 0 && (
+                        <span className="ml-1 text-[11px] font-normal text-slate-500 dark:text-slate-400">
+                          ({storeProductsCount} COD)
+                        </span>
+                      )}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">Marketplace</p>
+                    <p className="mt-0.5 font-mono-tabular text-base font-bold bk-accent-text">
+                      {countryInfo.name}
+                    </p>
+                  </div>
                 </div>
               </div>
             </div>

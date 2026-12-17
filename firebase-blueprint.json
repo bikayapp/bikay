@@ -9,7 +9,18 @@
         "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "username": { "type": "string", "maxLength": 32 },
         "avatarUrl": { "type": "string", "maxLength": 500 },
+        "avatarStyle": { "type": "string", "enum": ["static", "animated_pulse", "animated_ring", "animated_float", "gif"] },
+        "avatarFit": { "type": "string", "enum": ["cover", "contain", "top", "center"] },
+        "coverUrl": { "type": "string", "maxLength": 500 },
+        "coverFocus": { "type": "string", "enum": ["auto", "center", "top", "bottom"] },
+        "coverAnimation": { "type": "string", "enum": ["none", "aurora", "mesh_shift", "shimmer", "pan_zoom", "gif"] },
+        "profileVideoUrl": { "type": "string", "maxLength": 500 },
         "bio": { "type": "string", "maxLength": 320 },
+        "about": { "type": "string", "maxLength": 1200 },
+        "socialLinks": { "type": "object" },
+        "isOnline": { "type": "boolean" },
+        "lastActiveAt": { "type": "number" },
+        "privacySettings": { "type": "object" },
         "countryCode": { "type": "string", "minLength": 2, "maxLength": 8 },
         "countryLocked": { "type": "boolean" },
         "state": { "type": "string", "maxLength": 80 },
@@ -44,7 +55,7 @@
     },
     "UserPrivate": {
       "title": "UserPrivate",
-      "description": "Private PII, contact details, notification preferences, and saved items.",
+      "description": "Private PII, contact details, notification preferences, security locks, and saved items.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -55,6 +66,10 @@
         "emailAlerts": { "type": "boolean" },
         "darkMode": { "type": "boolean" },
         "savedListingIds": { "type": "array" },
+        "loginAlerts": { "type": "boolean" },
+        "twoStepEmailLock": { "type": "boolean" },
+        "requireMeetupPin": { "type": "boolean" },
+        "blockedUserIds": { "type": "array" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "email", "pushEnabled", "emailAlerts", "darkMode", "savedListingIds", "updatedAt"]
@@ -656,6 +671,39 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "active", "mediaPrimaryId", "mediaFallbackId", "videoPrimaryId", "searchPrimaryId", "mapsPrimaryId", "paymentPrimaryId", "messagingPrimaryId", "moderationPrimaryId", "updatedAt"]
+    },
+    "ReservedUsernameRecord": {
+      "title": "ReservedUsernameRecord",
+      "description": "Super-Admin-reserved @username handles that public users cannot register unless explicitly assigned by Super Admin.",
+      "type": "object",
+      "properties": {
+        "username": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-z0-9_]{3,32}$" },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "reservedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assignedToUid": { "type": "string", "maxLength": 128 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["username", "reason", "reservedByUid", "active", "createdAt", "updatedAt"]
+    },
+    "AdminAuditLog": {
+      "title": "AdminAuditLog",
+      "description": "Append-only immutable audit log of Super Admin and Team Member moderation and governance actions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "actorRole": { "type": "string", "enum": ["super_admin", "team_member"] },
+        "action": { "type": "string" },
+        "targetType": { "type": "string", "enum": ["user", "listing", "ad", "order", "username", "team", "admin", "setting", "broadcast", "ticket", "report", "system", "wallet"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "countryCode": { "type": "string", "maxLength": 10 },
+        "summary": { "type": "string", "minLength": 2, "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "actorName", "actorRole", "action", "targetType", "targetId", "summary", "createdAt"]
     }
   },
   "firestore": {
@@ -758,7 +806,16 @@
     "/publicServiceRouting/{routingId}": {
       "schema": { "$ref": "#/entities/PublicServiceRouting" },
       "description": "Publicly readable non-secret routing pointers so direct browser/Vercel uploads and maps/payments resolve the active Primary and Fallback providers."
+    },
+    "/reservedUsernames/{username}": {
+      "schema": { "$ref": "#/entities/ReservedUsernameRecord" },
+      "description": "Super-Admin-reserved @username vault preventing public registration of protected or VIP handles."
+    },
+    "/adminAuditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminAuditLog" },
+      "description": "Immutable activity audit trail for Super Admin and Team Member governance actions."
     }
   }
 }
+
 

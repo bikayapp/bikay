@@ -20,7 +20,18 @@ import {
 } from 'lucide-react';
 import { deleteDoc, doc, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { ALL_WORLD_COUNTRIES, getWorldCountry } from '../data/worldLocations';
+import {
+  ALL_WORLD_COUNTRIES,
+  getCountriesByRegionGroup,
+  getCountryGeoStats,
+  getWorldCountry,
+  type WorldRegionGroup,
+} from '../data/worldLocations';
+import {
+  COUNTRY_PRESET_SUMMARIES,
+  getCountryMarketToolkit,
+  getTopBrandsForCountryVertical,
+} from '../data/countryMarketPresets';
 import { useBikay, type CountryFeaturePreset } from '../context/BikayContext';
 import {
   FEATURE_CATALOG,
@@ -52,6 +63,7 @@ export const AdminCountryControlsTab: React.FC = () => {
     featureToggleRules,
     setCountryFeatureToggle,
     applyCountryPreset,
+    applyCountryPresetToMany,
     isFeatureEnabledForUser,
     setUserFeatureToggle,
     resetUserFeatureToggles,
@@ -67,11 +79,16 @@ export const AdminCountryControlsTab: React.FC = () => {
     isSuperAdmin ? 'market' : 'user'
   );
   const [selectedCountry, setSelectedCountry] = useState<string>(homeCountry.code);
+  const [countryRegionFilter, setCountryRegionFilter] = useState<'ALL' | WorldRegionGroup>('ALL');
   const [countrySearch, setCountrySearch] = useState('');
   const [selectedUserId, setSelectedUserId] = useState<string>(adminAllUsers[0]?.uid || '');
   const [memberSearch, setMemberSearch] = useState('');
   const [featureSearch, setFeatureSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<'ALL' | FeatureCatalogCategory>('ALL');
+  const [switchStatusFilter, setSwitchStatusFilter] = useState<'all' | 'only_off' | 'overridden'>('all');
+  const [showBulkApply, setShowBulkApply] = useState(false);
+  const [bulkSelectedCountries, setBulkSelectedCountries] = useState<string[]>([homeCountry.code]);
+  const [bulkBusy, setBulkBusy] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [presetBusy, setPresetBusy] = useState<string | null>(null);
   const [copySourceCountry, setCopySourceCountry] = useState<string>('GLOBAL');
@@ -137,12 +154,13 @@ export const AdminCountryControlsTab: React.FC = () => {
   }, [adminAllListings, adminAllUsers, featureToggleRules, homeCountry.code]);
 
   const filteredCountriesList = useMemo(() => {
+    const regionBase = getCountriesByRegionGroup(countryRegionFilter);
     const q = countrySearch.trim().toLowerCase();
-    if (!q) return ALL_WORLD_COUNTRIES;
-    return ALL_WORLD_COUNTRIES.filter((c) =>
+    if (!q) return regionBase;
+    return regionBase.filter((c) =>
       `${c.name} ${c.code} ${c.currency}`.toLowerCase().includes(q)
     );
-  }, [countrySearch]);
+  }, [countryRegionFilter, countrySearch]);
 
   // Resolve effective ON/OFF state either for the selected country/GLOBAL OR for the selected user
   const switchboardFeatureStates = useMemo(() => {
@@ -231,12 +249,54 @@ export const AdminCountryControlsTab: React.FC = () => {
     const q = featureSearch.trim().toLowerCase();
     return switchboardFeatureStates.filter((f) => {
       if (categoryFilter !== 'ALL' && f.category !== categoryFilter) return false;
+      if (switchStatusFilter === 'only_off' && f.effectiveEnabled) return false;
+      if (
+        switchStatusFilter === 'overridden' &&
+        (targetMode === 'user' ? f.source !== 'user' : f.source === 'default')
+      ) {
+        return false;
+      }
       if (!q) return true;
       return `${f.label} ${f.description} ${f.category} ${f.controlKind} ${f.key}`
         .toLowerCase()
         .includes(q);
     });
-  }, [switchboardFeatureStates, categoryFilter, featureSearch]);
+  }, [switchboardFeatureStates, categoryFilter, switchStatusFilter, targetMode, featureSearch]);
+
+  const marketReadiness = useMemo(() => {
+    const cc = selectedCountry.toUpperCase();
+    const usersCount =
+      cc === 'GLOBAL'
+        ? adminAllUsers.length
+        : adminAllUsers.filter((u) => u.countryCode === cc).length;
+    const listingsCount =
+      cc === 'GLOBAL'
+        ? adminAllListings.length
+        : adminAllListings.filter((l) => l.countryCode === cc).length;
+    const toolkit = getCountryMarketToolkit(cc === 'GLOBAL' ? 'US' : cc);
+    const geoStats = getCountryGeoStats(cc === 'GLOBAL' ? 'US' : cc);
+    const configuredBrands =
+      getTopBrandsForCountryVertical(cc === 'GLOBAL' ? 'US' : cc, 'auto').length +
+      getTopBrandsForCountryVertical(cc === 'GLOBAL' ? 'US' : cc, 'products').length;
+    const stateMap = new Map(switchboardFeatureStates.map((s) => [s.key, s.effectiveEnabled]));
+    return {
+      usersCount,
+      listingsCount,
+      toolkit,
+      geoStats,
+      configuredBrands,
+      previewCapabilities: [
+        { label: 'Post Ads', on: stateMap.get('classified_ads_posting') ?? true },
+        { label: 'COD Stores', on: stateMap.get('storefront_cod') ?? true },
+        { label: 'Wallet', on: stateMap.get('wallet_payments') ?? true },
+        { label: 'Escrow', on: stateMap.get('escrow_payments') ?? true },
+        { label: 'Motors', on: stateMap.get('auto_vehicles_hub') ?? true },
+        { label: 'Property', on: stateMap.get('real_estate_hub') ?? true },
+        { label: 'Maps & GPS', on: stateMap.get('google_maps_view') ?? true },
+        { label: 'AI Search', on: stateMap.get('ai_search_verify') ?? true },
+      ],
+    };
+  }, [selectedCountry, adminAllUsers, adminAllListings, switchboardFeatureStates]);
 
   // Summarize every country that currently has explicit rules
   const countryOverrideSummary = useMemo(() => {
@@ -583,11 +643,34 @@ export const AdminCountryControlsTab: React.FC = () => {
               </div>
             )}
 
+            {/* World Region Filter Strip */}
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+              {(
+                ['ALL', 'South Asia', 'Middle East', 'Asia-Pacific', 'Europe', 'Americas', 'Africa'] as const
+              ).map((reg) => {
+                const active = countryRegionFilter === reg;
+                return (
+                  <button
+                    key={reg}
+                    type="button"
+                    onClick={() => setCountryRegionFilter(reg)}
+                    className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                      active
+                        ? 'bk-active-primary'
+                        : 'border border-slate-200 dark:border-slate-700 bk-inset text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {reg === 'ALL' ? `All Regions (${ALL_WORLD_COUNTRIES.length})` : reg}
+                  </button>
+                );
+              })}
+            </div>
+
             {/* Quick Market Chips + Searchable Country Picker */}
             <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
               <div className="lg:col-span-4 space-y-1.5">
                 <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                  Filter World Countries ({ALL_WORLD_COUNTRIES.length})
+                  Filter {countryRegionFilter === 'ALL' ? 'World' : countryRegionFilter} Countries ({filteredCountriesList.length})
                 </label>
                 <div className="flex items-center rounded-xl border border-slate-300 dark:border-slate-700 bk-inset px-3 min-h-[44px]">
                   <Search className="h-3.5 w-3.5 text-slate-400 shrink-0" />
@@ -693,64 +776,223 @@ export const AdminCountryControlsTab: React.FC = () => {
               })}
             </div>
 
-            {/* 1-Click Country Preset Actions Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-3.5">
-              <div className="text-xs text-slate-600 dark:text-slate-300">
-                <strong className="text-slate-900 dark:text-white">
-                  {selectedCountry === 'GLOBAL'
-                    ? 'Global Default Baseline'
-                    : `${selectedCountryObj?.name} (${selectedCountry})`}
-                </strong>{' '}
-                — Quick-apply an operational profile:
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  disabled={Boolean(presetBusy) || !isSuperAdmin}
-                  onClick={() => void handleCountryPresetAction('all_on')}
-                  className="inline-flex items-center gap-1.5 rounded-lg bk-btn-primary px-3 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
-                >
-                  {presetBusy === 'all_on' ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Power className="h-3.5 w-3.5" />
+            {/* Market Readiness & What Users See Right Now */}
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-bold text-slate-900 dark:text-white">
+                    {selectedCountry === 'GLOBAL'
+                      ? 'Global Baseline Preview'
+                      : `${selectedCountryObj?.name} (${selectedCountry}) Market Overview`}
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Currency: <strong className="font-mono-tabular">{marketReadiness.toolkit.defaultCurrency}</strong>
+                    {' · '}Units: <strong>{marketReadiness.toolkit.landUnits[0]?.shortUnit || 'sq.ft'} / {marketReadiness.toolkit.distanceUnit}</strong>
+                    {' · '}Payments: <strong>{marketReadiness.toolkit.paymentRails.map((r) => r.label.split('(')[0].trim()).slice(0, 3).join(', ')}</strong>
+                  </p>
+                  {selectedCountry !== 'GLOBAL' && (
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {marketReadiness.geoStats.regionGroup} ·{' '}
+                      <strong>{marketReadiness.geoStats.statesCount}</strong> States/Provinces ·{' '}
+                      <strong>{marketReadiness.geoStats.citiesCount}</strong> Cities ·{' '}
+                      <strong>{marketReadiness.geoStats.villagesCount}</strong> Areas/Villages ·{' '}
+                      <strong>{marketReadiness.geoStats.islandsCount}</strong> Islands · Lang:{' '}
+                      <strong className="uppercase">{selectedCountryObj?.defaultLanguage || 'en'}</strong>
+                    </p>
                   )}
-                  Turn All {FEATURE_CATALOG.length} ON
-                </button>
-                <button
-                  type="button"
-                  disabled={Boolean(presetBusy) || !isSuperAdmin}
-                  onClick={() => void handleCountryPresetAction('commerce_core')}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bk-surface px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
-                >
-                  Commerce Core
-                </button>
-                <button
-                  type="button"
-                  disabled={Boolean(presetBusy) || !isSuperAdmin}
-                  onClick={() => void handleCountryPresetAction('classifieds_only')}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bk-surface px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
-                >
-                  Classifieds Only
-                </button>
-                <button
-                  type="button"
-                  disabled={Boolean(presetBusy) || !isSuperAdmin}
-                  onClick={() => void handleCountryPresetAction('maintenance_readonly')}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 px-3 py-2 text-xs font-semibold text-amber-800 dark:text-amber-300 hover:bg-amber-100 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
-                >
-                  Read-Only Safe Mode
-                </button>
-                <button
-                  type="button"
-                  disabled={Boolean(presetBusy) || !isSuperAdmin}
-                  onClick={() => void handleResetCountryOverrides()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  Reset Overrides
-                </button>
+                </div>
+                <div className="flex flex-wrap items-center gap-3 font-mono-tabular text-xs">
+                  <span className="text-slate-700 dark:text-slate-200">
+                    <strong>{marketReadiness.usersCount}</strong> members
+                  </span>
+                  <span className="text-slate-400">·</span>
+                  <span className="text-slate-700 dark:text-slate-200">
+                    <strong>{marketReadiness.listingsCount}</strong> listings
+                  </span>
+                  <span className="text-slate-400">·</span>
+                  <span className="bk-primary-text font-semibold">
+                    {marketReadiness.configuredBrands} top brands
+                  </span>
+                </div>
               </div>
+
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 lg:grid-cols-8">
+                {marketReadiness.previewCapabilities.map((cap) => (
+                  <div
+                    key={cap.label}
+                    className="bk-surface flex items-center justify-between rounded-lg border border-slate-200 dark:border-slate-800 px-2.5 py-1.5 text-[11px]"
+                  >
+                    <span className="truncate font-medium text-slate-700 dark:text-slate-200">
+                      {cap.label}
+                    </span>
+                    <span
+                      className={`font-bold shrink-0 ${
+                        cap.on
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-amber-600 dark:text-amber-400'
+                      }`}
+                    >
+                      {cap.on ? 'ON' : 'OFF'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* 1-Click Plain-English Country Preset Profiles + Multi-Country Bulk Apply */}
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs text-slate-600 dark:text-slate-300">
+                  <strong className="text-slate-900 dark:text-white">
+                    {selectedCountry === 'GLOBAL'
+                      ? 'Global Default Baseline'
+                      : `${selectedCountryObj?.name} (${selectedCountry})`}
+                  </strong>{' '}
+                  — 1-click operational presets (hover or read summary):
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={!isSuperAdmin}
+                    onClick={() => setShowBulkApply((v) => !v)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
+                      showBulkApply
+                        ? 'bk-active-primary'
+                        : 'border-slate-300 dark:border-slate-700 bk-surface text-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    <Layers className="h-3.5 w-3.5" />
+                    {showBulkApply ? 'Hide Multi-Country Bulk' : 'Multi-Country Bulk Apply'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(presetBusy) || !isSuperAdmin}
+                    onClick={() => void handleResetCountryOverrides()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Reset Overrides
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                {COUNTRY_PRESET_SUMMARIES.map((preset) => {
+                  const isBusy = presetBusy === preset.id;
+                  const isPrimary = preset.id === 'all_on';
+                  const isWarn = preset.id === 'maintenance_readonly';
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      disabled={Boolean(presetBusy) || !isSuperAdmin}
+                      onClick={() => void handleCountryPresetAction(preset.id)}
+                      className={`flex flex-col justify-between gap-1.5 rounded-xl border p-3 text-left transition-colors cursor-pointer disabled:opacity-50 ${
+                        isPrimary
+                          ? 'bk-btn-primary border-transparent'
+                          : isWarn
+                          ? 'border-amber-300 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200 hover:bg-amber-100/70'
+                          : 'bk-surface border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:border-slate-400'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 w-full">
+                        <span className="text-xs font-bold">{preset.title}</span>
+                        {isBusy ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                        ) : (
+                          <Power className="h-3.5 w-3.5 shrink-0 opacity-80" />
+                        )}
+                      </div>
+                      <p
+                        className={`text-[11px] leading-snug ${
+                          isPrimary
+                            ? 'text-white/90'
+                            : isWarn
+                            ? 'text-amber-800 dark:text-amber-300'
+                            : 'text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        {preset.shortDesc}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Multi-Country Bulk Apply Drawer */}
+              {showBulkApply && isSuperAdmin && (
+                <div className="rounded-xl border border-slate-200 dark:border-slate-700 bk-surface p-3.5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-bold text-slate-900 dark:text-white">
+                      Select Countries for Bulk Preset ({bulkSelectedCountries.length} selected)
+                    </p>
+                    <div className="flex items-center gap-2 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBulkSelectedCountries(quickCountries.map((c) => c.code))
+                        }
+                        className="font-semibold bk-primary-text hover:underline cursor-pointer"
+                      >
+                        Select Top {quickCountries.length}
+                      </button>
+                      <span className="text-slate-400">·</span>
+                      <button
+                        type="button"
+                        onClick={() => setBulkSelectedCountries([])}
+                        className="font-medium text-slate-500 hover:underline cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {filteredCountriesList.slice(0, 36).map((c) => {
+                      const checked = bulkSelectedCountries.includes(c.code);
+                      return (
+                        <button
+                          key={c.code}
+                          type="button"
+                          onClick={() =>
+                            setBulkSelectedCountries((prev) =>
+                              prev.includes(c.code)
+                                ? prev.filter((x) => x !== c.code)
+                                : [...prev, c.code]
+                            )
+                          }
+                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                            checked
+                              ? 'bk-btn-primary border-transparent'
+                              : 'bk-inset border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                          }`}
+                        >
+                          {c.code} · {c.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    {COUNTRY_PRESET_SUMMARIES.map((preset) => (
+                      <button
+                        key={`bulk-${preset.id}`}
+                        type="button"
+                        disabled={bulkBusy || bulkSelectedCountries.length === 0}
+                        onClick={async () => {
+                          setBulkBusy(true);
+                          try {
+                            await applyCountryPresetToMany(bulkSelectedCountries, preset.id);
+                          } finally {
+                            setBulkBusy(false);
+                          }
+                        }}
+                        className="rounded-lg border border-slate-300 dark:border-slate-700 bk-inset px-3 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-current bk-hover-primary cursor-pointer disabled:opacity-45"
+                      >
+                        {bulkBusy ? 'Applying...' : `Apply ${preset.title} to ${bulkSelectedCountries.length}`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </>
         ) : (
@@ -859,36 +1101,62 @@ export const AdminCountryControlsTab: React.FC = () => {
 
       {/* Categorized 29-Capability Master Switchboard */}
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bk-surface p-5 sm:p-6 space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-            {CATEGORIES.map((cat) => {
-              const active = categoryFilter === cat;
-              return (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setCategoryFilter(cat)}
-                  className={`rounded-xl px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                    active
-                      ? 'bk-active-primary'
-                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
-                  }`}
-                >
-                  {cat === 'ALL' ? `All Controls (${FEATURE_CATALOG.length})` : cat}
-                </button>
-              );
-            })}
-          </div>
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+              {CATEGORIES.map((cat) => {
+                const active = categoryFilter === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setCategoryFilter(cat)}
+                    className={`rounded-xl px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                      active
+                        ? 'bk-active-primary'
+                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    {cat === 'ALL' ? `All Controls (${FEATURE_CATALOG.length})` : cat}
+                  </button>
+                );
+              })}
+            </div>
 
-          <div className="flex items-center rounded-xl border border-slate-300 dark:border-slate-700 bk-inset px-3 min-h-[40px] w-full sm:w-64">
-            <Search className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-            <input
-              type="search"
-              value={featureSearch}
-              onChange={(e) => setFeatureSearch(e.target.value)}
-              placeholder="Search feature, wallet, tool, setting..."
-              className="w-full bg-transparent px-2 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none"
-            />
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center rounded-xl border border-slate-200 dark:border-slate-700 bk-inset p-0.5">
+                {(
+                  [
+                    { id: 'all', label: 'All' },
+                    { id: 'only_off', label: `Paused (${FEATURE_CATALOG.length - enabledCount})` },
+                    { id: 'overridden', label: `Custom (${overrideCount})` },
+                  ] as const
+                ).map((st) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => setSwitchStatusFilter(st.id)}
+                    className={`rounded-lg px-2.5 py-1.5 text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                      switchStatusFilter === st.id
+                        ? 'bk-btn-primary'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {st.label}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center rounded-xl border border-slate-300 dark:border-slate-700 bk-inset px-3 min-h-[40px] w-full sm:w-64">
+                <Search className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                <input
+                  type="search"
+                  value={featureSearch}
+                  onChange={(e) => setFeatureSearch(e.target.value)}
+                  placeholder="Search feature, wallet, tool, setting..."
+                  className="w-full bg-transparent px-2 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none"
+                />
+              </div>
+            </div>
           </div>
         </div>
 

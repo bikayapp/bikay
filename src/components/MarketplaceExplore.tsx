@@ -2,10 +2,14 @@ import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'rea
 import {
   BellPlus,
   Bookmark,
+  Briefcase,
+  Building2,
+  Car,
   ChevronDown,
   Clock,
   ExternalLink,
   Flag,
+  Globe,
   Heart,
   History,
   LayoutGrid,
@@ -22,6 +26,7 @@ import {
   Search,
   Share2,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   Sun,
   Tag,
@@ -39,16 +44,24 @@ import {
   POPULAR_MOTOR_MODELS,
   ROTATING_SEARCH_HINTS,
 } from '../data/categoryVisuals';
+import {
+  getCountryCategoryPreset,
+  getCountryJobsQuickFilters,
+  getCountryMobileQuickFilters,
+  getCountryRealEstateQuickFilters,
+  getTopBrandsForCountryVertical,
+} from '../data/countryMarketPresets';
 import { BIKAY_LOGO_PATH } from '../data/catalogSeed';
 import {
   calculateDistanceKm,
   convertCurrency,
   CURRENCIES,
   formatCurrency,
+  formatCurrencyOptionLabel,
   LANGUAGES,
   VOICE_SPEECH_LOCALES,
 } from '../data/localization';
-import { getWorldCountry } from '../data/worldLocations';
+import { getCountryIslands, getWorldCountry } from '../data/worldLocations';
 import { useBikay, type SavedSearchPreset } from '../context/BikayContext';
 import {
   AUTO_CATEGORIES,
@@ -67,16 +80,31 @@ import {
   type ThemeIconSlot,
 } from '../types/marketplace';
 import { DynamicAdZone } from './AdBannerSlot';
+import { BrandBadgeIcon } from './BrandBadgeIcon';
 import { ListingVisual } from './ListingVisual';
 import { ThemeIcon } from './ThemeIcon';
 import { ToggleSwitch } from './ToggleSwitch';
 import { VerificationTicksBadge } from './VerificationTicksBadge';
+import {
+  analyzeSearchQueryLocally,
+  buildInstantSearchSuggestions,
+  type SearchSuggestionItem,
+} from '../lib/searchSuggestionsEngine';
+
+import {
+  formatAreaInCountryPrimaryUnit,
+  formatDistanceForCountry,
+  getStoredUnitSystem,
+} from '../data/countryMarketPresets';
 
 const MarketplaceClusterMap = lazy(() =>
   import('./GoogleMapLocation').then((m) => ({ default: m.MarketplaceClusterMap }))
 );
 const LocationExplorerModal = lazy(() =>
   import('./LocationExplorerModal').then((m) => ({ default: m.LocationExplorerModal }))
+);
+const CountryToolkitModal = lazy(() =>
+  import('./CountryToolkitModal').then((m) => ({ default: m.CountryToolkitModal }))
 );
 
 interface ProfileTargetHint {
@@ -261,18 +289,24 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
   const [maxBudgetUsd, setMaxBudgetUsd] = useState<number>(budgetBounds.max);
   const [showFiltersDrawer, setShowFiltersDrawer] = useState(false);
   const [showLocationPicker, setShowLocationPicker] = useState<boolean>(false);
+  const [showCountryToolkit, setShowCountryToolkit] = useState<boolean>(false);
   const [showAllCategoriesGrid, setShowAllCategoriesGrid] = useState(false);
   const [categoryFilterQuery, setCategoryFilterQuery] = useState('');
   const [showPinsAndSaved, setShowPinsAndSaved] = useState(false);
   const [savedOnlyFilter, setSavedOnlyFilter] = useState(false);
   const [discoverTab, setDiscoverTab] = useState<'for_you' | 'recommended' | 'latest'>('for_you');
   const [motorQuickTab, setMotorQuickTab] = useState<'make' | 'model' | 'city' | 'price'>('make');
+  const [reQuickTab, setReQuickTab] = useState<'type' | 'city_island' | 'size' | 'areas'>('type');
+  const [mobileQuickTab, setMobileQuickTab] = useState<'brand' | 'model' | 'storage' | 'verify'>('brand');
+  const [jobsQuickTab, setJobsQuickTab] = useState<'role' | 'mode' | 'city' | 'pay'>('role');
   const [placeholderIndex, setPlaceholderIndex] = useState(0);
   const [openCardMenuId, setOpenCardMenuId] = useState<string | null>(null);
+  const pendingCategoryRef = useRef<ListingCategory | 'All' | null>(null);
 
   const [aiAssist, setAiAssist] = useState<AISearchAssistResult | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [showSuggestions, setShowSuggestions] = useState(false);
+  const [highlightedSuggestionIdx, setHighlightedSuggestionIdx] = useState(-1);
   const [visibleCount, setVisibleCount] = useState(20);
   const [isVoiceListening, setIsVoiceListening] = useState(false);
 
@@ -423,6 +457,15 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
     setMaxBudgetUsd(BUDGET_CAP_USD[activeVertical].max);
     setPropertyIntentFilter('All');
     setFuelFilter('All');
+    const queuedCategory = pendingCategoryRef.current;
+    pendingCategoryRef.current = null;
+    if (queuedCategory !== null) {
+      if (queuedCategory === 'All' || getCategoriesForVertical(activeVertical).includes(queuedCategory)) {
+        setSelectedCategory(queuedCategory);
+        setSelectedSubcategory('All');
+        return;
+      }
+    }
     setSelectedCategory((prev) => {
       if (prev === 'All' || getCategoriesForVertical(activeVertical).includes(prev)) return prev;
       return 'All';
@@ -435,6 +478,20 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
     setSelectedCategory(nextCat);
     setSelectedSubcategory('All');
     setCategoryFilterQuery('');
+  };
+
+  const handleSelectMainHub = (
+    targetVertical: MarketplaceVertical,
+    targetCategory: ListingCategory | 'All' = 'All'
+  ) => {
+    setCategoryFilterQuery('');
+    setSelectedSubcategory('All');
+    if (activeVertical !== targetVertical) {
+      pendingCategoryRef.current = targetCategory;
+      onChangeVertical(targetVertical);
+    } else {
+      setSelectedCategory(targetCategory);
+    }
   };
 
   useEffect(() => {
@@ -567,27 +624,14 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
     return () => document.removeEventListener('mousedown', handleOutside);
   }, []);
 
-  const localSuggestions = useMemo(() => {
-    const verticalItems = listings.filter((item) => item.vertical === activeVertical);
-    const q = queryText.trim().toLowerCase();
-    if (!q) {
-      return verticalItems
-        .slice(0, 4)
-        .map((item) => item.title.split('·')[0].trim().slice(0, 48));
-    }
-    const candidates = new Set<string>();
-    verticalItems.forEach((item) => {
-      if (item.title.toLowerCase().includes(q)) {
-        candidates.add(item.title.split('·')[0].trim().slice(0, 48));
-      }
-      item.seoKeywords?.forEach((kw) => {
-        if (kw.toLowerCase().includes(q)) {
-          candidates.add(kw);
-        }
-      });
-    });
-    return Array.from(candidates).slice(0, 5);
-  }, [queryText, listings, activeVertical]);
+  const localSearchIntel = useMemo(
+    () => analyzeSearchQueryLocally(queryText, browseCountry.code, listings, activeVertical),
+    [queryText, browseCountry.code, listings, activeVertical]
+  );
+
+  useEffect(() => {
+    setHighlightedSuggestionIdx(-1);
+  }, [queryText]);
 
   // Debounced AI search optimization
   useEffect(() => {
@@ -692,6 +736,97 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
     });
   }, [categoryFilterQuery, verticalCategories]);
 
+  const countryProductBrands = useMemo(
+    () => getTopBrandsForCountryVertical(browseCountry.code, 'products'),
+    [browseCountry.code]
+  );
+
+  const { countryMotorMakes, countryMotorModels } = useMemo(() => {
+    const bikePreset = getCountryCategoryPreset(browseCountry.code, 'auto', 'Motorcycles & Scooters');
+    const evPreset = getCountryCategoryPreset(browseCountry.code, 'auto', 'Electric Vehicles');
+    const carPreset = getCountryCategoryPreset(browseCountry.code, 'auto', 'Cars & Sedans');
+    const suvPreset = getCountryCategoryPreset(browseCountry.code, 'auto', 'SUVs & Trucks');
+
+    const makeAccents = [
+      'text-teal-600 dark:text-teal-400',
+      'text-red-600 dark:text-red-400',
+      'text-sky-600 dark:text-sky-400',
+      'text-emerald-600 dark:text-emerald-400',
+      'text-violet-600 dark:text-violet-400',
+      'text-amber-600 dark:text-amber-400',
+    ];
+    const makesList: { name: string; accent: string; subLabel?: string; iconKey?: string }[] = [];
+    const seenMake = new Set<string>();
+    const modelsList: string[] = [];
+    const seenModel = new Set<string>();
+
+    const collectFrom = (
+      preset: ReturnType<typeof getCountryCategoryPreset>,
+      subLabel: string,
+      maxBrands: number
+    ) => {
+      for (const b of preset.brands.slice(0, maxBrands)) {
+        const cleanMake = (b.shortName || b.name).split('/')[0].trim();
+        if (cleanMake && !seenMake.has(cleanMake.toLowerCase())) {
+          seenMake.add(cleanMake.toLowerCase());
+          makesList.push({
+            name: cleanMake,
+            accent: makeAccents[makesList.length % makeAccents.length],
+            subLabel,
+            iconKey: b.iconKey,
+          });
+        }
+        for (const m of b.popularModels.slice(0, 2)) {
+          if (m && !seenModel.has(m.toLowerCase())) {
+            seenModel.add(m.toLowerCase());
+            modelsList.push(m);
+          }
+        }
+      }
+    };
+
+    collectFrom(evPreset, 'EV / Scooty', 4);
+    collectFrom(bikePreset, 'Bike', 4);
+    collectFrom(carPreset, 'Car', 3);
+    collectFrom(suvPreset, 'SUV / 4x4', 2);
+
+    if (makesList.length === 0) {
+      return {
+        countryMotorMakes: POPULAR_MOTOR_MAKES.map((m) => ({
+          ...m,
+          subLabel: 'Auto',
+          iconKey: undefined as string | undefined,
+        })),
+        countryMotorModels: POPULAR_MOTOR_MODELS,
+      };
+    }
+
+    return {
+      countryMotorMakes: makesList.slice(0, 12),
+      countryMotorModels: modelsList.slice(0, 14),
+    };
+  }, [browseCountry.code]);
+
+  const countryIslands = useMemo(
+    () => getCountryIslands(browseCountry.code).slice(0, 8),
+    [browseCountry.code]
+  );
+
+  const realEstateHubQuick = useMemo(
+    () => getCountryRealEstateQuickFilters(browseCountry.code),
+    [browseCountry.code]
+  );
+
+  const mobileHubQuick = useMemo(
+    () => getCountryMobileQuickFilters(browseCountry.code),
+    [browseCountry.code]
+  );
+
+  const jobsHubQuick = useMemo(
+    () => getCountryJobsQuickFilters(browseCountry.code),
+    [browseCountry.code]
+  );
+
   const directSubcategoryMatches = useMemo(() => {
     const q = categoryFilterQuery.trim().toLowerCase();
     if (q.length < 2) return [];
@@ -746,8 +881,15 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
 
   const filteredListings = useMemo(() => {
     const q = queryText.trim().toLowerCase();
-    const semanticTokens = aiAssist?.keywords?.map((k) => k.toLowerCase()) || [];
-    const correctedToken = aiAssist?.correctedQuery?.toLowerCase() || '';
+    const semanticTokens = Array.from(
+      new Set([...(aiAssist?.keywords || []), ...localSearchIntel.keywords])
+    ).map((k) => k.toLowerCase());
+    const correctedToken = (
+      aiAssist?.correctedQuery ||
+      localSearchIntel.correctedQuery ||
+      ''
+    ).toLowerCase();
+    const effectiveMaxPriceHint = aiAssist?.maxPriceHint ?? localSearchIntel.maxPriceHint;
     const isBudgetCapped = maxBudgetUsd < budgetBounds.max;
     const minPriceNum = minPriceLocal.trim() ? Number(minPriceLocal) : null;
     const maxPriceNum = maxPriceLocal.trim() ? Number(maxPriceLocal) : null;
@@ -818,7 +960,7 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
         const priceUsd = convertCurrency(item.price, item.currency, 'USD');
         if (priceUsd > maxBudgetUsd) return false;
       }
-      if (aiAssist?.maxPriceHint && item.price > aiAssist.maxPriceHint * 1.15) return false;
+      if (effectiveMaxPriceHint && item.price > effectiveMaxPriceHint * 1.15) return false;
 
       if (q) {
         const haystack = [
@@ -925,6 +1067,7 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
     budgetBounds.max,
     queryText,
     aiAssist,
+    localSearchIntel,
     sortBy,
   ]);
 
@@ -943,13 +1086,51 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
     [recentlyViewedIds, listings, reportedListingIds, blockedSellerIds]
   );
 
-  const combinedSuggestions = useMemo(() => {
-    const merged = new Set<string>([
-      ...(aiAssist?.autocompleteSuggestions || []),
-      ...localSuggestions,
-    ]);
-    return Array.from(merged).slice(0, 6);
-  }, [aiAssist, localSuggestions]);
+  const richSuggestions = useMemo(
+    () =>
+      buildInstantSearchSuggestions({
+        query: queryText,
+        countryCode: browseCountry.code,
+        activeVertical,
+        listings,
+        localIntel: localSearchIntel,
+        aiAssist,
+      }),
+    [queryText, browseCountry.code, activeVertical, listings, localSearchIntel, aiAssist]
+  );
+
+  const activeAutoCorrection = useMemo(() => {
+    const qLower = queryText.trim().toLowerCase();
+    if (!qLower) return null;
+    if (aiAssist?.didYouMean && aiAssist.correctedQuery && aiAssist.correctedQuery.toLowerCase() !== qLower) {
+      return aiAssist.correctedQuery;
+    }
+    if (localSearchIntel.didYouMean && localSearchIntel.correctedQuery.toLowerCase() !== qLower) {
+      return localSearchIntel.correctedQuery;
+    }
+    return null;
+  }, [queryText, aiAssist, localSearchIntel]);
+
+  const handleSelectSuggestionItem = (sug: SearchSuggestionItem) => {
+    if (sug.type === 'category' && sug.categoryTarget) {
+      const targetVert = sug.verticalTarget || inferVerticalForCategory(sug.categoryTarget);
+      onChangeVertical(targetVert);
+      setTimeout(() => {
+        handleSelectCategory(sug.categoryTarget as ListingCategory);
+      }, 0);
+      setQueryText('');
+      recordSearchQuery(sug.text);
+      setShowSuggestions(false);
+      return;
+    }
+    if (sug.verticalTarget && sug.verticalTarget !== activeVertical) {
+      onChangeVertical(sug.verticalTarget);
+    }
+    setQueryText(sug.text);
+    recordSearchQuery(sug.text);
+    setShowSuggestions(false);
+    setHighlightedSuggestionIdx(-1);
+  };
 
   const currentLocationLabel = useMemo(() => {
     const parts: string[] = [];
@@ -1217,6 +1398,74 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
           })}
         </div>
 
+        {/* 1-Tap Quick Main Category Hubs: Auto | Real Estate | Mobiles | Jobs | All */}
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+          {autoEnabled && (
+            <button
+              type="button"
+              onClick={() => handleSelectMainHub('auto', 'All')}
+              className={`bk-control inline-flex items-center gap-2 border px-3 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[40px] transition-colors ${
+                activeVertical === 'auto'
+                  ? 'bk-btn-primary border-transparent'
+                  : 'bk-surface border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 bk-hover-primary'
+              }`}
+            >
+              <Car className="h-3.5 w-3.5 shrink-0" />
+              <span>{t.tabAuto}</span>
+            </button>
+          )}
+          {realEstateEnabled && (
+            <button
+              type="button"
+              onClick={() => handleSelectMainHub('real_estate', 'All')}
+              className={`bk-control inline-flex items-center gap-2 border px-3 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[40px] transition-colors ${
+                activeVertical === 'real_estate'
+                  ? 'bk-btn-primary border-transparent'
+                  : 'bk-surface border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 bk-hover-primary'
+              }`}
+            >
+              <Building2 className="h-3.5 w-3.5 shrink-0" />
+              <span>{t.tabRealEstate}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => handleSelectMainHub('products', 'Mobile Phones & Tablets')}
+            className={`bk-control inline-flex items-center gap-2 border px-3 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[40px] transition-colors ${
+              activeVertical === 'products' && selectedCategory === 'Mobile Phones & Tablets'
+                ? 'bk-btn-primary border-transparent'
+                : 'bk-surface border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 bk-hover-primary'
+            }`}
+          >
+            <Smartphone className="h-3.5 w-3.5 shrink-0" />
+            <span>{t.tabMobile}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleSelectMainHub('products', 'Jobs & Freelance')}
+            className={`bk-control inline-flex items-center gap-2 border px-3 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[40px] transition-colors ${
+              activeVertical === 'products' && selectedCategory === 'Jobs & Freelance'
+                ? 'bk-btn-primary border-transparent'
+                : 'bk-surface border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 bk-hover-primary'
+            }`}
+          >
+            <Briefcase className="h-3.5 w-3.5 shrink-0" />
+            <span>{t.tabJobs}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleSelectMainHub('products', 'All')}
+            className={`bk-control inline-flex items-center gap-2 border px-3 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[40px] transition-colors ${
+              activeVertical === 'products' && selectedCategory === 'All'
+                ? 'bk-btn-primary border-transparent'
+                : 'bk-surface border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 bk-hover-primary'
+            }`}
+          >
+            <LayoutGrid className="h-3.5 w-3.5 shrink-0" />
+            <span>{t.allCategories}</span>
+          </button>
+        </div>
+
         {/* Property Buy / Rent Instant Segmented Switch */}
         {activeVertical === 'real_estate' && (
           <div className="bk-surface border border-slate-200 dark:border-slate-800 p-1 grid grid-cols-3 gap-1">
@@ -1249,32 +1498,88 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
         {/* Prominent Search Bar + Quick Wishlist Heart + Category/Filter Strip */}
         <div className="bk-surface border border-slate-200 dark:border-slate-800 p-3 sm:p-4 space-y-3">
           <div className="flex items-center gap-2">
-            {/* Search Input + Explicit Search Submit */}
+            {/* Search Input + Inline Auto-Complete + Explicit Search Submit */}
             <div ref={searchBoxRef} className="relative flex-1 min-w-0">
               <div className="bk-control bk-inset bk-focus-primary flex items-center border border-slate-300 dark:border-slate-700 ps-3.5 pe-1.5 min-h-[46px]">
                 <ThemeIcon slot="search" className="h-4 w-4 text-slate-400 shrink-0" />
-                <input
-                  type="search"
-                  data-bikay-search="true"
-                  value={queryText}
-                  onFocus={() => setShowSuggestions(true)}
-                  onChange={(e) => {
-                    setQueryText(e.target.value);
-                    setShowSuggestions(true);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && queryText.trim()) {
-                      recordSearchQuery(queryText);
-                      setShowSuggestions(false);
-                    } else if (e.key === 'Escape') {
-                      setShowSuggestions(false);
-                      (e.currentTarget as HTMLInputElement).blur();
-                    }
-                  }}
-                  placeholder={rotatingSearchHint}
-                  aria-label={rotatingSearchHint}
-                  className="w-full bg-transparent px-2.5 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
-                />
+                <div className="relative flex-1 min-w-0">
+                  {localSearchIntel.inlineCompletion &&
+                    queryText.length >= 2 &&
+                    !queryText.endsWith(' ') &&
+                    localSearchIntel.inlineCompletion.toLowerCase().startsWith(queryText.toLowerCase()) && (
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 flex items-center overflow-hidden px-2.5 py-2 text-sm text-slate-400/75 whitespace-pre"
+                      >
+                        <span className="invisible">{queryText}</span>
+                        <span>{localSearchIntel.inlineCompletion.slice(queryText.length)}</span>
+                      </div>
+                    )}
+                  <input
+                    type="search"
+                    data-bikay-search="true"
+                    value={queryText}
+                    onFocus={() => setShowSuggestions(true)}
+                    onChange={(e) => {
+                      setQueryText(e.target.value);
+                      setShowSuggestions(true);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Tab' && localSearchIntel.inlineCompletion && queryText.trim()) {
+                        e.preventDefault();
+                        setQueryText(localSearchIntel.inlineCompletion);
+                        setShowSuggestions(true);
+                        return;
+                      }
+                      if (e.key === 'ArrowDown' && richSuggestions.length > 0) {
+                        e.preventDefault();
+                        setShowSuggestions(true);
+                        setHighlightedSuggestionIdx((prev) => (prev + 1) % richSuggestions.length);
+                        return;
+                      }
+                      if (e.key === 'ArrowUp' && richSuggestions.length > 0) {
+                        e.preventDefault();
+                        setHighlightedSuggestionIdx((prev) =>
+                          prev <= 0 ? richSuggestions.length - 1 : prev - 1
+                        );
+                        return;
+                      }
+                      if (e.key === 'Enter') {
+                        if (
+                          highlightedSuggestionIdx >= 0 &&
+                          highlightedSuggestionIdx < richSuggestions.length
+                        ) {
+                          e.preventDefault();
+                          handleSelectSuggestionItem(richSuggestions[highlightedSuggestionIdx]);
+                        } else if (queryText.trim()) {
+                          recordSearchQuery(queryText);
+                          setShowSuggestions(false);
+                        }
+                      } else if (e.key === 'Escape') {
+                        setShowSuggestions(false);
+                        setHighlightedSuggestionIdx(-1);
+                        (e.currentTarget as HTMLInputElement).blur();
+                      }
+                    }}
+                    placeholder={rotatingSearchHint}
+                    aria-label={rotatingSearchHint}
+                    autoComplete="off"
+                    className="relative z-10 w-full bg-transparent px-2.5 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
+                  />
+                </div>
+                {localSearchIntel.inlineCompletion && queryText.length >= 2 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQueryText(localSearchIntel.inlineCompletion);
+                      recordSearchQuery(localSearchIntel.inlineCompletion);
+                    }}
+                    title="Press Tab to auto-complete"
+                    className="hidden md:inline-flex items-center rounded-md border border-slate-300 dark:border-slate-700 bg-white/80 dark:bg-slate-800 px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-slate-500 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer me-1 shrink-0"
+                  >
+                    Tab ↹
+                  </button>
+                )}
                 {aiLoading && (
                   <Loader2 className="h-4 w-4 animate-spin bk-primary-text shrink-0 me-1" />
                 )}
@@ -1284,6 +1589,7 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                     onClick={() => {
                       setQueryText('');
                       setAiAssist(null);
+                      setHighlightedSuggestionIdx(-1);
                     }}
                     className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer shrink-0"
                     aria-label="Clear search"
@@ -1310,7 +1616,7 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                   type="button"
                   onClick={() => {
                     if (queryText.trim()) {
-                      recordSearchQuery(queryText);
+                      recordSearchQuery(activeAutoCorrection || queryText);
                     }
                     setShowSuggestions(false);
                   }}
@@ -1322,8 +1628,8 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                 </button>
               </div>
 
-              {showSuggestions && (combinedSuggestions.length > 0 || recentSearches.length > 0) && (
-                <div className="bk-surface absolute left-0 right-0 top-full z-30 mt-2 border border-slate-200 dark:border-slate-700 p-2 shadow-xl">
+              {showSuggestions && (richSuggestions.length > 0 || recentSearches.length > 0) && (
+                <div className="bk-surface absolute left-0 right-0 top-full z-30 mt-2 border border-slate-200 dark:border-slate-700 p-2 shadow-xl max-h-[380px] overflow-y-auto">
                   {recentSearches.length > 0 && !queryText.trim() && (
                     <div className="mb-2 border-b border-slate-100 dark:border-slate-800 pb-2">
                       <div className="flex items-center justify-between px-2.5 py-1 text-xs text-slate-500 dark:text-slate-400">
@@ -1357,45 +1663,110 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                     </div>
                   )}
 
-                  {combinedSuggestions.length > 0 && (
+                  {richSuggestions.length > 0 && (
                     <>
                       <div className="flex items-center justify-between px-2.5 py-1 text-xs text-slate-500 dark:text-slate-400">
                         <span className="inline-flex items-center gap-1.5">
                           <Sparkles className="h-3.5 w-3.5 bk-accent-text" />
-                          {aiAssist ? 'Smart Suggestions' : 'Trending Searches'}
+                          {queryText.trim()
+                            ? 'Smart Auto-Complete & Auto-Correct'
+                            : `Trending in ${browseCountry.name}`}
                         </span>
-                        {aiAssist?.inferredCategory && aiAssist.inferredCategory !== 'All' && (
+                        {(aiAssist?.inferredCategory && aiAssist.inferredCategory !== 'All'
+                          ? aiAssist.inferredCategory
+                          : localSearchIntel.inferredCategory !== 'All'
+                          ? localSearchIntel.inferredCategory
+                          : null) && (
                           <button
                             type="button"
                             onClick={() => {
-                              const targetVert = inferVerticalForCategory(aiAssist.inferredCategory);
+                              const targetCat = (aiAssist?.inferredCategory && aiAssist.inferredCategory !== 'All'
+                                ? aiAssist.inferredCategory
+                                : localSearchIntel.inferredCategory) as ListingCategory;
+                              const targetVert = inferVerticalForCategory(targetCat);
                               onChangeVertical(targetVert);
                               setTimeout(() => {
-                                handleSelectCategory(aiAssist.inferredCategory as ListingCategory);
+                                handleSelectCategory(targetCat);
                               }, 0);
                               setShowSuggestions(false);
                             }}
-                            className="text-xs font-medium bk-primary-text hover:underline cursor-pointer"
+                            className="text-xs font-semibold bk-primary-text hover:underline cursor-pointer"
                           >
-                            {aiAssist.inferredCategory}
+                            Jump to{' '}
+                            {aiAssist?.inferredCategory && aiAssist.inferredCategory !== 'All'
+                              ? aiAssist.inferredCategory
+                              : localSearchIntel.inferredCategory}
                           </button>
                         )}
                       </div>
-                      {combinedSuggestions.map((suggestion) => (
-                        <button
-                          key={suggestion}
-                          type="button"
-                          onClick={() => {
-                            setQueryText(suggestion);
-                            recordSearchQuery(suggestion);
-                            setShowSuggestions(false);
-                          }}
-                          className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                        >
-                          <ThemeIcon slot="search" className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-                          <span className="truncate">{suggestion}</span>
-                        </button>
-                      ))}
+                      {richSuggestions.map((sug, idx) => {
+                        const isHighlighted = idx === highlightedSuggestionIdx;
+                        const typeLabel =
+                          sug.type === 'correction'
+                            ? 'Auto-Correct'
+                            : sug.type === 'brand'
+                            ? 'Brand'
+                            : sug.type === 'model'
+                            ? 'Model'
+                            : sug.type === 'category'
+                            ? 'Category'
+                            : sug.type === 'trending'
+                            ? 'Popular'
+                            : sug.type === 'listing'
+                            ? 'Live Ad'
+                            : 'Suggestion';
+                        return (
+                          <button
+                            key={sug.id}
+                            type="button"
+                            onMouseEnter={() => setHighlightedSuggestionIdx(idx)}
+                            onClick={() => handleSelectSuggestionItem(sug)}
+                            className={`flex w-full items-center justify-between gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm cursor-pointer transition-colors ${
+                              isHighlighted
+                                ? 'bg-emerald-50 dark:bg-emerald-950/40 text-slate-900 dark:text-white'
+                                : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              {sug.brandIconKey ? (
+                                <BrandBadgeIcon
+                                  iconKey={sug.brandIconKey}
+                                  brandName={sug.text}
+                                  brandColor={sug.brandColor}
+                                  size="sm"
+                                />
+                              ) : sug.type === 'correction' ? (
+                                <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 shrink-0">
+                                  <Sparkles className="h-3.5 w-3.5" />
+                                </span>
+                              ) : (
+                                <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-400 shrink-0">
+                                  <Search className="h-3.5 w-3.5" />
+                                </span>
+                              )}
+                              <div className="min-w-0">
+                                <span className="block truncate font-semibold text-slate-900 dark:text-slate-100">
+                                  {sug.text}
+                                </span>
+                                {sug.subLabel && (
+                                  <span className="block truncate text-[11px] text-slate-500 dark:text-slate-400">
+                                    {sug.subLabel}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            <span
+                              className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                                sug.type === 'correction'
+                                  ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
+                                  : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                              }`}
+                            >
+                              {typeLabel}
+                            </span>
+                          </button>
+                        );
+                      })}
                     </>
                   )}
                 </div>
@@ -1453,6 +1824,42 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
             </button>
           </div>
 
+          {/* Instant Auto-Correct & Smart Budget Notice */}
+          {activeAutoCorrection && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 dark:border-amber-800/60 bg-amber-50/80 dark:bg-amber-950/25 px-3 py-1.5 text-xs">
+              <div className="flex flex-wrap items-center gap-1.5 text-slate-700 dark:text-slate-200">
+                <Sparkles className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                <span>Also showing results for</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQueryText(activeAutoCorrection);
+                    recordSearchQuery(activeAutoCorrection);
+                    setShowSuggestions(false);
+                  }}
+                  className="font-bold text-amber-800 dark:text-amber-300 underline decoration-dotted hover:decoration-solid cursor-pointer"
+                >
+                  {activeAutoCorrection}
+                </button>
+                {(aiAssist?.maxPriceHint ?? localSearchIntel.maxPriceHint) && (
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    · Budget cap applied
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setQueryText(activeAutoCorrection);
+                  recordSearchQuery(activeAutoCorrection);
+                }}
+                className="font-semibold bk-primary-text hover:underline cursor-pointer"
+              >
+                Use correction
+              </button>
+            </div>
+          )}
+
           {/* 1-Tap Location Row (Matching Video: <Pin /> Kashmir Road, Sialkot ⌄ + GPS Detect) */}
           <div className="flex items-center justify-between gap-2 pt-0.5">
             <button
@@ -1480,6 +1887,15 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                   <Navigation className="h-3.5 w-3.5 bk-accent-text" />
                 )}
                 <span>{locatingGps ? 'Detecting...' : 'Auto GPS'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowCountryToolkit(true)}
+                title={`Open ${browseCountry.name} Tools, Converters, Checklists & Payments`}
+                className="bk-control bk-inset bk-hover-primary inline-flex items-center gap-1.5 border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer min-h-[34px]"
+              >
+                <Globe className="h-3.5 w-3.5 bk-primary-text" />
+                <span>{browseCountry.code} Tools</span>
               </button>
               <button
                 type="button"
@@ -1631,22 +2047,32 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
 
             {motorQuickTab === 'make' && (
               <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2">
-                {POPULAR_MOTOR_MAKES.map((make) => {
+                {countryMotorMakes.map((make) => {
                   const active = queryText.toLowerCase() === make.name.toLowerCase();
                   return (
                     <button
                       key={make.name}
                       type="button"
                       onClick={() => setQueryText(active ? '' : make.name)}
-                      className={`bk-control flex flex-col items-center justify-center gap-1 border px-2.5 py-2.5 text-xs font-bold cursor-pointer transition-colors min-h-[56px] ${
+                      className={`bk-control flex flex-col items-center justify-center gap-1 border px-2.5 py-2.5 text-xs font-bold cursor-pointer transition-colors min-h-[66px] ${
                         active
                           ? 'bk-active-primary'
                           : 'bk-inset border-slate-200 dark:border-slate-700 hover:border-slate-300'
                       }`}
                     >
-                      <span className={`text-sm font-extrabold tracking-tight ${make.accent}`}>
+                      <BrandBadgeIcon
+                        iconKey={make.iconKey}
+                        brandName={make.name}
+                        size="sm"
+                      />
+                      <span className={`text-xs sm:text-sm font-extrabold tracking-tight text-center leading-tight ${make.accent}`}>
                         {make.name}
                       </span>
+                      {make.subLabel && (
+                        <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                          {make.subLabel}
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -1655,7 +2081,7 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
 
             {motorQuickTab === 'model' && (
               <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2">
-                {POPULAR_MOTOR_MODELS.map((modelName) => {
+                {countryMotorModels.map((modelName) => {
                   const active = queryText.toLowerCase() === modelName.toLowerCase();
                   return (
                     <button
@@ -1729,6 +2155,515 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                       }`}
                     >
                       Under {formatCurrency(bucket.maxUsd, 'USD', currency)}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Real Estate Quick Discovery Panel */}
+        {activeVertical === 'real_estate' && (
+          <div className="bk-surface border border-slate-200 dark:border-slate-800 p-3 sm:p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-2.5">
+              <div className="flex items-center gap-4 overflow-x-auto no-scrollbar">
+                {(
+                  [
+                    { id: 'type', label: 'Property Type' },
+                    { id: 'city_island', label: countryIslands.length > 0 ? 'City & Island' : 'Popular Cities' },
+                    { id: 'size', label: 'Local Area / Size' },
+                    { id: 'areas', label: `Top ${browseCountry.code} Areas` },
+                  ] as const
+                ).map((tab) => {
+                  const active = reQuickTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setReQuickTab(tab.id)}
+                      className={`relative pb-1 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                        active
+                          ? 'bk-primary-text'
+                          : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      {tab.label}
+                      {active && (
+                        <span
+                          className="absolute inset-x-0 -bottom-2.5 h-0.5 rounded-full"
+                          style={{ backgroundColor: 'var(--bk-primary)' }}
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="flex items-center gap-1.5">
+                {(['For Sale', 'For Rent'] as const).map((intent) => {
+                  const active = propertyIntentFilter === intent;
+                  return (
+                    <button
+                      key={intent}
+                      type="button"
+                      onClick={() => setPropertyIntentFilter(active ? 'All' : intent)}
+                      className={`bk-control border px-2.5 py-1 text-[11px] font-semibold cursor-pointer min-h-[32px] ${
+                        active
+                          ? 'bk-btn-primary border-transparent'
+                          : 'bk-inset border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      {intent === 'For Sale' ? 'Buy / Sale' : 'Rent'}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {reQuickTab === 'type' && (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
+                {realEstateHubQuick.propertyTypes.map((propCat) => {
+                  const active = selectedCategory === propCat;
+                  return (
+                    <button
+                      key={propCat}
+                      type="button"
+                      onClick={() => handleSelectCategory(active ? 'All' : propCat)}
+                      className={`bk-control border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors min-h-[40px] ${
+                        active
+                          ? 'bk-btn-primary border-transparent'
+                          : 'bk-inset border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 bk-hover-primary'
+                      }`}
+                    >
+                      {propCat}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {reQuickTab === 'city_island' && (
+              <div className="space-y-2">
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
+                  {popularCitiesForMotors.map(({ stateName: stName, city }) => {
+                    const active = selectedCity === city.name;
+                    return (
+                      <button
+                        key={`re-${stName}-${city.name}`}
+                        type="button"
+                        onClick={() => {
+                          if (active) {
+                            setSelectedCity('ALL');
+                            setSelectedState('ALL');
+                          } else {
+                            setSelectedState(stName);
+                            setSelectedCity(city.name);
+                            setSelectedVillage('ALL');
+                            setSelectedIsland('ALL');
+                            setUserCoords({
+                              lat: city.lat,
+                              lng: city.lng,
+                              label: `${city.name}, ${browseCountry.name}`,
+                            });
+                          }
+                        }}
+                        className={`bk-control border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors min-h-[40px] ${
+                          active
+                            ? 'bk-btn-primary border-transparent'
+                            : 'bk-inset border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 bk-hover-primary'
+                        }`}
+                      >
+                        {city.name}
+                      </button>
+                    );
+                  })}
+                </div>
+                {countryIslands.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                      Islands:
+                    </span>
+                    {countryIslands.map((isl) => {
+                      const active = selectedIsland === isl.name;
+                      return (
+                        <button
+                          key={`re-isl-${isl.name}`}
+                          type="button"
+                          onClick={() => {
+                            if (active) {
+                              setSelectedIsland('ALL');
+                            } else {
+                              setSelectedState(isl.stateName);
+                              setSelectedCity(isl.cityName);
+                              setSelectedVillage(isl.name);
+                              setSelectedIsland(isl.name);
+                              setUserCoords({
+                                lat: isl.lat,
+                                lng: isl.lng,
+                                label: `${isl.name}, ${browseCountry.name}`,
+                              });
+                            }
+                          }}
+                          className={`bk-control border px-2.5 py-1.5 text-xs font-semibold cursor-pointer min-h-[36px] ${
+                            active
+                              ? 'bk-btn-primary border-transparent'
+                              : 'bk-inset border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 bk-hover-primary'
+                          }`}
+                        >
+                          {isl.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {reQuickTab === 'size' && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {realEstateHubQuick.plotSizes.map((sz) => {
+                  const active = queryText.toLowerCase() === sz.toLowerCase();
+                  return (
+                    <button
+                      key={sz}
+                      type="button"
+                      onClick={() => setQueryText(active ? '' : sz)}
+                      className={`bk-control border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors min-h-[40px] ${
+                        active
+                          ? 'bk-btn-primary border-transparent'
+                          : 'bk-inset border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 bk-hover-primary'
+                      }`}
+                    >
+                      {sz}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {reQuickTab === 'areas' && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-2">
+                {realEstateHubQuick.popularSocieties.map((areaName) => {
+                  const active = queryText.toLowerCase() === areaName.toLowerCase();
+                  return (
+                    <button
+                      key={areaName}
+                      type="button"
+                      onClick={() => setQueryText(active ? '' : areaName)}
+                      className={`bk-control border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors min-h-[40px] ${
+                        active
+                          ? 'bk-btn-primary border-transparent'
+                          : 'bk-inset border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 bk-hover-primary'
+                      }`}
+                    >
+                      {areaName}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Mobile Phones & Tablets Quick Discovery Panel */}
+        {activeVertical === 'products' && selectedCategory === 'Mobile Phones & Tablets' && (
+          <div className="bk-surface border border-slate-200 dark:border-slate-800 p-3 sm:p-4 space-y-3">
+            <div className="flex items-center border-b border-slate-200 dark:border-slate-800 gap-4 overflow-x-auto no-scrollbar">
+              {(
+                [
+                  { id: 'brand', label: 'Brand' },
+                  { id: 'model', label: 'Latest Models' },
+                  { id: 'storage', label: 'Storage' },
+                  { id: 'verify', label: `${browseCountry.code} Verification` },
+                ] as const
+              ).map((tab) => {
+                const active = mobileQuickTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setMobileQuickTab(tab.id)}
+                    className={`relative pb-2.5 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                      active
+                        ? 'bk-primary-text'
+                        : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    {tab.label}
+                    {active && (
+                      <span
+                        className="absolute inset-x-0 bottom-0 h-0.5 rounded-full"
+                        style={{ backgroundColor: 'var(--bk-primary)' }}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {mobileQuickTab === 'brand' && (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2">
+                {mobileHubQuick.brands.map((brand) => {
+                  const active = queryText.toLowerCase() === brand.toLowerCase();
+                  return (
+                    <button
+                      key={brand}
+                      type="button"
+                      onClick={() => setQueryText(active ? '' : brand)}
+                      className={`bk-control border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors min-h-[40px] ${
+                        active
+                          ? 'bk-btn-primary border-transparent'
+                          : 'bk-inset border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 bk-hover-primary'
+                      }`}
+                    >
+                      {brand}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {mobileQuickTab === 'model' && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {mobileHubQuick.latestModels.map((model) => {
+                  const active = queryText.toLowerCase() === model.toLowerCase();
+                  return (
+                    <button
+                      key={model}
+                      type="button"
+                      onClick={() => setQueryText(active ? '' : model)}
+                      className={`bk-control border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors min-h-[40px] ${
+                        active
+                          ? 'bk-btn-primary border-transparent'
+                          : 'bk-inset border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 bk-hover-primary'
+                      }`}
+                    >
+                      {model}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {mobileQuickTab === 'storage' && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {mobileHubQuick.storageOptions.map((stOpt) => {
+                  const active = queryText.toLowerCase() === stOpt.toLowerCase();
+                  return (
+                    <button
+                      key={stOpt}
+                      type="button"
+                      onClick={() => setQueryText(active ? '' : stOpt)}
+                      className={`bk-control border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors min-h-[40px] ${
+                        active
+                          ? 'bk-btn-primary border-transparent'
+                          : 'bk-inset border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 bk-hover-primary'
+                      }`}
+                    >
+                      {stOpt}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {mobileQuickTab === 'verify' && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {mobileHubQuick.localChecks.map((chk) => {
+                  const active = queryText.toLowerCase() === chk.toLowerCase();
+                  return (
+                    <button
+                      key={chk}
+                      type="button"
+                      onClick={() => setQueryText(active ? '' : chk)}
+                      className={`bk-control border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors min-h-[40px] ${
+                        active
+                          ? 'bk-btn-primary border-transparent'
+                          : 'bk-inset border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 bk-hover-primary'
+                      }`}
+                    >
+                      {chk}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Jobs & Freelance Quick Discovery Panel */}
+        {activeVertical === 'products' && selectedCategory === 'Jobs & Freelance' && (
+          <div className="bk-surface border border-slate-200 dark:border-slate-800 p-3 sm:p-4 space-y-3">
+            <div className="flex items-center border-b border-slate-200 dark:border-slate-800 gap-4 overflow-x-auto no-scrollbar">
+              {(
+                [
+                  { id: 'role', label: 'Top Roles' },
+                  { id: 'mode', label: 'Work Mode' },
+                  { id: 'city', label: countryIslands.length > 0 ? 'City & Island' : 'City' },
+                  { id: 'pay', label: 'Pay Schedule' },
+                ] as const
+              ).map((tab) => {
+                const active = jobsQuickTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setJobsQuickTab(tab.id)}
+                    className={`relative pb-2.5 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                      active
+                        ? 'bk-primary-text'
+                        : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    {tab.label}
+                    {active && (
+                      <span
+                        className="absolute inset-x-0 bottom-0 h-0.5 rounded-full"
+                        style={{ backgroundColor: 'var(--bk-primary)' }}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {jobsQuickTab === 'role' && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {jobsHubQuick.jobRoles.map((role) => {
+                  const active = queryText.toLowerCase() === role.toLowerCase();
+                  return (
+                    <button
+                      key={role}
+                      type="button"
+                      onClick={() => setQueryText(active ? '' : role)}
+                      className={`bk-control border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors min-h-[40px] ${
+                        active
+                          ? 'bk-btn-primary border-transparent'
+                          : 'bk-inset border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 bk-hover-primary'
+                      }`}
+                    >
+                      {role}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {jobsQuickTab === 'mode' && (
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                {jobsHubQuick.workModes.map((mode) => {
+                  const active = queryText.toLowerCase() === mode.toLowerCase();
+                  return (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => setQueryText(active ? '' : mode)}
+                      className={`bk-control border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors min-h-[40px] ${
+                        active
+                          ? 'bk-btn-primary border-transparent'
+                          : 'bk-inset border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 bk-hover-primary'
+                      }`}
+                    >
+                      {mode}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {jobsQuickTab === 'city' && (
+              <div className="space-y-2">
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
+                  {popularCitiesForMotors.map(({ stateName: stName, city }) => {
+                    const active = selectedCity === city.name;
+                    return (
+                      <button
+                        key={`job-${stName}-${city.name}`}
+                        type="button"
+                        onClick={() => {
+                          if (active) {
+                            setSelectedCity('ALL');
+                            setSelectedState('ALL');
+                          } else {
+                            setSelectedState(stName);
+                            setSelectedCity(city.name);
+                            setSelectedVillage('ALL');
+                            setSelectedIsland('ALL');
+                            setUserCoords({
+                              lat: city.lat,
+                              lng: city.lng,
+                              label: `${city.name}, ${browseCountry.name}`,
+                            });
+                          }
+                        }}
+                        className={`bk-control border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors min-h-[40px] ${
+                          active
+                            ? 'bk-btn-primary border-transparent'
+                            : 'bk-inset border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 bk-hover-primary'
+                        }`}
+                      >
+                        {city.name}
+                      </button>
+                    );
+                  })}
+                </div>
+                {countryIslands.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                      Islands:
+                    </span>
+                    {countryIslands.map((isl) => {
+                      const active = selectedIsland === isl.name;
+                      return (
+                        <button
+                          key={`job-isl-${isl.name}`}
+                          type="button"
+                          onClick={() => {
+                            if (active) {
+                              setSelectedIsland('ALL');
+                            } else {
+                              setSelectedState(isl.stateName);
+                              setSelectedCity(isl.cityName);
+                              setSelectedVillage(isl.name);
+                              setSelectedIsland(isl.name);
+                              setUserCoords({
+                                lat: isl.lat,
+                                lng: isl.lng,
+                                label: `${isl.name}, ${browseCountry.name}`,
+                              });
+                            }
+                          }}
+                          className={`bk-control border px-2.5 py-1.5 text-xs font-semibold cursor-pointer min-h-[36px] ${
+                            active
+                              ? 'bk-btn-primary border-transparent'
+                              : 'bk-inset border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 bk-hover-primary'
+                          }`}
+                        >
+                          {isl.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {jobsQuickTab === 'pay' && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {jobsHubQuick.payPeriods.map((payOpt) => {
+                  const active = queryText.toLowerCase() === payOpt.toLowerCase();
+                  return (
+                    <button
+                      key={payOpt}
+                      type="button"
+                      onClick={() => setQueryText(active ? '' : payOpt)}
+                      className={`bk-control border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors min-h-[40px] ${
+                        active
+                          ? 'bk-btn-primary border-transparent'
+                          : 'bk-inset border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 bk-hover-primary'
+                      }`}
+                    >
+                      {payOpt}
                     </button>
                   );
                 })}
@@ -1941,6 +2876,33 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                   >
                     {sub}
                     {subCount > 0 ? ` (${subCount})` : ''}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Country Top Brand Quick Filters */}
+          {activeVertical === 'products' && countryProductBrands.length > 0 && (
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar border-t border-slate-100 dark:border-slate-800 pt-2.5 pb-0.5">
+              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 pr-1 shrink-0">
+                Top {browseCountry.name} Brands:
+              </span>
+              {countryProductBrands.map((brand) => {
+                const active = queryText.toLowerCase() === brand.toLowerCase();
+                return (
+                  <button
+                    key={brand}
+                    type="button"
+                    onClick={() => setQueryText(active ? '' : brand)}
+                    className={`inline-flex items-center gap-1.5 border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors min-h-[34px] ${
+                      active
+                        ? 'bk-btn-primary border-transparent'
+                        : 'bk-control bk-hover-primary border-slate-200 dark:border-slate-700 bk-inset text-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    <BrandBadgeIcon brandName={brand} size="sm" />
+                    <span>{brand}</span>
                   </button>
                 );
               })}
@@ -2202,7 +3164,7 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                     >
                       {CURRENCIES.map((code) => (
                         <option key={code} value={code}>
-                          {code}
+                          {formatCurrencyOptionLabel(code)}
                         </option>
                       ))}
                     </select>
@@ -2571,7 +3533,14 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                   metaParts.push(`${item.bedrooms} Beds`);
                 }
                 if (typeof item.areaSqFt === 'number' && item.areaSqFt > 0) {
-                  metaParts.push(`${item.areaSqFt.toLocaleString()} sq.ft`);
+                  const localUnitStr = formatAreaInCountryPrimaryUnit(
+                    item.areaSqFt,
+                    item.countryCode,
+                    getStoredUnitSystem()
+                  );
+                  metaParts.push(
+                    localUnitStr || `${item.areaSqFt.toLocaleString()} sq.ft`
+                  );
                 }
               } else if (item.vertical === 'auto') {
                 if (item.modelYear) metaParts.push(String(item.modelYear));
@@ -2583,7 +3552,11 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                   metaParts.push('COD Store');
                 }
                 metaParts.push(item.subcategory || item.category);
-                metaParts.push(distanceKm < 1 ? 'Nearby' : `${distanceKm} km`);
+                metaParts.push(
+                  distanceKm < 1
+                    ? 'Nearby'
+                    : formatDistanceForCountry(distanceKm, item.countryCode, getStoredUnitSystem())
+                );
               }
 
               return (
@@ -2967,6 +3940,18 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
             onSetCoords={setUserCoords}
             extraDynamicCities={extraDynamicCities}
             extraDynamicVillages={extraDynamicVillages}
+          />
+        </Suspense>
+      )}
+
+      {showCountryToolkit && (
+        <Suspense fallback={null}>
+          <CountryToolkitModal
+            open={showCountryToolkit}
+            onClose={() => setShowCountryToolkit(false)}
+            countryCode={browseCountryCode}
+            initialVertical={activeVertical}
+            onSwitchExploreCountry={(nextCode) => setBrowseCountryCode(nextCode)}
           />
         </Suspense>
       )}

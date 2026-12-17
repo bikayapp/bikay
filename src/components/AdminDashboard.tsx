@@ -1,6 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
+  AlertTriangle,
   ArrowUpRight,
+  AtSign,
   Award,
   BarChart3,
   Bell,
@@ -18,12 +21,15 @@ import {
   Flame,
   Globe,
   HardDrive,
+  History,
   KeyRound,
   LayoutDashboard,
   LayoutTemplate,
   LifeBuoy,
   Loader2,
   Lock,
+  LogIn,
+  LogOut,
   Megaphone,
   MoreVertical,
   Package,
@@ -44,33 +50,42 @@ import {
   Trash2,
   Truck,
   UserCheck,
+  UserPlus,
   Users,
   Wallet,
+  Wifi,
   XCircle,
 } from 'lucide-react';
 import {
   deleteDoc,
   deleteField,
   doc,
+  getDocFromServer,
   serverTimestamp,
   setDoc,
   updateDoc,
   writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import {
+  clearCapturedErrors,
+  collectSupportDiagnostics,
+  getRecentCapturedErrors,
+} from '../lib/supportDiagnostics';
 import { DEFAULT_AD_SPACES } from '../data/catalogSeed';
 import {
   CLOUD_STORAGE_PROVIDERS,
   getCloudProviderCatalogItem,
 } from '../data/cloudProviders';
 import { convertCurrency, formatCurrency } from '../data/localization';
-import { getWorldCountry } from '../data/worldLocations';
+import { ALL_WORLD_COUNTRIES, getWorldCountry } from '../data/worldLocations';
 import { useBikay } from '../context/BikayContext';
 import { getWalletLimits } from '../lib/walletSecurity';
 import {
   AD_FORMAT_OPTIONS,
   AD_PAGE_LOCATIONS,
   AD_STANDARD_SIZES,
+  BUILTIN_RESERVED_USERNAMES,
   FEATURE_CATALOG,
   type AdFormat,
   type AdPageLocation,
@@ -94,6 +109,7 @@ import {
   type TickIconName,
   type UserPublic,
   type VerificationRequest,
+  type VerificationStatus,
 } from '../types/marketplace';
 import { AdminCountryControlsTab } from './AdminCountryControlsTab';
 import { AdminServiceProvidersTab } from './AdminServiceProvidersTab';
@@ -105,6 +121,7 @@ import { VerificationTicksBadge, renderTickIcon } from './VerificationTicksBadge
 
 type AdminTab =
   | 'overview'
+  | 'health'
   | 'moderation'
   | 'support'
   | 'catalog'
@@ -118,6 +135,29 @@ type AdminTab =
   | 'cloud_storage'
   | 'orders'
   | 'tools';
+
+interface HealthCheckItem {
+  id: string;
+  label: string;
+  status: 'pass' | 'warn' | 'fail';
+  detail: string;
+  latencyMs?: number;
+}
+
+interface PlatformHealthReport {
+  ranAt: string;
+  checks: HealthCheckItem[];
+  serverMetrics?: {
+    uploadsWritable: boolean;
+    geminiConfigured: boolean;
+    firebaseConfigured: boolean;
+    activeCloudProviderId: string;
+    fallbackCloudProviderId: string;
+    configuredCloudVaultProviders: number;
+    uptimeSec: number;
+    memoryMb: number;
+  };
+}
 
 interface AdminDashboardProps {
   onSwitchToTeamDashboard?: () => void;
@@ -158,6 +198,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     isSuperAdmin,
     isTeamMember,
     user,
+    realUser,
+    isImpersonating,
+    impersonatedUid,
+    loginAsAccount,
+    exitImpersonation,
+    reservedUsernames,
+    reserveUsername,
+    releaseReservedUsername,
+    adminCreateOrRegisterAccount,
+    adminAuditLogs,
+    logAdminAction,
     homeCountry,
     listings,
     pendingModerationListings,
@@ -261,6 +312,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     'ALL' | FeatureCatalogCategory
   >('ALL');
 
+  // Super Admin Account Switcher, Arbitrary ID Registration & Reserved Usernames Vault
+  const [quickLoginTarget, setQuickLoginTarget] = useState('');
+  const [switchingAccount, setSwitchingAccount] = useState(false);
+  const [showRegisterAccountForm, setShowRegisterAccountForm] = useState(false);
+  const [regCustomUid, setRegCustomUid] = useState('');
+  const [regDisplayName, setRegDisplayName] = useState('');
+  const [regUsername, setRegUsername] = useState('');
+  const [regEmail, setRegEmail] = useState('');
+  const [regCountryCode, setRegCountryCode] = useState(homeCountry.code || 'US');
+  const [regHasStore, setRegHasStore] = useState(false);
+  const [regStoreName, setRegStoreName] = useState('');
+  const [regVerifyStatus, setRegVerifyStatus] = useState<VerificationStatus>('verified');
+  const [regPlanId, setRegPlanId] = useState('free');
+  const [regWalletBalance, setRegWalletBalance] = useState('0');
+  const [creatingAccount, setCreatingAccount] = useState(false);
+  const [reserveHandleInput, setReserveHandleInput] = useState('');
+  const [reserveReasonInput, setReserveReasonInput] = useState('');
+  const [reserveAssignUidInput, setReserveAssignUidInput] = useState('');
+  const [reservingHandle, setReservingHandle] = useState(false);
+  const [showBuiltinHandles, setShowBuiltinHandles] = useState(false);
+  const [auditSearch, setAuditSearch] = useState('');
+
   // Governance tab: Ticks, Membership Plans & Geo Feature Controls
   const [seedingTicks, setSeedingTicks] = useState(false);
   const [showNewTickForm, setShowNewTickForm] = useState(false);
@@ -296,6 +369,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [broadcastTitle, setBroadcastTitle] = useState('');
   const [broadcastBody, setBroadcastBody] = useState('');
   const [sendingBroadcast, setSendingBroadcast] = useState(false);
+
+  // Live Platform Health & Self-Verification monitor
+  const [healthRunning, setHealthRunning] = useState(false);
+  const [healthReport, setHealthReport] = useState<PlatformHealthReport | null>(null);
+  const [capturedErrors, setCapturedErrors] = useState<string[]>(() =>
+    getRecentCapturedErrors()
+  );
 
   const menuRootRef = useRef<HTMLDivElement>(null);
 
@@ -416,12 +496,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   }, [adminAllAds, adSearch, adPlacementFilter, adStatusFilter]);
 
   const filteredUsers = useMemo(() => {
-    const q = userSearch.trim().toLowerCase();
+    const q = userSearch.trim().toLowerCase().replace(/^@/, '');
     return adminAllUsers.filter((u) => {
       if (userFilterVerified && u.verificationStatus !== 'verified') return false;
       if (userCountry !== 'ALL' && u.countryCode !== userCountry) return false;
       if (q) {
-        const hay = `${u.displayName} ${u.city || ''} ${u.state || ''} ${u.countryCode} ${u.uid}`.toLowerCase();
+        const hay = `${u.displayName} ${u.username || ''} ${u.city || ''} ${u.state || ''} ${u.countryCode} ${u.uid}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -799,6 +879,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       });
 
       showToast(`Request ${decision}`);
+      void logAdminAction({
+        action: 'kyc_decision',
+        targetType: 'user',
+        targetId: req.userId,
+        summary: `${decision === 'approved' ? 'Approved' : 'Declined'} KYC/Plan request for ${req.userName}`,
+        countryCode: req.countryCode,
+      });
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `verificationRequests/${req.id}`);
     } finally {
@@ -824,6 +911,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             : 'Your verification status was reset by an administrator.',
         linkTarget: 'profile',
       });
+      void logAdminAction({
+        action: 'kyc_decision',
+        targetType: 'user',
+        targetId: member.uid,
+        summary: `Marked ${member.displayName} KYC status as ${nextStatus}`,
+        countryCode: member.countryCode,
+      });
       showToast(`${member.displayName} marked ${nextStatus}`);
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `usersPublic/${member.uid}`);
@@ -833,7 +927,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   const handleToggleModeratorRole = async (member: UserPublic) => {
-    if (member.uid === user?.uid) {
+    const realActorUid = realUser?.uid || user?.uid;
+    if (member.uid === realActorUid) {
       showToast('You cannot revoke your own active administrator session');
       return;
     }
@@ -842,6 +937,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     try {
       if (alreadyMod) {
         await deleteDoc(doc(db, 'admins', member.uid));
+        void logAdminAction({
+          action: 'admin_role',
+          targetType: 'admin',
+          targetId: member.uid,
+          summary: `Removed moderator access from ${member.displayName}`,
+          countryCode: member.countryCode,
+        });
         showToast(`Removed moderator role from ${member.displayName}`);
       } else {
         await setDoc(doc(db, 'admins', member.uid), {
@@ -849,6 +951,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           email: `${member.uid}@bikay.app`,
           role: 'moderator',
           createdAt: serverTimestamp(),
+        });
+        void logAdminAction({
+          action: 'admin_role',
+          targetType: 'admin',
+          targetId: member.uid,
+          summary: `Granted moderator role to ${member.displayName}`,
+          countryCode: member.countryCode,
         });
         showToast(`Granted moderator role to ${member.displayName}`);
       }
@@ -1851,6 +1960,273 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
+  const runPlatformHealthChecks = async () => {
+    setHealthRunning(true);
+    const checks: HealthCheckItem[] = [];
+    let serverMetrics: PlatformHealthReport['serverMetrics'];
+    const authAccount = realUser || user;
+
+    // 1. Express API & Web Server health
+    try {
+      const t0 = performance.now();
+      const res = await fetch('/api/health');
+      const ms = Math.round(performance.now() - t0);
+      if (res.ok) {
+        const json = (await res.json()) as {
+          status?: string;
+          storageProvider?: string;
+          fallbackStorageProvider?: string;
+        };
+        checks.push({
+          id: 'web_api',
+          label: 'Web Server & API Engine',
+          status: json.status === 'ok' ? 'pass' : 'warn',
+          latencyMs: ms,
+          detail: `API reachable (${ms} ms). Storage: ${json.storageProvider || 'local'}, Backup: ${
+            json.fallbackStorageProvider || 'local'
+          }.`,
+        });
+      } else {
+        checks.push({
+          id: 'web_api',
+          label: 'Web Server & API Engine',
+          status: 'fail',
+          latencyMs: ms,
+          detail: `Server returned HTTP ${res.status}. Restart server if this persists.`,
+        });
+      }
+    } catch {
+      checks.push({
+        id: 'web_api',
+        label: 'Web Server & API Engine',
+        status: 'fail',
+        detail: 'Unable to reach /api/health endpoint.',
+      });
+    }
+
+    // 2. Authenticated Server Storage, Gemini & Config Check
+    try {
+      const idToken = authAccount ? await authAccount.getIdToken() : '';
+      if (!idToken) {
+        checks.push({
+          id: 'server_diag',
+          label: 'Uploads Disk, AI Key & Server Config',
+          status: 'warn',
+          detail: 'Sign in with verified Admin account to inspect server diagnostics.',
+        });
+      } else {
+        const t0 = performance.now();
+        const res = await fetch('/api/admin/system-diagnostics', {
+          headers: { Authorization: `Bearer ${idToken}` },
+        });
+        const ms = Math.round(performance.now() - t0);
+        if (res.ok) {
+          const json = (await res.json()) as {
+            ok: boolean;
+            uploadsWritable: boolean;
+            geminiConfigured: boolean;
+            firebaseConfigured: boolean;
+            activeCloudProviderId: string;
+            fallbackCloudProviderId: string;
+            configuredCloudVaultProviders: number;
+            uptimeSec: number;
+            memoryMb: number;
+          };
+          serverMetrics = {
+            uploadsWritable: json.uploadsWritable,
+            geminiConfigured: json.geminiConfigured,
+            firebaseConfigured: json.firebaseConfigured,
+            activeCloudProviderId: json.activeCloudProviderId,
+            fallbackCloudProviderId: json.fallbackCloudProviderId,
+            configuredCloudVaultProviders: json.configuredCloudVaultProviders,
+            uptimeSec: json.uptimeSec,
+            memoryMb: json.memoryMb,
+          };
+          const status =
+            !json.uploadsWritable || !json.firebaseConfigured
+              ? 'fail'
+              : !json.geminiConfigured
+              ? 'warn'
+              : 'pass';
+          checks.push({
+            id: 'server_diag',
+            label: 'Uploads Disk, AI Key & Server Config',
+            status,
+            latencyMs: ms,
+            detail: `Uploads disk: ${json.uploadsWritable ? 'Writable' : 'Blocked'} · Firebase config: ${
+              json.firebaseConfigured ? 'Ready' : 'Missing'
+            } · Gemini AI: ${json.geminiConfigured ? 'Configured' : 'Optional key missing'} · Memory: ${
+              json.memoryMb
+            } MB`,
+          });
+        } else {
+          checks.push({
+            id: 'server_diag',
+            label: 'Uploads Disk, AI Key & Server Config',
+            status: 'warn',
+            latencyMs: ms,
+            detail: `Diagnostics returned HTTP ${res.status}. Verify admin account email verification.`,
+          });
+        }
+      }
+    } catch {
+      checks.push({
+        id: 'server_diag',
+        label: 'Uploads Disk, AI Key & Server Config',
+        status: 'fail',
+        detail: 'Failed to contact server diagnostics endpoint.',
+      });
+    }
+
+    // 3. Live Cloud Firestore Backend Read
+    try {
+      const t0 = performance.now();
+      await getDocFromServer(doc(db, 'siteSettings', 'active_theme'));
+      const ms = Math.round(performance.now() - t0);
+      checks.push({
+        id: 'firestore_live',
+        label: 'Cloud Firestore Live Database',
+        status: ms > 4000 ? 'warn' : 'pass',
+        latencyMs: ms,
+        detail: `Live server read succeeded in ${ms} ms (${adminAllListings.length} listings, ${adminAllUsers.length} members synced).`,
+      });
+    } catch (err) {
+      checks.push({
+        id: 'firestore_live',
+        label: 'Cloud Firestore Live Database',
+        status: 'fail',
+        detail:
+          err instanceof Error
+            ? `Firestore unreachable: ${err.message.slice(0, 120)}`
+            : 'Could not reach Cloud Firestore server.',
+      });
+    }
+
+    // 4. Firebase Auth & Admin Session
+    try {
+      if (authAccount && authAccount.emailVerified) {
+        const token = await authAccount.getIdToken();
+        checks.push({
+          id: 'auth_session',
+          label: 'Authentication & Admin Security',
+          status: token ? 'pass' : 'warn',
+          detail: `Verified session active (${authAccount.email || 'Admin'}) · ${
+            isSuperAdmin ? 'Super Admin' : 'Team Role'
+          } · ${reservedUsernames.length + BUILTIN_RESERVED_USERNAMES.length} reserved handles locked.`,
+        });
+      } else {
+        checks.push({
+          id: 'auth_session',
+          label: 'Authentication & Admin Security',
+          status: 'warn',
+          detail: 'Active Google/Email session missing or unverified.',
+        });
+      }
+    } catch {
+      checks.push({
+        id: 'auth_session',
+        label: 'Authentication & Admin Security',
+        status: 'fail',
+        detail: 'Failed to refresh Firebase ID token.',
+      });
+    }
+
+    // 5. Spam & Listing Safety Filter API
+    try {
+      const t0 = performance.now();
+      const res = await fetch('/api/listings/check-spam', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: 'Honda CG 125 2025 Model',
+          description: 'First owner bike with smart card and biometric ready in Lahore.',
+          existingTitles: [],
+        }),
+      });
+      const ms = Math.round(performance.now() - t0);
+      const json = (await res.json()) as { allowed?: boolean };
+      checks.push({
+        id: 'spam_filter',
+        label: 'Listing Safety & Spam Filter',
+        status: res.ok && json.allowed ? 'pass' : 'warn',
+        latencyMs: ms,
+        detail:
+          res.ok && json.allowed
+            ? `Safety rules engine responding normally (${ms} ms).`
+            : `Unexpected filter response (HTTP ${res.status}).`,
+      });
+    } catch {
+      checks.push({
+        id: 'spam_filter',
+        label: 'Listing Safety & Spam Filter',
+        status: 'fail',
+        detail: 'Listing safety check endpoint failed to respond.',
+      });
+    }
+
+    // 6. Browser, PWA & Offline Readiness
+    let localStorageOk = false;
+    try {
+      const testKey = '__bikay_health_probe__';
+      window.localStorage.setItem(testKey, '1');
+      window.localStorage.removeItem(testKey);
+      localStorageOk = true;
+    } catch {
+      localStorageOk = false;
+    }
+    let swCount = 0;
+    try {
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        swCount = regs.length;
+      }
+    } catch {
+      swCount = 0;
+    }
+    const online = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    checks.push({
+      id: 'client_pwa',
+      label: 'Mobile, Browser & PWA Readiness',
+      status: online && localStorageOk ? 'pass' : 'warn',
+      detail: `Network: ${online ? 'Online' : 'Offline'} · Local cache: ${
+        localStorageOk ? 'OK' : 'Restricted'
+      } · Service Workers: ${swCount} · Viewport: ${window.innerWidth}×${window.innerHeight}px`,
+    });
+
+    // 7. Marketplace Operations & Error Capture Audit
+    const freshErrors = getRecentCapturedErrors();
+    setCapturedErrors(freshErrors);
+    const attentionCount =
+      pendingModerationListings.length +
+      openDisputesCount +
+      openSupportAndReportsCount +
+      pendingUsers.length +
+      pendingAds.length;
+    checks.push({
+      id: 'ops_audit',
+      label: 'Marketplace Queues & Runtime Errors',
+      status: freshErrors.length > 0 ? 'warn' : 'pass',
+      detail:
+        freshErrors.length > 0
+          ? `${freshErrors.length} recent runtime warning(s) captured · ${attentionCount} queue item(s) waiting review.`
+          : `Zero captured runtime errors · ${listings.length} public listings live · ${attentionCount} queue item(s) waiting review.`,
+    });
+
+    setHealthReport({
+      ranAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+      checks,
+      serverMetrics,
+    });
+    setHealthRunning(false);
+  };
+
+  useEffect(() => {
+    if (!healthReport && !healthRunning && (isAdmin || isTeamMember)) {
+      void runPlatformHealthChecks();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAdmin, isTeamMember]);
+
   const tabs: {
     id: AdminTab;
     label: string;
@@ -1859,6 +2235,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     badge?: number;
   }[] = [
     { id: 'overview', label: 'Executive Overview', group: 'daily', icon: LayoutDashboard },
+    {
+      id: 'health',
+      label: 'System Health & Checks',
+      group: 'daily',
+      icon: Activity,
+      badge:
+        healthReport?.checks.filter((c) => c.status !== 'pass').length ||
+        capturedErrors.length ||
+        undefined,
+    },
     {
       id: 'moderation',
       label: 'Moderation Queue',
@@ -1950,19 +2336,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const quickFindKeywords: Record<AdminTab, string> = {
     overview: 'home today dashboard stats kpi summary',
+    health: 'health check status monitor verify diagnostics database firestore server api errors working perfectly',
     moderation: 'approve pending listings review queue safety check',
     support: 'tickets help abuse reports spam bugs contact messages',
     orders: 'escrow payouts cod disputes refunds orders verification code',
     catalog: 'products real estate auto cars property items inventory search',
     ads: 'sponsored banners interstitial ad spaces promote boost ctr',
-    users: 'members kyc ticks verification badges wallet balance adjust',
+    users: 'members kyc ticks verification badges wallet balance adjust login account switch impersonate register id reserve username handle',
     country_controls: 'switches toggles features country global pause enable wallet cod maps ai',
     team: 'moderators roles permissions staff invite access scopes',
     governance: 'ticks badges membership plans pricing limits free pro vip',
     templates: 'design theme branding logo colors fonts layout card style hero',
     service_providers: 'providers media hosting cloud database auth maps payments push email failover',
     cloud_storage: 's3 r2 cloudinary supabase firebase storage bucket cdn keys',
-    tools: 'broadcast announcement notify csv export sample seed data',
+    tools: 'broadcast announcement notify csv export sample seed data audit log team activity history',
   };
 
   const quickFindMatches = useMemo(() => {
@@ -2524,6 +2911,78 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           {/* TAB 0: EXECUTIVE OVERVIEW — TODAY'S FOCUS + PRIORITY QUEUES */}
           {activeTab === 'overview' && (
             <section className="space-y-6">
+              {/* Live Platform Health Strip */}
+              {(() => {
+                const checks = healthReport?.checks || [];
+                const failCount = checks.filter((c) => c.status === 'fail').length;
+                const warnCount = checks.filter((c) => c.status === 'warn').length;
+                const passCount = checks.filter((c) => c.status === 'pass').length;
+                const allGood = checks.length > 0 && failCount === 0 && warnCount === 0;
+                return (
+                  <div
+                    className={`bk-surface border p-4 flex flex-wrap items-center justify-between gap-3 ${
+                      failCount > 0
+                        ? 'border-red-300 dark:border-red-800 bg-red-50/50 dark:bg-red-950/20'
+                        : warnCount > 0
+                        ? 'border-amber-300 dark:border-amber-800 bg-amber-50/40 dark:bg-amber-950/15'
+                        : 'border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/40 dark:bg-emerald-950/15'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span
+                        className={`inline-flex h-10 w-10 items-center justify-center rounded-xl shrink-0 ${
+                          failCount > 0
+                            ? 'bg-red-100 text-red-700 dark:bg-red-900/50 dark:text-red-300'
+                            : warnCount > 0
+                            ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/50 dark:text-amber-300'
+                            : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300'
+                        }`}
+                      >
+                        {healthRunning ? (
+                          <Loader2 className="h-5 w-5 animate-spin" />
+                        ) : (
+                          <Activity className="h-5 w-5" />
+                        )}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                          {healthRunning
+                            ? 'Verifying website & app systems...'
+                            : allGood
+                            ? `All ${passCount} Platform Systems Verified & Running Smoothly`
+                            : checks.length > 0
+                            ? `${passCount}/${checks.length} Checks Healthy · ${failCount} Error(s), ${warnCount} Notice(s)`
+                            : 'System Health Monitor Ready'}
+                        </p>
+                        <p className="text-xs text-slate-600 dark:text-slate-300 truncate">
+                          {healthReport
+                            ? `Last verified at ${healthReport.ranAt} · Live API, Firestore, Auth, Uploads & Spam Engine`
+                            : 'Checks server reachability, Firestore read latency, uploads storage, and runtime errors.'}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={healthRunning}
+                        onClick={() => void runPlatformHealthChecks()}
+                        className="bk-control inline-flex items-center gap-1.5 border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer"
+                      >
+                        <RefreshCw className={`h-3.5 w-3.5 ${healthRunning ? 'animate-spin' : ''}`} />
+                        Verify Now
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('health')}
+                        className="bk-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                      >
+                        Full Health Report →
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* Today's Focus Strip (Ordered by Urgency, or Calm All-Clear State) */}
               {urgentFocusTotal > 0 ? (
                 <div className="bk-surface border border-amber-300/70 dark:border-amber-800/70 bg-amber-50/60 dark:bg-amber-950/20 p-4 sm:p-5 space-y-3">
@@ -4018,9 +4477,418 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </section>
       )}
 
-      {/* TAB 3: KYC VERIFICATION QUEUE & USER DIRECTORY */}
+      {/* TAB 3: SUPER ADMIN ACCOUNT POWERS, RESERVED USERNAMES, KYC & MEMBER DIRECTORY */}
       {activeTab === 'users' && (
         <section className="space-y-8">
+          {/* Super Admin Account Switching, Registration & Reserved Usernames Studio */}
+          {isSuperAdmin && (
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+              {/* Left: Instant Login Any Account / Register Any ID */}
+              <div className="rounded-2xl border border-[#0D4A47]/25 dark:border-emerald-800/60 bk-surface p-5 space-y-4 lg:col-span-7">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <p className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider bk-primary-text">
+                      <KeyRound className="h-3.5 w-3.5 bk-accent-text" />
+                      Super Admin Power Console
+                    </p>
+                    <h2 className="mt-0.5 font-display text-lg font-bold text-slate-900 dark:text-white">
+                      Login or Register Any Account &amp; ID
+                    </h2>
+                    <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                      Sign directly into any user account by ID or @username, or create a brand-new account with any custom ID and handle.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowRegisterAccountForm((v) => !v)}
+                    className="bk-btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold cursor-pointer min-h-[40px] shrink-0"
+                  >
+                    <UserPlus className="h-3.5 w-3.5" />
+                    {showRegisterAccountForm ? 'Close New Account Form' : 'Register New ID / Account'}
+                  </button>
+                </div>
+
+                {isImpersonating && user && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50/80 dark:bg-emerald-950/30 px-3.5 py-2.5">
+                    <p className="text-xs font-semibold text-emerald-900 dark:text-emerald-200">
+                      Currently acting inside account:{' '}
+                      <span className="font-mono-tabular">{impersonatedUid}</span>
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => exitImpersonation()}
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#FF5A36] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#E54826] cursor-pointer"
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                      Return to Super Admin
+                    </button>
+                  </div>
+                )}
+
+                {/* Quick Login by UID or @username */}
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!quickLoginTarget.trim()) return;
+                    setSwitchingAccount(true);
+                    try {
+                      await loginAsAccount(quickLoginTarget.trim());
+                    } finally {
+                      setSwitchingAccount(false);
+                    }
+                  }}
+                  className="flex flex-wrap items-center gap-2"
+                >
+                  <div className="relative flex-1 min-w-[200px]">
+                    <LogIn className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
+                    <input
+                      type="text"
+                      value={quickLoginTarget}
+                      onChange={(e) => setQuickLoginTarget(e.target.value)}
+                      placeholder="Enter Account ID (UID) or @username to login..."
+                      className="bk-control bk-inset w-full border border-slate-300 dark:border-slate-700 pl-9 pr-3 py-2 text-xs sm:text-sm min-h-[42px]"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={switchingAccount || !quickLoginTarget.trim()}
+                    className="bk-btn-accent inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold disabled:opacity-50 cursor-pointer min-h-[42px]"
+                  >
+                    {switchingAccount ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <LogIn className="h-3.5 w-3.5" />
+                    )}
+                    Login Into Account
+                  </button>
+                </form>
+
+                {/* Register Arbitrary New Account / Custom ID */}
+                {showRegisterAccountForm && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      setCreatingAccount(true);
+                      try {
+                        const created = await adminCreateOrRegisterAccount({
+                          customUid: regCustomUid.trim() || undefined,
+                          displayName: regDisplayName,
+                          username: regUsername,
+                          email: regEmail,
+                          countryCode: regCountryCode,
+                          hasStore: regHasStore,
+                          storeName: regStoreName,
+                          verificationStatus: regVerifyStatus,
+                          subscriptionTier: regPlanId,
+                          initialWalletBalance: Number(regWalletBalance) || 0,
+                          autoLoginAfter: true,
+                        });
+                        if (created) {
+                          setRegCustomUid('');
+                          setRegDisplayName('');
+                          setRegUsername('');
+                          setRegEmail('');
+                          setRegStoreName('');
+                          setRegWalletBalance('0');
+                          setShowRegisterAccountForm(false);
+                        }
+                      } finally {
+                        setCreatingAccount(false);
+                      }
+                    }}
+                    className="bk-inset rounded-xl border border-slate-200 dark:border-slate-700 p-4 space-y-3"
+                  >
+                    <p className="text-xs font-bold text-slate-900 dark:text-white">
+                      Register Custom Account / Arbitrary ID (Can Use Reserved @Handles)
+                    </p>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                          Custom Account ID (Optional — auto-generated if blank)
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={128}
+                          value={regCustomUid}
+                          onChange={(e) => setRegCustomUid(e.target.value)}
+                          placeholder="e.g. official_bikay_01"
+                          className="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bk-surface px-3 py-2 font-mono-tabular text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                          Display Name *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          maxLength={80}
+                          value={regDisplayName}
+                          onChange={(e) => setRegDisplayName(e.target.value)}
+                          placeholder="e.g. Bikay Official Store"
+                          className="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bk-surface px-3 py-2 text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                          Username (@handle)
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={32}
+                          value={regUsername}
+                          onChange={(e) =>
+                            setRegUsername(
+                              e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_')
+                            )
+                          }
+                          placeholder="e.g. bikay_official"
+                          className="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bk-surface px-3 py-2 font-mono-tabular text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                          Contact Email (Private Record)
+                        </label>
+                        <input
+                          type="email"
+                          value={regEmail}
+                          onChange={(e) => setRegEmail(e.target.value)}
+                          placeholder="account@bikay.app"
+                          className="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bk-surface px-3 py-2 text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                          Country Market
+                        </label>
+                        <select
+                          value={regCountryCode}
+                          onChange={(e) => setRegCountryCode(e.target.value)}
+                          className="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bk-surface px-3 py-2 text-xs"
+                        >
+                          {ALL_WORLD_COUNTRIES.map((c) => (
+                            <option key={c.code} value={c.code}>
+                              {c.name} ({c.code})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                          Plan, KYC &amp; Starting Wallet
+                        </label>
+                        <div className="mt-1 grid grid-cols-3 gap-1.5">
+                          <select
+                            value={regVerifyStatus}
+                            onChange={(e) =>
+                              setRegVerifyStatus(e.target.value as VerificationStatus)
+                            }
+                            className="rounded-xl border border-slate-300 dark:border-slate-700 bk-surface px-2 py-2 text-[11px]"
+                          >
+                            <option value="verified">Verified</option>
+                            <option value="unverified">Unverified</option>
+                          </select>
+                          <select
+                            value={regPlanId}
+                            onChange={(e) => setRegPlanId(e.target.value)}
+                            className="rounded-xl border border-slate-300 dark:border-slate-700 bk-surface px-2 py-2 text-[11px]"
+                          >
+                            {allSubscriptionPlans.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.name}
+                              </option>
+                            ))}
+                          </select>
+                          <input
+                            type="number"
+                            min={0}
+                            value={regWalletBalance}
+                            onChange={(e) => setRegWalletBalance(e.target.value)}
+                            placeholder="Wallet"
+                            title="Starting wallet balance"
+                            className="rounded-xl border border-slate-300 dark:border-slate-700 bk-surface px-2 py-2 font-mono-tabular text-[11px]"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                      <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={regHasStore}
+                          onChange={(e) => setRegHasStore(e.target.checked)}
+                          className="h-4 w-4 accent-[#0D4A47]"
+                        />
+                        Enable COD Seller Storefront
+                      </label>
+                      {regHasStore && (
+                        <input
+                          type="text"
+                          required={regHasStore}
+                          value={regStoreName}
+                          onChange={(e) => setRegStoreName(e.target.value)}
+                          placeholder="Store Name..."
+                          className="flex-1 min-w-[180px] rounded-xl border border-slate-300 dark:border-slate-700 bk-surface px-3 py-1.5 text-xs"
+                        />
+                      )}
+                      <button
+                        type="submit"
+                        disabled={creatingAccount}
+                        className="bk-btn-accent inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold cursor-pointer min-h-[40px]"
+                      >
+                        {creatingAccount && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                        Create &amp; Login Now
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
+
+              {/* Right: Reserved Usernames Vault */}
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bk-surface p-5 space-y-3.5 lg:col-span-5">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      <Lock className="h-3.5 w-3.5 bk-accent-text" />
+                      Username Protection Vault
+                    </p>
+                    <h2 className="mt-0.5 font-display text-base font-bold text-slate-900 dark:text-white">
+                      Reserved Usernames ({reservedUsernames.length + BUILTIN_RESERVED_USERNAMES.length})
+                    </h2>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Block regular users from registering protected @handles. Only Super Admin can claim or assign them.
+                    </p>
+                  </div>
+                </div>
+
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!reserveHandleInput.trim()) return;
+                    setReservingHandle(true);
+                    try {
+                      const ok = await reserveUsername({
+                        username: reserveHandleInput,
+                        reason: reserveReasonInput || 'Reserved by Super Admin',
+                        assignedToUid: reserveAssignUidInput.trim() || undefined,
+                      });
+                      if (ok) {
+                        setReserveHandleInput('');
+                        setReserveReasonInput('');
+                        setReserveAssignUidInput('');
+                      }
+                    } finally {
+                      setReservingHandle(false);
+                    }
+                  }}
+                  className="space-y-2"
+                >
+                  <div className="flex gap-2">
+                    <div className="relative flex-1">
+                      <AtSign className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-slate-400" />
+                      <input
+                        type="text"
+                        maxLength={32}
+                        value={reserveHandleInput}
+                        onChange={(e) =>
+                          setReserveHandleInput(
+                            e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_')
+                          )
+                        }
+                        placeholder="handle_to_reserve"
+                        className="bk-control bk-inset w-full border border-slate-300 dark:border-slate-700 pl-8 pr-2.5 py-2 font-mono-tabular text-xs min-h-[38px]"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={reservingHandle || !reserveHandleInput.trim()}
+                      className="bk-btn-primary px-3 py-2 text-xs font-semibold disabled:opacity-50 cursor-pointer shrink-0"
+                    >
+                      {reservingHandle ? 'Saving...' : 'Reserve'}
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      maxLength={120}
+                      value={reserveReasonInput}
+                      onChange={(e) => setReserveReasonInput(e.target.value)}
+                      placeholder="Reason (optional)"
+                      className="bk-control bk-inset border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-[11px]"
+                    />
+                    <input
+                      type="text"
+                      maxLength={128}
+                      value={reserveAssignUidInput}
+                      onChange={(e) => setReserveAssignUidInput(e.target.value)}
+                      placeholder="Assign to UID (optional)"
+                      className="bk-control bk-inset border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 font-mono-tabular text-[11px]"
+                    />
+                  </div>
+                </form>
+
+                {reservedUsernames.length > 0 && (
+                  <div className="max-h-40 overflow-y-auto space-y-1.5 pr-1">
+                    {reservedUsernames.map((item) => (
+                      <div
+                        key={item.username}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-800 bk-inset px-2.5 py-1.5 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-mono-tabular font-bold text-slate-900 dark:text-white truncate">
+                            @{item.username}
+                          </p>
+                          <p className="truncate text-[10px] text-slate-500">
+                            {item.reason || 'Protected handle'}
+                            {item.assignedToUid ? ` · Assigned: ${item.assignedToUid}` : ''}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {item.assignedToUid && (
+                            <button
+                              type="button"
+                              onClick={() => void loginAsAccount(item.assignedToUid!)}
+                              className="rounded-md bg-[#0D4A47] px-2 py-1 text-[10px] font-semibold text-white cursor-pointer"
+                            >
+                              Login
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void releaseReservedUsername(item.username)}
+                            aria-label={`Release @${item.username}`}
+                            className="rounded-md border border-red-200 dark:border-red-900 px-2 py-1 text-[10px] font-semibold text-red-600 dark:text-red-400 cursor-pointer"
+                          >
+                            Release
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="border-t border-slate-100 dark:border-slate-800 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowBuiltinHandles((v) => !v)}
+                    className="text-[11px] font-semibold bk-primary-text hover:underline cursor-pointer"
+                  >
+                    {showBuiltinHandles
+                      ? 'Hide built-in protected brand & staff handles'
+                      : `View ${BUILTIN_RESERVED_USERNAMES.length} built-in system handles`}
+                  </button>
+                  {showBuiltinHandles && (
+                    <p className="mt-1.5 text-[11px] leading-relaxed font-mono-tabular text-slate-500 dark:text-slate-400">
+                      {BUILTIN_RESERVED_USERNAMES.map((h) => `@${h}`).join(' · ')}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Pending KYC Requests */}
           <div className="space-y-4">
             <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
@@ -4197,7 +5065,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           />
                         </div>
                         <p className="font-mono-tabular text-xs text-slate-500 dark:text-slate-400">
-                          {member.countryCode} · {member.city || 'No city'}
+                          {member.username ? `@${member.username} · ` : ''}
+                          ID: {member.uid.slice(0, 14)}
+                          {member.uid.length > 14 ? '...' : ''} · {member.countryCode} ·{' '}
+                          {member.city || 'No city'}
                           {member.island ? ` · Island: ${member.island}` : ''} · Plan:{' '}
                           {member.subscriptionTier || 'free'} · Rating {member.ratingAvg.toFixed(1)} ·{' '}
                           {member.completedSales} sales {isMod ? '· Moderator' : ''} · Wallet:{' '}
@@ -4218,6 +5089,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
+                        {isSuperAdmin && (
+                          <button
+                            type="button"
+                            disabled={impersonatedUid === member.uid}
+                            onClick={() => void loginAsAccount(member)}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-[#0D4A47] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#093836] disabled:opacity-50 cursor-pointer"
+                          >
+                            <LogIn className="h-3.5 w-3.5" />
+                            {impersonatedUid === member.uid ? 'Logged In' : 'Login Account'}
+                          </button>
+                        )}
                         <button
                           type="button"
                           disabled={busyId === `wal_${member.uid}`}
@@ -6069,9 +6951,322 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </p>
               <p>Pre-listing moderation gate: Every new submission starts as pending_verification.</p>
               <p>Country-scoped local market: Each user operates within their registered country market.</p>
-              <p>PII isolation: Private emails, phones, and addresses remain restricted to owner & admin.</p>
+              <p>Reserved username lock: Protected handles stay blocked for everyone except Super Admin.</p>
+              <p>Team safeguard: Moderators only see assigned tabs &amp; countries and every action is logged below.</p>
             </div>
           </div>
+
+          {/* Live Team & Super Admin Activity Audit Log */}
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bk-surface p-6 space-y-4 lg:col-span-12">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="inline-flex items-center gap-2 font-display text-lg font-semibold text-slate-900 dark:text-white">
+                  <History className="h-5 w-5 bk-primary-text" />
+                  Team &amp; Admin Activity Audit Log ({adminAuditLogs.length})
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Tamper-proof ledger of every moderator approval, KYC change, ad review, dispute action, account login, and username reservation.
+                </p>
+              </div>
+              <div className="relative w-full sm:w-72">
+                <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+                <input
+                  type="search"
+                  value={auditSearch}
+                  onChange={(e) => setAuditSearch(e.target.value)}
+                  placeholder="Filter by staff, action, ID..."
+                  className="bk-control bk-inset w-full border border-slate-300 dark:border-slate-700 pl-8 pr-3 py-1.5 text-xs"
+                />
+              </div>
+            </div>
+
+            {(() => {
+              const q = auditSearch.trim().toLowerCase();
+              const filteredLogs = adminAuditLogs.filter((entry) => {
+                if (!q) return true;
+                return `${entry.actorName} ${entry.actorRole} ${entry.action} ${entry.summary} ${entry.targetId} ${entry.countryCode || ''}`
+                  .toLowerCase()
+                  .includes(q);
+              });
+              if (filteredLogs.length === 0) {
+                return (
+                  <p className="rounded-xl border border-dashed border-slate-200 dark:border-slate-800 p-6 text-center text-xs text-slate-500">
+                    No activity events recorded yet. Actions taken by Team Members and Super Admin appear here automatically.
+                  </p>
+                );
+              }
+              return (
+                <div className="max-h-96 overflow-y-auto space-y-2 pr-1">
+                  {filteredLogs.slice(0, 60).map((entry) => (
+                    <div
+                      key={entry.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bk-inset px-3.5 py-2.5 text-xs"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <p className="font-semibold text-slate-900 dark:text-white">
+                          {entry.summary}
+                        </p>
+                        <p className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                          {entry.actorName} ({entry.actorRole === 'super_admin' ? 'Super Admin' : 'Team Member'}) ·{' '}
+                          {entry.action.replace('_', ' ')} · Target: {entry.targetId}
+                          {entry.countryCode ? ` · ${entry.countryCode}` : ''}
+                        </p>
+                      </div>
+                      <span className="font-mono-tabular text-[11px] text-slate-400 shrink-0">
+                        {(entry.createdAt as { toDate?: () => Date })?.toDate
+                          ? (entry.createdAt as { toDate: () => Date }).toDate().toLocaleString()
+                          : 'Just now'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
+          </div>
+        </section>
+      )}
+
+      {/* TAB: LIVE PLATFORM HEALTH & SELF-VERIFICATION */}
+      {activeTab === 'health' && (
+        <section className="space-y-6">
+          {(() => {
+            const checks = healthReport?.checks || [];
+            const passCount = checks.filter((c) => c.status === 'pass').length;
+            const warnCount = checks.filter((c) => c.status === 'warn').length;
+            const failCount = checks.filter((c) => c.status === 'fail').length;
+            const overallHealthy = checks.length > 0 && failCount === 0 && warnCount === 0;
+
+            return (
+              <>
+                <div className="bk-surface border border-slate-200 dark:border-slate-800 p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-start gap-3.5">
+                    <div
+                      className={`inline-flex h-12 w-12 items-center justify-center rounded-2xl shrink-0 ${
+                        failCount > 0
+                          ? 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300'
+                          : warnCount > 0
+                          ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
+                          : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                      }`}
+                    >
+                      {healthRunning ? (
+                        <Loader2 className="h-6 w-6 animate-spin" />
+                      ) : overallHealthy ? (
+                        <CheckCircle2 className="h-6 w-6" />
+                      ) : (
+                        <Activity className="h-6 w-6" />
+                      )}
+                    </div>
+                    <div>
+                      <h2 className="font-display text-lg sm:text-xl font-bold text-slate-900 dark:text-white">
+                        {healthRunning
+                          ? 'Running Live Website & App Checks...'
+                          : overallHealthy
+                          ? 'Everything Working Properly'
+                          : failCount > 0
+                          ? `${failCount} System Issue(s) Need Attention`
+                          : `${passCount}/${checks.length} Systems Passed (${warnCount} Notice)`}
+                      </h2>
+                      <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
+                        Live real-time test of web server, Cloud Firestore database, Firebase Auth, file uploads, spam filter, and mobile PWA readiness.
+                        {healthReport ? ` Last checked at ${healthReport.ranAt}.` : ''}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={healthRunning}
+                      onClick={() => void runPlatformHealthChecks()}
+                      className="bk-btn-primary inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold cursor-pointer min-h-[40px]"
+                    >
+                      {healthRunning ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <RefreshCw className="h-4 w-4" />
+                      )}
+                      Run Live Verification Suite
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const diag = collectSupportDiagnostics({
+                          activeView: 'admin_health',
+                          countryCode: homeCountry.code,
+                          role: isSuperAdmin ? 'super_admin' : 'team_member',
+                          currency,
+                        });
+                        const lines = [
+                          `Bikay Live Health Report (${healthReport?.ranAt || 'pending'})`,
+                          ...checks.map(
+                            (c) =>
+                              `[${c.status.toUpperCase()}] ${c.label}${
+                                c.latencyMs !== undefined ? ` (${c.latencyMs}ms)` : ''
+                              }: ${c.detail}`
+                          ),
+                          `Diagnostics: ${diag}`,
+                        ].join('\n');
+                        try {
+                          await navigator.clipboard.writeText(lines);
+                          showToast('Live health report copied to clipboard.');
+                        } catch {
+                          showToast('Unable to copy automatically in this browser.');
+                        }
+                      }}
+                      className="bk-control inline-flex items-center gap-1.5 border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer min-h-[40px]"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                      Copy Health Report
+                    </button>
+                  </div>
+                </div>
+
+                {/* Live Probe Cards */}
+                <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+                  {checks.map((item) => (
+                    <div
+                      key={item.id}
+                      className={`bk-surface border p-4 space-y-2 ${
+                        item.status === 'fail'
+                          ? 'border-red-300 dark:border-red-800/80'
+                          : item.status === 'warn'
+                          ? 'border-amber-300 dark:border-amber-800/80'
+                          : 'border-slate-200 dark:border-slate-800'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          {item.status === 'pass' ? (
+                            <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                          ) : item.status === 'warn' ? (
+                            <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                          ) : (
+                            <XCircle className="h-4 w-4 text-red-600 dark:text-red-400 shrink-0" />
+                          )}
+                          <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                            {item.label}
+                          </h3>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {item.latencyMs !== undefined && (
+                            <span className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                              {item.latencyMs}ms
+                            </span>
+                          )}
+                          <span
+                            className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase ${
+                              item.status === 'pass'
+                                ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                : item.status === 'warn'
+                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                                : 'bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300'
+                            }`}
+                          >
+                            {item.status === 'pass'
+                              ? 'Working'
+                              : item.status === 'warn'
+                              ? 'Notice'
+                              : 'Issue'}
+                          </span>
+                        </div>
+                      </div>
+                      <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                        {item.detail}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Live Server Telemetry + Operations Queues */}
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+                  <div className="bk-surface border border-slate-200 dark:border-slate-800 p-5 space-y-3 lg:col-span-5">
+                    <h3 className="inline-flex items-center gap-2 font-display text-base font-bold text-slate-900 dark:text-white">
+                      <Wifi className="h-4 w-4 bk-primary-text" />
+                      Server &amp; Cloud Telemetry
+                    </h3>
+                    {healthReport?.serverMetrics ? (
+                      <div className="space-y-2 text-xs">
+                        <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-1.5">
+                          <span className="text-slate-500 dark:text-slate-400">Primary Storage</span>
+                          <span className="font-mono-tabular font-semibold text-slate-900 dark:text-white">
+                            {healthReport.serverMetrics.activeCloudProviderId}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-1.5">
+                          <span className="text-slate-500 dark:text-slate-400">Failover Storage</span>
+                          <span className="font-mono-tabular font-semibold text-slate-900 dark:text-white">
+                            {healthReport.serverMetrics.fallbackCloudProviderId}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-1.5">
+                          <span className="text-slate-500 dark:text-slate-400">Uploads Directory</span>
+                          <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                            {healthReport.serverMetrics.uploadsWritable ? 'Writable' : 'Read-only / Error'}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-1.5">
+                          <span className="text-slate-500 dark:text-slate-400">Gemini AI Assist</span>
+                          <span className="font-semibold text-slate-900 dark:text-white">
+                            {healthReport.serverMetrics.geminiConfigured ? 'Active' : 'Key not set'}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span className="text-slate-500 dark:text-slate-400">Server Uptime &amp; RAM</span>
+                          <span className="font-mono-tabular font-semibold text-slate-900 dark:text-white">
+                            {Math.floor(healthReport.serverMetrics.uptimeSec / 60)}m ·{' '}
+                            {healthReport.serverMetrics.memoryMb} MB
+                          </span>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        Run live verification above as verified Admin to view server memory, disk writeability, and cloud failover telemetry.
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="bk-surface border border-slate-200 dark:border-slate-800 p-5 space-y-3 lg:col-span-7">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="inline-flex items-center gap-2 font-display text-base font-bold text-slate-900 dark:text-white">
+                        <ShieldAlert className="h-4 w-4 bk-accent-text" />
+                        Captured Runtime Warnings ({capturedErrors.length})
+                      </h3>
+                      {capturedErrors.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            clearCapturedErrors();
+                            setCapturedErrors([]);
+                            showToast('Cleared captured error log.');
+                          }}
+                          className="text-xs font-semibold text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white cursor-pointer"
+                        >
+                          Clear Log
+                        </button>
+                      )}
+                    </div>
+                    {capturedErrors.length === 0 ? (
+                      <div className="rounded-xl border border-dashed border-emerald-300/70 dark:border-emerald-800/60 bg-emerald-50/30 dark:bg-emerald-950/15 p-4 text-xs text-emerald-800 dark:text-emerald-300">
+                        No JavaScript exceptions, unhandled promise rejections, or failed API calls recorded in this session.
+                      </div>
+                    ) : (
+                      <div className="max-h-44 overflow-y-auto space-y-1.5">
+                        {capturedErrors.map((errLine, idx) => (
+                          <div
+                            key={`${idx}-${errLine.slice(0, 20)}`}
+                            className="rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50/50 dark:bg-amber-950/20 px-3 py-2 font-mono-tabular text-[11px] text-amber-900 dark:text-amber-200"
+                          >
+                            {errLine}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </>
+            );
+          })()}
         </section>
       )}
         </div>

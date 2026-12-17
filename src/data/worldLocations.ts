@@ -4,6 +4,16 @@
  */
 
 import type { CurrencyCode, LanguageCode } from '../types/marketplace';
+import {
+  WORLD_GEO_SUPPLEMENT,
+  buildRegionalFallbackForCode,
+  expandCompactStates,
+  getCountryRegionGroup,
+  type WorldRegionGroup,
+} from './worldRegionsSupplement';
+
+export type { WorldRegionGroup };
+export { getCountryRegionGroup };
 
 export interface VillageNode {
   name: string;
@@ -1373,6 +1383,23 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             villages: [
               { name: 'Al Corniche', lat: 26.2925, lng: 50.2144 },
               { name: 'Half Moon Bay', lat: 26.1444, lng: 50.075 },
+              { name: 'Tarout Island (Qatif)', lat: 26.5717, lng: 50.0686, isIsland: true },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Red Sea & Jazan Islands',
+        isIsland: true,
+        cities: [
+          {
+            name: 'Farasan Island',
+            lat: 16.7014,
+            lng: 42.1172,
+            isIsland: true,
+            villages: [
+              { name: 'Farasan Island', lat: 16.7014, lng: 42.1172, isIsland: true },
+              { name: 'Sindalah Island (NEOM)', lat: 28.0461, lng: 34.7069, isIsland: true },
             ],
           },
         ],
@@ -1805,10 +1832,20 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
               { name: 'Steveston Village', lat: 49.1249, lng: -123.1823 },
             ],
           },
+          {
+            name: 'Victoria (Vancouver Island)',
+            lat: 48.4284,
+            lng: -123.3656,
+            isIsland: true,
+            villages: [
+              { name: 'Vancouver Island', lat: 49.6506, lng: -125.4494, isIsland: true },
+              { name: 'Tofino', lat: 49.153, lng: -125.9066, isIsland: true },
+            ],
+          },
         ],
       },
       {
-        name: 'Alberta',
+        name: 'Alberta & Atlantic Islands',
         cities: [
           {
             name: 'Calgary',
@@ -1817,6 +1854,16 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             villages: [
               { name: 'Kensington', lat: 51.0522, lng: -114.0865 },
               { name: 'Cochrane', lat: 51.189, lng: -114.4667 },
+            ],
+          },
+          {
+            name: 'Charlottetown (Prince Edward Island)',
+            lat: 46.2382,
+            lng: -63.1311,
+            isIsland: true,
+            villages: [
+              { name: 'Prince Edward Island', lat: 46.5107, lng: -63.4168, isIsland: true },
+              { name: 'Cape Breton Island', lat: 46.1351, lng: -60.1831, isIsland: true },
             ],
           },
         ],
@@ -2023,12 +2070,13 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
               { name: 'Kadıköy', lat: 40.9819, lng: 29.0294 },
               { name: 'Beşiktaş', lat: 41.0422, lng: 29.0067 },
               { name: 'Polonezköy Village', lat: 41.1144, lng: 29.2117 },
+              { name: 'Büyükada (Princes’ Islands)', lat: 40.8586, lng: 29.1247, isIsland: true },
             ],
           },
         ],
       },
       {
-        name: 'Ankara Province',
+        name: 'Ankara & Aegean Islands',
         cities: [
           {
             name: 'Ankara',
@@ -2037,6 +2085,15 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             villages: [
               { name: 'Çankaya', lat: 39.9179, lng: 32.8627 },
               { name: 'Beypazarı', lat: 40.1675, lng: 31.9214 },
+            ],
+          },
+          {
+            name: 'Izmir & Çanakkale',
+            lat: 38.4237,
+            lng: 27.1428,
+            villages: [
+              { name: 'Bozcaada Island', lat: 39.8358, lng: 26.0706, isIsland: true },
+              { name: 'Gökçeada Island', lat: 40.1628, lng: 25.8428, isIsland: true },
             ],
           },
         ],
@@ -2309,6 +2366,24 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             villages: [
               { name: 'Fitzroy', lat: -37.7982, lng: 144.9787 },
               { name: 'Daylesford', lat: -37.3472, lng: 144.1422 },
+              { name: 'Phillip Island', lat: -38.4899, lng: 145.2038, isIsland: true },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Tasmania & Australian Islands',
+        isIsland: true,
+        cities: [
+          {
+            name: 'Hobart (Tasmania Island)',
+            lat: -42.8821,
+            lng: 147.3272,
+            isIsland: true,
+            villages: [
+              { name: 'Tasmania Island', lat: -42.0409, lng: 146.8087, isIsland: true },
+              { name: 'Kangaroo Island', lat: -35.7752, lng: 137.2142, isIsland: true },
+              { name: 'Hamilton Island', lat: -20.3478, lng: 148.9571, isIsland: true },
             ],
           },
         ],
@@ -2790,21 +2865,33 @@ const DEFAULT_CURRENCY_BY_COUNTRY: Record<string, CurrencyCode> = {
   US: 'USD', CA: 'CAD', GB: 'GBP', IN: 'INR', AE: 'AED', JP: 'JPY',
   AU: 'AUD', NZ: 'NZD', BR: 'BRL', SG: 'SGD', CH: 'CHF', CN: 'CNY',
   KR: 'KRW', MX: 'MXN', SA: 'SAR', PK: 'PKR', BD: 'BDT', ID: 'IDR',
-  TR: 'TRY', NGN: 'NGN', NG: 'NGN', ZA: 'ZAR', MY: 'MYR', PH: 'PHP',
+  TR: 'TRY', NG: 'NGN', ZA: 'ZAR', MY: 'MYR', PH: 'PHP',
   TH: 'THB', VN: 'VND', EG: 'EGP', NP: 'NPR', LK: 'LKR', QA: 'QAR',
   KW: 'KWD', OM: 'OMR', BH: 'BHD', AF: 'AFN', PL: 'PLN', AR: 'ARS',
   CO: 'COP', CL: 'CLP', PE: 'PEN',
   DE: 'EUR', FR: 'EUR', ES: 'EUR', IT: 'EUR', NL: 'EUR', BE: 'EUR',
-  PT: 'EUR', AT: 'EUR', IE: 'EUR', FI: 'EUR', GR: 'EUR',
+  PT: 'EUR', AT: 'EUR', IE: 'EUR', FI: 'EUR', GR: 'EUR', SK: 'EUR',
+  SI: 'EUR', LV: 'EUR', LT: 'EUR', EE: 'EUR', CY: 'EUR', MT: 'EUR',
+  HR: 'EUR', LU: 'EUR', MC: 'EUR', SM: 'EUR', VA: 'EUR', AD: 'EUR',
+  LI: 'CHF', NO: 'EUR', SE: 'EUR', DK: 'EUR', IS: 'EUR', CZ: 'EUR',
+  RO: 'EUR', HU: 'EUR', BG: 'EUR',
 };
 
 const DEFAULT_LANGUAGE_BY_COUNTRY: Record<string, LanguageCode> = {
   IN: 'hi', ES: 'es', MX: 'es', AR: 'es', CO: 'es', CL: 'es', PE: 'es',
-  FR: 'fr', BE: 'fr', DE: 'de', AT: 'de', CH: 'de',
-  AE: 'ar', SA: 'ar', EG: 'ar', QA: 'ar', KW: 'ar', OM: 'ar', BH: 'ar', MA: 'ar',
-  BR: 'pt', PT: 'pt', JP: 'ja', CN: 'zh', TW: 'zh', KR: 'ko',
-  RU: 'ru', IT: 'it', TR: 'tr', ID: 'id', BD: 'bn', PK: 'ur',
-  VN: 'vi', TH: 'th', NL: 'nl', PL: 'pl', UA: 'uk', KE: 'sw', TZ: 'sw',
+  UY: 'es', PY: 'es', EC: 'es', BO: 'es', VE: 'es', CU: 'es', DO: 'es',
+  CR: 'es', PA: 'es', GT: 'es', HN: 'es', SV: 'es', NI: 'es',
+  FR: 'fr', BE: 'fr', MC: 'fr', SN: 'fr', CI: 'fr', CM: 'fr', MG: 'fr',
+  DE: 'de', AT: 'de', CH: 'de', LI: 'de',
+  AE: 'ar', SA: 'ar', EG: 'ar', QA: 'ar', KW: 'ar', OM: 'ar', BH: 'ar',
+  MA: 'ar', DZ: 'ar', TN: 'ar', LY: 'ar', IQ: 'ar', JO: 'ar', LB: 'ar',
+  YE: 'ar', SY: 'ar', SD: 'ar',
+  BR: 'pt', PT: 'pt', AO: 'pt', MZ: 'pt', CV: 'pt',
+  JP: 'ja', CN: 'zh', TW: 'zh', KR: 'ko',
+  RU: 'ru', BY: 'ru', KZ: 'ru', UZ: 'ru', KG: 'ru',
+  IT: 'it', SM: 'it', TR: 'tr', AZ: 'tr', ID: 'id', BD: 'bn', PK: 'ur',
+  AF: 'ur', VN: 'vi', TH: 'th', NL: 'nl', SR: 'nl', PL: 'pl', UA: 'uk',
+  KE: 'sw', TZ: 'sw', UG: 'sw',
 };
 
 const ISLAND_NATION_CODES = new Set([
@@ -2814,8 +2901,8 @@ const ISLAND_NATION_CODES = new Set([
 ]);
 
 /**
- * Resolves any ISO country code into a complete WorldCountry object with clean
- * regional + island fallback when not explicitly listed above.
+ * Resolves any ISO country code into a complete WorldCountry object with real
+ * geographic States/Provinces -> Cities -> Villages -> Islands across all 193 countries.
  */
 export function getWorldCountry(code: string): WorldCountry {
   const upper = (code || 'US').toUpperCase();
@@ -2823,58 +2910,81 @@ export function getWorldCountry(code: string): WorldCountry {
   if (featured) return featured;
 
   const displayName = regionFormatter?.of(upper) || upper;
+  const supplement = WORLD_GEO_SUPPLEMENT[upper];
+  if (supplement) {
+    return {
+      code: upper,
+      name: displayName,
+      currency: supplement.currency,
+      defaultLanguage: supplement.defaultLanguage,
+      lat: supplement.lat,
+      lng: supplement.lng,
+      states: expandCompactStates(supplement.states),
+    };
+  }
+
   const currency = DEFAULT_CURRENCY_BY_COUNTRY[upper] || 'USD';
   const defaultLanguage = DEFAULT_LANGUAGE_BY_COUNTRY[upper] || 'en';
   const isIslandCountry = ISLAND_NATION_CODES.has(upper);
+  const regional = buildRegionalFallbackForCode(
+    upper,
+    displayName,
+    currency,
+    defaultLanguage,
+    isIslandCountry
+  );
 
   return {
     code: upper,
     name: displayName,
     currency,
     defaultLanguage,
-    lat: 20,
-    lng: 0,
-    states: [
-      {
-        name: isIslandCountry ? `${displayName} Main Island` : 'Capital Region',
-        isIsland: isIslandCountry,
-        cities: [
-          {
-            name: `${displayName} Central`,
-            lat: 20,
-            lng: 0,
-            isIsland: isIslandCountry,
-            villages: [
-              { name: 'City Center', lat: 20.01, lng: 0.01, isIsland: isIslandCountry },
-              { name: 'Suburb District', lat: 20.05, lng: 0.02 },
-              { name: 'Township & Village Area', lat: 19.96, lng: -0.02 },
-            ],
-          },
-        ],
-      },
-      {
-        name: 'Islands & Coastal Districts',
-        isIsland: true,
-        cities: [
-          {
-            name: `${displayName} Coastal & Islands`,
-            lat: 20.4,
-            lng: 0.1,
-            isIsland: true,
-            villages: [
-              { name: `${displayName} Harbor Island`, lat: 20.41, lng: 0.11, isIsland: true },
-              { name: 'Main Coastal Village', lat: 20.38, lng: 0.09 },
-            ],
-          },
-        ],
-      },
-    ],
+    lat: regional.lat,
+    lng: regional.lng,
+    states: regional.states,
   };
 }
 
 export const ALL_WORLD_COUNTRIES: WorldCountry[] = ALL_ISO_REGION_CODES.map((code) =>
   getWorldCountry(code)
 ).sort((a, b) => a.name.localeCompare(b.name));
+
+export function getCountriesByRegionGroup(regionGroup: WorldRegionGroup | 'ALL'): WorldCountry[] {
+  if (regionGroup === 'ALL') return ALL_WORLD_COUNTRIES;
+  return ALL_WORLD_COUNTRIES.filter((c) => getCountryRegionGroup(c.code) === regionGroup);
+}
+
+export function isIslandNationCode(countryCode: string): boolean {
+  return ISLAND_NATION_CODES.has((countryCode || '').toUpperCase());
+}
+
+export function getCountryGeoStats(countryCode: string): {
+  regionGroup: WorldRegionGroup;
+  statesCount: number;
+  citiesCount: number;
+  villagesCount: number;
+  islandsCount: number;
+  isIslandNation: boolean;
+} {
+  const country = getWorldCountry(countryCode);
+  let citiesCount = 0;
+  let villagesCount = 0;
+  for (const st of country.states) {
+    citiesCount += st.cities.length;
+    for (const ct of st.cities) {
+      villagesCount += ct.villages.length;
+    }
+  }
+  const islandsCount = getCountryIslands(countryCode).length;
+  return {
+    regionGroup: getCountryRegionGroup(countryCode),
+    statesCount: country.states.length,
+    citiesCount,
+    villagesCount,
+    islandsCount,
+    isIslandNation: ISLAND_NATION_CODES.has(country.code),
+  };
+}
 
 /**
  * Timezone prefix / city mapping to country code for deterministic zero-click Auto Location Detection.

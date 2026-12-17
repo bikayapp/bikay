@@ -548,3 +548,55 @@ html[data-motion="none"] *::after {
     scroll-behavior: auto !important;
   }
 }
+
+/* Profile Animated Wall Covers & Avatar Motion Frames */
+@keyframes bkGradientFlow {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+@keyframes bkKenBurnsPan {
+  0% { transform: scale(1) translate3d(0, 0, 0); }
+  50% { transform: scale(1.08) translate3d(-1.5%, -1.2%, 0); }
+  100% { transform: scale(1) translate3d(0, 0, 0); }
+}
+
+@keyframes bkAvatarLevitate {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
+}
+
+.bk-cover-aurora {
+  background: linear-gradient(125deg, #0D4A47, #0F766E, #1D4ED8, #FF5A36);
+  background-size: 260% 260%;
+  animation: bkGradientFlow 12s ease infinite;
+}
+
+.bk-cover-mesh {
+  background: linear-gradient(135deg, #1E1B4B, #7C3AED, #EC4899, #F59E0B, #0D9488);
+  background-size: 320% 320%;
+  animation: bkGradientFlow 14s ease infinite;
+}
+
+.bk-cover-shimmer {
+  background: linear-gradient(110deg, #0F172A 20%, #1E293B 40%, #334155 50%, #1E293B 60%, #0F172A 80%);
+  background-size: 240% 100%;
+  animation: bkGradientFlow 6s linear infinite;
+}
+
+.bk-cover-panzoom {
+  animation: bkKenBurnsPan 18s ease-in-out infinite;
+  will-change: transform;
+}
+
+.bk-avatar-ring-frame {
+  background: linear-gradient(125deg, var(--bk-primary), var(--bk-accent), #38BDF8, var(--bk-primary));
+  background-size: 260% 260%;
+  animation: bkGradientFlow 4.5s ease infinite;
+}
+
+.bk-avatar-float {
+  animation: bkAvatarLevitate 3.4s ease-in-out infinite;
+}
+

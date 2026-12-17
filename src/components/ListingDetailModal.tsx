@@ -42,9 +42,16 @@ import {
 import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { formatCurrency } from '../data/localization';
+import {
+  formatAreaInCountryPrimaryUnit,
+  getCountryMarketToolkit,
+  getStoredUnitSystem,
+} from '../data/countryMarketPresets';
 import { useBikay } from '../context/BikayContext';
 import { BLUEPRINT_LIMITS, type Listing, type PaymentMethod, type UserPublic } from '../types/marketplace';
 import { DynamicAdZone } from './AdBannerSlot';
+import { BrandBadgeIcon } from './BrandBadgeIcon';
+import { CountryToolkitModal } from './CountryToolkitModal';
 import { SellerLocationMap } from './GoogleMapLocation';
 import { ListingVisual } from './ListingVisual';
 import { VerificationTicksBadge } from './VerificationTicksBadge';
@@ -142,6 +149,8 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
   const [chatBusy, setChatBusy] = useState(false);
   const [selectedVariant, setSelectedVariant] = useState<string>(listing.variants?.[0] || '');
   const [sellerProfile, setSellerProfile] = useState<UserPublic | null>(null);
+  const [showCountryToolkit, setShowCountryToolkit] = useState(false);
+  const [toolkitInitialTab, setToolkitInitialTab] = useState<'tools' | 'safety' | 'payments'>('tools');
   const [activeSectionTab, setActiveSectionTab] = useState<
     'details' | 'description' | 'posted_by' | 'related'
   >('details');
@@ -788,33 +797,47 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
                       </p>
                     </div>
                   )}
-                  {typeof listing.areaSqFt === 'number' && listing.areaSqFt > 0 && (
-                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-3">
-                      <p className="inline-flex items-center gap-1 text-[11px] uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                        <Maximize2 className="h-3 w-3" />
-                        Floor / Plot Area
-                      </p>
-                      <p className="mt-0.5 font-mono-tabular text-xs sm:text-sm font-semibold text-slate-900 dark:text-white">
-                        {listing.areaSqFt.toLocaleString()} sq.ft
-                      </p>
-                    </div>
-                  )}
+                  {typeof listing.areaSqFt === 'number' && listing.areaSqFt > 0 && (() => {
+                    const localArea = formatAreaInCountryPrimaryUnit(
+                      listing.areaSqFt,
+                      listing.countryCode,
+                      getStoredUnitSystem()
+                    );
+                    return (
+                      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-3">
+                        <p className="inline-flex items-center gap-1 text-[11px] uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                          <Maximize2 className="h-3 w-3" />
+                          Floor / Plot Area
+                        </p>
+                        <p className="mt-0.5 font-mono-tabular text-xs sm:text-sm font-semibold text-slate-900 dark:text-white">
+                          {listing.areaSqFt.toLocaleString()} sq.ft
+                          {localArea ? ` · ${localArea}` : ''}
+                        </p>
+                      </div>
+                    );
+                  })()}
                 </>
+              )}
+
+              {listing.makeModel && (
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-3">
+                  <p className="inline-flex items-center gap-1 text-[11px] uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                    {listing.vertical === 'auto' ? (
+                      <Car className="h-3 w-3 bk-primary-text" />
+                    ) : (
+                      <Package className="h-3 w-3 bk-primary-text" />
+                    )}
+                    {listing.vertical === 'auto' ? 'Make & Model' : 'Brand / Model'}
+                  </p>
+                  <p className="mt-1 flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-slate-900 dark:text-white">
+                    <BrandBadgeIcon brandName={listing.makeModel} size="sm" />
+                    <span className="truncate">{listing.makeModel}</span>
+                  </p>
+                </div>
               )}
 
               {listing.vertical === 'auto' && (
                 <>
-                  {listing.makeModel && (
-                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-3">
-                      <p className="inline-flex items-center gap-1 text-[11px] uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                        <Car className="h-3 w-3 bk-primary-text" />
-                        Make & Model
-                      </p>
-                      <p className="mt-0.5 text-xs sm:text-sm font-semibold text-slate-900 dark:text-white">
-                        {listing.makeModel}
-                      </p>
-                    </div>
-                  )}
                   {listing.modelYear && (
                     <div className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-3">
                       <p className="inline-flex items-center gap-1 text-[11px] uppercase tracking-wide text-slate-500 dark:text-slate-400">
@@ -851,6 +874,52 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
                 </>
               )}
             </div>
+
+            {/* Country-Specific Tools & Buyer Safety Quick Strip */}
+            {(() => {
+              const toolkit = getCountryMarketToolkit(listing.countryCode);
+              const topCheck =
+                toolkit.verificationChecks.find(
+                  (c) => c.vertical === listing.vertical || c.vertical === 'all'
+                ) || toolkit.verificationChecks[0];
+              return (
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
+                      <ShieldCheck className="h-3.5 w-3.5 bk-primary-text shrink-0" />
+                      {topCheck
+                        ? `${topCheck.title} (${listing.countryCode})`
+                        : `Safe Handover Guide (${listing.countryCode})`}
+                    </p>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                      {topCheck ? topCheck.quickStep : toolkit.safeMeetupHint}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setToolkitInitialTab('tools');
+                        setShowCountryToolkit(true);
+                      }}
+                      className="bk-control bk-surface border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200 bk-hover-primary cursor-pointer whitespace-nowrap min-h-[34px]"
+                    >
+                      {listing.vertical === 'real_estate' ? 'Plot Converter' : 'EMI & Tools'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setToolkitInitialTab('safety');
+                        setShowCountryToolkit(true);
+                      }}
+                      className="bk-control bk-surface border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-[11px] font-semibold bk-primary-text bk-hover-primary cursor-pointer whitespace-nowrap min-h-[34px]"
+                    >
+                      Verify Steps
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
 
             <div
               ref={descriptionRef}
@@ -1717,6 +1786,19 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
           </div>
         )}
       </div>
+
+      {showCountryToolkit && (
+        <CountryToolkitModal
+          open={showCountryToolkit}
+          onClose={() => setShowCountryToolkit(false)}
+          countryCode={listing.countryCode}
+          initialVertical={listing.vertical}
+          initialAreaSqFt={listing.areaSqFt}
+          initialPrice={listing.price}
+          initialPriceCurrency={listing.currency}
+          initialTab={toolkitInitialTab}
+        />
+      )}
     </article>
   );
 };

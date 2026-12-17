@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  CheckCircle2,
   ChevronDown,
   Compass,
   Globe,
@@ -14,6 +15,7 @@ import {
   ShieldCheck,
   ShoppingBag,
   SlidersHorizontal,
+  Sparkles,
   Sun,
   UserPlus,
   Users,
@@ -22,7 +24,8 @@ import {
   X,
 } from 'lucide-react';
 import { BIKAY_LOGO_PATH } from '../data/catalogSeed';
-import { CURRENCIES, formatCurrency, LANGUAGES } from '../data/localization';
+import { getCountryMarketToolkit } from '../data/countryMarketPresets';
+import { CURRENCIES, formatCurrency, formatCurrencyOptionLabel, LANGUAGES } from '../data/localization';
 import { useBikay, type PinnedLocationFilter } from '../context/BikayContext';
 import type {
   CurrencyCode,
@@ -110,6 +113,7 @@ export const SlideMenuDrawer: React.FC<SlideMenuDrawerProps> = ({
     wallet,
     isWalletEnabled,
     setShowWalletModal,
+    showToast,
     t,
   } = useBikay();
 
@@ -553,7 +557,7 @@ export const SlideMenuDrawer: React.FC<SlideMenuDrawerProps> = ({
                       }`}
                     >
                       <ThemeIcon slot={hub.slot} className="h-4 w-4 shrink-0" />
-                      <span className="line-clamp-1">{hub.label.split(' ')[0]}</span>
+                      <span className="line-clamp-1">{hub.label}</span>
                     </button>
                   );
                 })}
@@ -727,13 +731,53 @@ export const SlideMenuDrawer: React.FC<SlideMenuDrawerProps> = ({
                         >
                           {CURRENCIES.map((code) => (
                             <option key={code} value={code} className="bg-white dark:bg-slate-900">
-                              {code}
+                              {formatCurrencyOptionLabel(code)}
                             </option>
                           ))}
                         </select>
                       </div>
                     )}
                   </div>
+
+                  {(() => {
+                    const activeCountry = userPublic?.countryCode || homeCountry.code;
+                    const toolkit = getCountryMarketToolkit(activeCountry);
+                    const recLang = toolkit.recommendedLanguages[0] || 'en';
+                    const recCurrency = toolkit.defaultCurrency;
+                    const alreadyMatched = language === recLang && currency === recCurrency;
+                    return (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await setLanguage(recLang);
+                          if (currencyEnabled) {
+                            await setCurrency(recCurrency);
+                          }
+                          showToast(
+                            `Matched ${homeCountry.name}: ${recLang.toUpperCase()} & ${recCurrency}`
+                          );
+                        }}
+                        className={`bk-control flex w-full items-center justify-between gap-2 border px-3 py-2 text-xs font-semibold cursor-pointer min-h-[38px] transition-colors ${
+                          alreadyMatched
+                            ? 'border-emerald-200 dark:border-emerald-900 bg-emerald-50/70 dark:bg-emerald-950/25 text-emerald-800 dark:text-emerald-300'
+                            : 'bk-surface border-slate-200 dark:border-slate-700 bk-primary-text bk-hover-primary'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-1.5 truncate">
+                          {alreadyMatched ? (
+                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                          ) : (
+                            <Sparkles className="h-3.5 w-3.5 bk-accent-text shrink-0" />
+                          )}
+                          <span className="truncate">
+                            {alreadyMatched
+                              ? `Matched to ${homeCountry.code}`
+                              : `1-Tap Match ${homeCountry.code} (${recLang.toUpperCase()} · ${recCurrency})`}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })()}
 
                   {darkModeEnabled && (
                     <ToggleSwitch

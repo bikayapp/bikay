@@ -36,6 +36,7 @@ interface AdminSupportReportsTabProps {
     countryCode?: string;
   }) => void;
   onSelectListing?: (listing: Listing) => void;
+  restrictCountries?: string[];
 }
 
 const CANNED_SUPPORT_REPLIES = [
@@ -48,6 +49,7 @@ const CANNED_SUPPORT_REPLIES = [
 export const AdminSupportReportsTab: React.FC<AdminSupportReportsTabProps> = ({
   onViewProfile,
   onSelectListing,
+  restrictCountries,
 }) => {
   const {
     adminAllSupportTickets,
@@ -57,6 +59,7 @@ export const AdminSupportReportsTab: React.FC<AdminSupportReportsTabProps> = ({
     addSupportReply,
     updateSupportTicketStatus,
     updateReportStatus,
+    logAdminAction,
     showToast,
   } = useBikay();
 
@@ -80,24 +83,36 @@ export const AdminSupportReportsTab: React.FC<AdminSupportReportsTabProps> = ({
   const [reportNoteById, setReportNoteById] = useState<Record<string, string>>({});
   const [busyReportId, setBusyReportId] = useState<string | null>(null);
 
+  const matchesAllowedCountry = (cc?: string) => {
+    if (!restrictCountries || restrictCountries.length === 0) return true;
+    return restrictCountries.includes((cc || '').toUpperCase());
+  };
+
   const openTicketCount = useMemo(
     () =>
       adminAllSupportTickets.filter(
-        (t) => t.status === 'open' || t.status === 'in_progress' || t.status === 'waiting_on_user'
+        (t) =>
+          matchesAllowedCountry(t.countryCode) &&
+          (t.status === 'open' || t.status === 'in_progress' || t.status === 'waiting_on_user')
       ).length,
-    [adminAllSupportTickets]
+    [adminAllSupportTickets, restrictCountries]
   );
 
   const openReportCount = useMemo(
     () =>
-      adminAllReports.filter((r) => r.status === 'open' || r.status === 'under_review').length,
-    [adminAllReports]
+      adminAllReports.filter(
+        (r) =>
+          matchesAllowedCountry(r.countryCode) &&
+          (r.status === 'open' || r.status === 'under_review')
+      ).length,
+    [adminAllReports, restrictCountries]
   );
 
   const filteredTickets = useMemo(() => {
     const q = ticketSearch.trim().toLowerCase();
     return [...adminAllSupportTickets]
       .filter((t) => {
+        if (!matchesAllowedCountry(t.countryCode)) return false;
         if (ticketStatusFilter !== 'all' && t.status !== ticketStatusFilter) return false;
         if (ticketCategoryFilter !== 'all' && t.category !== ticketCategoryFilter) return false;
         if (ticketPriorityFilter !== 'all' && t.priority !== ticketPriorityFilter) return false;
@@ -114,6 +129,7 @@ export const AdminSupportReportsTab: React.FC<AdminSupportReportsTabProps> = ({
       });
   }, [
     adminAllSupportTickets,
+    restrictCountries,
     ticketSearch,
     ticketStatusFilter,
     ticketCategoryFilter,
@@ -151,6 +167,7 @@ export const AdminSupportReportsTab: React.FC<AdminSupportReportsTabProps> = ({
     const q = reportSearch.trim().toLowerCase();
     return [...adminAllReports]
       .filter((r) => {
+        if (!matchesAllowedCountry(r.countryCode)) return false;
         if (reportStatusFilter !== 'all' && r.status !== reportStatusFilter) return false;
         if (reportTargetFilter !== 'all' && r.targetType !== reportTargetFilter) return false;
         if (q) {
@@ -164,7 +181,7 @@ export const AdminSupportReportsTab: React.FC<AdminSupportReportsTabProps> = ({
         const bSec = (b.updatedAt as { seconds?: number } | undefined)?.seconds || 0;
         return bSec - aSec;
       });
-  }, [adminAllReports, reportSearch, reportStatusFilter, reportTargetFilter]);
+  }, [adminAllReports, restrictCountries, reportSearch, reportStatusFilter, reportTargetFilter]);
 
   const handleAdminSendReply = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -174,6 +191,13 @@ export const AdminSupportReportsTab: React.FC<AdminSupportReportsTabProps> = ({
       await addSupportReply({
         ticket: activeTicket,
         message: replyDraft.trim(),
+      });
+      void logAdminAction({
+        action: 'support_reply',
+        targetType: 'ticket',
+        targetId: activeTicket.id,
+        summary: `Replied to support ticket "${activeTicket.subject.slice(0, 48)}"`,
+        countryCode: activeTicket.countryCode,
       });
       setReplyDraft('');
     } finally {
@@ -188,6 +212,13 @@ export const AdminSupportReportsTab: React.FC<AdminSupportReportsTabProps> = ({
         ticket,
         status,
         resolutionNote: resolutionDraft.trim() || undefined,
+      });
+      void logAdminAction({
+        action: 'support_reply',
+        targetType: 'ticket',
+        targetId: ticket.id,
+        summary: `Set support ticket "${ticket.subject.slice(0, 48)}" status to ${status}`,
+        countryCode: ticket.countryCode,
       });
     } finally {
       setBusyTicketId(null);
@@ -206,6 +237,13 @@ export const AdminSupportReportsTab: React.FC<AdminSupportReportsTabProps> = ({
         status,
         adminNote: (reportNoteById[report.id] || '').trim() || undefined,
         hideListingToo,
+      });
+      void logAdminAction({
+        action: 'report_decision',
+        targetType: 'report',
+        targetId: report.id,
+        summary: `Set report on "${report.targetTitle.slice(0, 48)}" to ${status}${hideListingToo ? ' (listing hidden)' : ''}`,
+        countryCode: report.countryCode,
       });
     } finally {
       setBusyReportId(null);

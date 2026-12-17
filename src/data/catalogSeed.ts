@@ -407,6 +407,62 @@ export function buildHomeCountryShowcaseListings(countryCode: string): Listing[]
       viewsCount: 244,
       isCatalogSample: true,
     },
+    {
+      id: `cat_auto_ev_scooty_${country.code}`,
+      sellerId: 'sample_seller_bike_hub',
+      sellerName: country.code === 'PK' ? 'Zainab Mobility Hub' : 'Urban Two-Wheelers',
+      sellerUsername: 'ev_scooty_hub',
+      sellerVerified: true,
+      vertical: 'auto',
+      listingMode: 'classified_ad',
+      title:
+        country.code === 'PK'
+          ? '2025 Yadea T5 Electric Scooty · Graphene Battery · Official Warranty'
+          : country.code === 'IN'
+          ? '2025 Ather 450X / Ola S1 Pro Electric Scooter · Fast Charger'
+          : country.code === 'ID'
+          ? '2025 Polytron Fox-R Electric Motor · STNK Aktif'
+          : country.code === 'BD'
+          ? '2025 Walton Takyon / Yadea Electric Scooter · 80km Range'
+          : '2025 NIU NQi GTS Electric Urban Scooter · Dual Lithium Battery',
+      description:
+        country.code === 'PK'
+          ? 'Popular Pakistan EV scooty with original charger, digital meter, reverse mode, 85–100 km per charge, and complete smart card documents. Zero petrol cost.'
+          : 'Clean electric commuter scooter with original fast charger, high-health lithium battery pack, and verified registration documents.',
+      category: 'Electric Vehicles',
+      subcategory: 'Electric Scooter & E-Moto',
+      condition: 'Like New',
+      price: scale(1150),
+      currency: curr,
+      countryCode: country.code,
+      state: s0.name,
+      city: c0.name,
+      village: v1.name,
+      lat: v1.lat,
+      lng: v1.lng,
+      imageUrls: ['/src/assets/images/listing_ebike_commuter_1796405761883.jpg'],
+      status: 'active',
+      makeModel:
+        country.code === 'PK'
+          ? 'Yadea T5'
+          : country.code === 'IN'
+          ? 'Ather 450X'
+          : country.code === 'ID'
+          ? 'Polytron Fox-R'
+          : 'NIU NQi GTS',
+      modelYear: 2025,
+      mileageKm: 1800,
+      fuelType: 'Electric',
+      aiQualitySummary: 'Popular country-matched EV scooty with verified documents.',
+      seoKeywords: [
+        'ev scooty',
+        'electric scooter',
+        country.code === 'PK' ? 'yadea' : 'niu',
+        c0.name.toLowerCase(),
+      ],
+      viewsCount: 312,
+      isCatalogSample: true,
+    },
   ];
 }
 

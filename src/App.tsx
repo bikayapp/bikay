@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { collection, doc, getDoc, getDocs, limit, query, where } from 'firebase/firestore';
-import { AlertTriangle, WifiOff } from 'lucide-react';
+import { AlertTriangle, KeyRound, ShieldCheck, Users, WifiOff } from 'lucide-react';
 import { db } from './lib/firebase';
 import { DynamicAdZone } from './components/AdBannerSlot';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -152,6 +152,10 @@ const BikayShell: React.FC = () => {
     isAdmin,
     isSuperAdmin,
     isTeamMember,
+    isImpersonating,
+    user,
+    userPublic,
+    exitImpersonation,
     isFeatureEnabled,
   } = useBikay();
   const isOnline = useOnlineStatus();
@@ -676,6 +680,62 @@ const BikayShell: React.FC = () => {
             <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
             Google Maps Demo Key quota or authorization limit reached — interactive fallback location cards & direct map links remain active.
           </span>
+        </div>
+      )}
+
+      {/* Super Admin Active Account Impersonation Bar */}
+      {isSuperAdmin && isImpersonating && user && (
+        <div
+          role="region"
+          aria-label="Super Admin Account Switch Active"
+          className="sticky top-0 z-50 border-b border-emerald-700/40 bg-[#0D4A47] px-4 py-2.5 text-white shadow-sm"
+        >
+          <div className="bk-container flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <KeyRound className="h-4 w-4 shrink-0 text-[#FF8A6F]" />
+              <p className="truncate text-xs sm:text-sm font-medium">
+                <span className="font-bold">Super Admin Logged Into Account:</span>{' '}
+                <span>{userPublic?.displayName || user.displayName || 'Member'}</span>
+                {userPublic?.username && (
+                  <span className="ml-1 font-mono-tabular text-emerald-200">
+                    @{userPublic.username}
+                  </span>
+                )}
+                <span className="ml-2 hidden sm:inline font-mono-tabular text-[11px] text-emerald-200/90">
+                  ID: {user.uid}
+                </span>
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {activeView !== 'profile' && (
+                <button
+                  type="button"
+                  onClick={() => navigateTo('profile')}
+                  className="inline-flex items-center gap-1 rounded-lg border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/20 cursor-pointer min-h-[36px]"
+                >
+                  Open Account Profile
+                </button>
+              )}
+              {activeView !== 'admin' && (
+                <button
+                  type="button"
+                  onClick={() => navigateTo('admin')}
+                  className="inline-flex items-center gap-1 rounded-lg border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/20 cursor-pointer min-h-[36px]"
+                >
+                  <Users className="h-3.5 w-3.5" />
+                  Switch Account
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => exitImpersonation()}
+                className="inline-flex items-center gap-1 rounded-lg bg-[#FF5A36] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#E54826] cursor-pointer min-h-[36px]"
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                Return to Super Admin
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

@@ -103,10 +103,13 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
 }) => {
   const {
     user,
+    realUser,
     isTeamMember,
     isSuperAdmin,
     currentAdminRecord,
+    adminRecords,
     hasTeamPermission,
+    logAdminAction,
     homeCountry,
     pendingModerationListings,
     adminAllListings,
@@ -210,10 +213,13 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
 
   const scopedAllAds = useMemo(
     () =>
-      adminAllAds.filter(
-        (a) => matchesCountryScope(a.countryCode) || a.countryCode === 'GLOBAL'
-      ),
-    [adminAllAds, countryScope, assignedCountries]
+      adminAllAds.filter((a) => {
+        if (a.countryCode === 'GLOBAL') {
+          return isSuperAdmin || assignedCountries.length === 0;
+        }
+        return matchesCountryScope(a.countryCode);
+      }),
+    [adminAllAds, countryScope, assignedCountries, isSuperAdmin]
   );
 
   const scopedPendingAds = useMemo(
@@ -242,7 +248,7 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
     const q = memberDirSearch.trim().toLowerCase();
     if (!q) return scopedUsers.slice(0, 18);
     return scopedUsers
-      .filter((u) => `${u.displayName} ${u.city || ''} ${u.countryCode} ${u.uid}`.toLowerCase().includes(q))
+      .filter((u) => `${u.displayName} ${u.username || ''} ${u.city || ''} ${u.countryCode} ${u.uid}`.toLowerCase().includes(q))
       .slice(0, 24);
   }, [scopedUsers, memberDirSearch]);
 
@@ -254,14 +260,30 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
     });
   }, [verificationRequests, kycFilter, countryScope, assignedCountries]);
 
+  const getOrderCountryCode = (order: EscrowOrder): string | undefined => {
+    const listing = adminAllListings.find((l) => l.id === order.listingId);
+    if (listing?.countryCode) return listing.countryCode;
+    const seller = adminAllUsers.find((u) => u.uid === order.sellerId);
+    if (seller?.countryCode) return seller.countryCode;
+    const buyer = adminAllUsers.find((u) => u.uid === order.buyerId);
+    return buyer?.countryCode;
+  };
+
   const scopedDisputes = useMemo(() => {
-    return adminAllOrders.filter(
-      (o) =>
+    return adminAllOrders.filter((o) => {
+      const relevant =
         o.disputeStatus === 'open' ||
         o.disputeStatus === 'under_review' ||
-        o.escrowStatus === 'held_in_escrow'
-    );
-  }, [adminAllOrders]);
+        o.escrowStatus === 'held_in_escrow';
+      if (!relevant) return false;
+      if (isSuperAdmin && assignedCountries.length === 0 && countryScope === 'ASSIGNED') {
+        return true;
+      }
+      const orderCountry = getOrderCountryCode(o);
+      if (!orderCountry) return assignedCountries.length === 0;
+      return matchesCountryScope(orderCountry);
+    });
+  }, [adminAllOrders, adminAllListings, adminAllUsers, isSuperAdmin, assignedCountries, countryScope]);
 
   const openSupportCount = useMemo(
     () =>
@@ -332,6 +354,14 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
   }
 
   const handleModerateListing = async (listing: Listing, decision: ListingStatus) => {
+    if (!hasTeamPermission('moderation') && !hasTeamPermission('catalog')) {
+      showToast('Permission required: Listing Moderation or Catalog');
+      return;
+    }
+    if (!matchesCountryScope(listing.countryCode)) {
+      showToast(`Restricted: Listing belongs to ${listing.countryCode} outside your assigned countries.`);
+      return;
+    }
     setBusyId(listing.id);
     const note =
       noteById[listing.id]?.trim() ||
@@ -356,6 +386,13 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
           linkTarget: 'activity',
         });
       }
+      void logAdminAction({
+        action: 'moderate_listing',
+        targetType: 'listing',
+        targetId: listing.id,
+        summary: `Marked listing "${listing.title.slice(0, 48)}" as ${decision}`,
+        countryCode: listing.countryCode,
+      });
       showToast(`Listing marked ${decision.replace('_', ' ')}`);
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `listings/${listing.id}`);
@@ -365,6 +402,10 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
   };
 
   const handleAiCheck = async (item: Listing) => {
+    if (!hasTeamPermission('moderation') || !matchesCountryScope(item.countryCode)) {
+      showToast('Not permitted to run AI check outside your assigned moderation scope.');
+      return;
+    }
     setAiCheckingId(item.id);
     try {
       const res = await fetch('/api/ai/verify-listing', {
@@ -405,6 +446,10 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
   };
 
   const handleBulkApprovePending = async () => {
+    if (!hasTeamPermission('moderation')) {
+      showToast('Permission required: Listing Moderation');
+      return;
+    }
     if (scopedPendingListings.length === 0) return;
     setBulkApproving(true);
     try {
@@ -428,6 +473,13 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
           })
         )
       );
+      void logAdminAction({
+        action: 'bulk_approve',
+        targetType: 'listing',
+        targetId: `${scopedPendingListings.length}_listings`,
+        summary: `Batch-approved ${scopedPendingListings.length} listing(s) in assigned scope`,
+        countryCode: assignedCountries.length === 1 ? assignedCountries[0] : undefined,
+      });
       showToast(`Approved ${scopedPendingListings.length} listing(s)`);
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, 'listings');
@@ -437,6 +489,24 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
   };
 
   const handleVerifyRequest = async (req: VerificationRequest, decision: 'approved' | 'rejected') => {
+    if (!hasTeamPermission('users_kyc')) {
+      showToast('Permission required: KYC & User Ticks');
+      return;
+    }
+    if (!matchesCountryScope(req.countryCode)) {
+      showToast(`Restricted: Member belongs to ${req.countryCode} outside your assigned countries.`);
+      return;
+    }
+    const targetAdminRec = adminRecords.find((r) => r.uid === req.userId);
+    if (!isSuperAdmin && targetAdminRec?.role === 'admin') {
+      showToast('Protected: Only Super Admin can modify another Super Admin account.');
+      return;
+    }
+    if (!isSuperAdmin && req.tickType && req.tickType.startsWith('team_')) {
+      showToast('Protected: Only Super Admin can grant official staff/team ticks.');
+      return;
+    }
+
     setBusyId(`kyc_${req.id}`);
     const isPlan = req.requestKind === 'subscription_upgrade' && Boolean(req.requestedPlanId);
     try {
@@ -476,6 +546,13 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
             : 'Please review your verification submission in Profile.',
         linkTarget: 'profile',
       });
+      void logAdminAction({
+        action: 'kyc_decision',
+        targetType: 'user',
+        targetId: req.userId,
+        summary: `${decision === 'approved' ? 'Approved' : 'Declined'} KYC/tick (${req.tickType || req.requestedPlanId || 'identity'}) for ${req.userName}`,
+        countryCode: req.countryCode,
+      });
       showToast(`KYC request ${decision}`);
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `verificationRequests/${req.id}`);
@@ -485,6 +562,19 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
   };
 
   const handleModerateAd = async (ad: Advertisement, nextStatus: AdStatus) => {
+    if (!hasTeamPermission('ads')) {
+      showToast('Permission required: Ad Review');
+      return;
+    }
+    const allowedAdCountry =
+      ad.countryCode === 'GLOBAL'
+        ? isSuperAdmin || assignedCountries.length === 0
+        : matchesCountryScope(ad.countryCode);
+    if (!allowedAdCountry) {
+      showToast(`Restricted: Ad targets ${ad.countryCode} outside your assigned countries.`);
+      return;
+    }
+
     setBusyId(`ad_${ad.id}`);
     const note = (adNoteById[ad.id] || '').trim().slice(0, 240);
     try {
@@ -510,6 +600,13 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
           linkTarget: 'activity',
         });
       }
+      void logAdminAction({
+        action: 'moderate_ad',
+        targetType: 'ad',
+        targetId: ad.id,
+        summary: `Set ad "${ad.title.slice(0, 48)}" to ${nextStatus}`,
+        countryCode: ad.countryCode,
+      });
       showToast(`Ad marked ${nextStatus.replace('_', ' ')}`);
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `advertisements/${ad.id}`);
@@ -519,6 +616,10 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
   };
 
   const handleBulkApproveScopedAds = async () => {
+    if (!hasTeamPermission('ads')) {
+      showToast('Permission required: Ad Review');
+      return;
+    }
     if (scopedPendingAds.length === 0) return;
     setBulkApprovingAds(true);
     try {
@@ -541,6 +642,12 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
           })
         )
       );
+      void logAdminAction({
+        action: 'moderate_ad',
+        targetType: 'ad',
+        targetId: `${scopedPendingAds.length}_ads`,
+        summary: `Batch-approved ${scopedPendingAds.length} ad campaign(s)`,
+      });
       showToast(`Approved ${scopedPendingAds.length} ad campaign(s)!`);
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, 'advertisements');
@@ -550,6 +657,14 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
   };
 
   const handleToggleListingBoost = async (item: Listing) => {
+    if (!hasTeamPermission('ads')) {
+      showToast('Permission required: Ad & Boost Review');
+      return;
+    }
+    if (!matchesCountryScope(item.countryCode)) {
+      showToast(`Restricted: Listing belongs to ${item.countryCode}.`);
+      return;
+    }
     setBusyId(`boost_${item.id}`);
     const currentlyBoosted = Boolean(item.boostTier && item.boostTier !== 'none');
     try {
@@ -557,6 +672,13 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
         boostTier: currentlyBoosted ? 'none' : 'featured_7d',
         boostExpiresAt: currentlyBoosted ? 0 : Date.now() + 7 * 24 * 60 * 60 * 1000,
         updatedAt: serverTimestamp(),
+      });
+      void logAdminAction({
+        action: 'boost_listing',
+        targetType: 'listing',
+        targetId: item.id,
+        summary: `${currentlyBoosted ? 'Removed boost from' : 'Boosted'} "${item.title.slice(0, 48)}"`,
+        countryCode: item.countryCode,
       });
       showToast(currentlyBoosted ? 'Boost removed' : 'Listing boosted (Featured 7d)!');
     } catch (err) {
@@ -567,6 +689,15 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
   };
 
   const handleResolveOrderDispute = async (order: EscrowOrder, nextStatus: 'released' | 'refunded') => {
+    if (!hasTeamPermission('orders_disputes')) {
+      showToast('Permission required: Escrow Disputes');
+      return;
+    }
+    const orderCountry = getOrderCountryCode(order);
+    if (orderCountry && !matchesCountryScope(orderCountry)) {
+      showToast(`Restricted: Order belongs to ${orderCountry} outside your assigned countries.`);
+      return;
+    }
     setBusyId(`ord_${order.id}`);
     const note =
       (disputeNoteById[order.id] || '').trim().slice(0, 300) ||
@@ -596,6 +727,13 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
           linkTarget: 'activity',
         }),
       ]);
+      void logAdminAction({
+        action: 'resolve_dispute',
+        targetType: 'order',
+        targetId: order.id,
+        summary: `Resolved dispute on order ${order.verificationCode} (${nextStatus})`,
+        countryCode: orderCountry,
+      });
       showToast(`Order ${order.verificationCode} finalized as ${nextStatus}`);
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `orders/${order.id}`);
@@ -605,9 +743,25 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
   };
 
   const handleDeleteListing = async (listingId: string) => {
+    if (!hasTeamPermission('catalog') && !hasTeamPermission('moderation')) {
+      showToast('Permission required: Catalog Curation or Moderation');
+      return;
+    }
+    const found = adminAllListings.find((l) => l.id === listingId);
+    if (found && !matchesCountryScope(found.countryCode)) {
+      showToast(`Restricted: Listing belongs to ${found.countryCode} outside your assigned countries.`);
+      return;
+    }
     setBusyId(`del_${listingId}`);
     try {
       await deleteDoc(doc(db, 'listings', listingId));
+      void logAdminAction({
+        action: 'delete_listing',
+        targetType: 'listing',
+        targetId: listingId,
+        summary: `Deleted listing "${found?.title?.slice(0, 48) || listingId}"`,
+        countryCode: found?.countryCode,
+      });
       showToast('Listing removed');
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `listings/${listingId}`);
@@ -618,6 +772,10 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
 
   const handleSendTeamNotice = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!hasTeamPermission('broadcast')) {
+      showToast('Permission required: Member Notices');
+      return;
+    }
     const title = noticeTitle.trim();
     const body = noticeBody.trim();
     if (!title || !body) {
@@ -625,7 +783,11 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
       return;
     }
     const targetIds =
-      noticeTarget === 'ALL_SCOPED' ? scopedUsers.map((u) => u.uid) : [noticeTarget];
+      noticeTarget === 'ALL_SCOPED'
+        ? scopedUsers.map((u) => u.uid)
+        : scopedUsers.some((u) => u.uid === noticeTarget)
+        ? [noticeTarget]
+        : [];
     if (targetIds.length === 0) {
       showToast('No members in active market scope');
       return;
@@ -643,6 +805,13 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
           })
         )
       );
+      void logAdminAction({
+        action: 'team_notice',
+        targetType: 'system',
+        targetId: noticeTarget,
+        summary: `Sent notice "${title.slice(0, 48)}" to ${Math.min(targetIds.length, 50)} member(s)`,
+        countryCode: assignedCountries.length === 1 ? assignedCountries[0] : undefined,
+      });
       setNoticeTitle('');
       setNoticeBody('');
       showToast(`Notice sent to ${Math.min(targetIds.length, 50)} member(s)`);
@@ -684,7 +853,7 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
       id: 'ads',
       label: 'Ad Review Queue',
       icon: Megaphone,
-      badge: adminAllAds.filter((a) => a.status === 'pending_review').length,
+      badge: scopedPendingAds.length,
       perm: 'ads',
     },
     {
@@ -711,6 +880,12 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
 
   const visibleTabs = tabs.filter((tb) => !tb.perm || hasTeamPermission(tb.perm));
 
+  useEffect(() => {
+    if (!visibleTabs.some((t) => t.id === activeTab)) {
+      setActiveTab(visibleTabs[0]?.id || 'triage');
+    }
+  }, [activeTab, visibleTabs]);
+
   const scopeLabel =
     assignedCountries.length > 0
       ? assignedCountries.join(', ')
@@ -732,7 +907,7 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
             <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
               Signed in as{' '}
               <span className="font-semibold text-slate-800 dark:text-slate-200">
-                {currentAdminRecord?.displayName || user?.displayName || user?.email}
+                {currentAdminRecord?.displayName || realUser?.displayName || user?.displayName || realUser?.email || user?.email}
               </span>{' '}
               · Country Scope:{' '}
               <span className="font-mono-tabular font-semibold text-slate-800 dark:text-slate-200">
@@ -964,7 +1139,7 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
         >
           <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Pending Ads</p>
           <p className="mt-1 font-mono-tabular text-2xl font-bold text-slate-900 dark:text-white">
-            {adminAllAds.filter((a) => a.status === 'pending_review').length}
+            {scopedPendingAds.length}
           </p>
         </button>
 
@@ -1145,6 +1320,18 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
                       );
                     })}
                 </div>
+
+                {!isSuperAdmin && (
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-4 space-y-1.5 text-xs text-slate-600 dark:text-slate-300">
+                    <p className="inline-flex items-center gap-1.5 font-bold text-slate-900 dark:text-white">
+                      <ShieldAlert className="h-4 w-4 bk-accent-text" />
+                      Role Boundary &amp; Misuse Safeguards Active
+                    </p>
+                    <p>
+                      You only have access to your assigned queues above ({scopeLabel}). Member wallets, reserved usernames, team roster, site design, and feature switches stay restricted to Super Admin, and every team action is recorded in the Audit Log.
+                    </p>
+                  </div>
+                )}
               </div>
             </section>
           )}
@@ -1305,7 +1492,11 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
 
           {/* TAB 3: SUPPORT TICKETS & ABUSE REPORTS */}
           {activeTab === 'support' && hasTeamPermission('support') && (
-            <AdminSupportReportsTab onSelectListing={onSelectListing} onViewProfile={onViewProfile} />
+            <AdminSupportReportsTab
+              onSelectListing={onSelectListing}
+              onViewProfile={onViewProfile}
+              restrictCountries={!isSuperAdmin && assignedCountries.length > 0 ? assignedCountries : undefined}
+            />
           )}
 
           {/* TAB 4: KYC & USER TICKS */}

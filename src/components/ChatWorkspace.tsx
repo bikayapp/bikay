@@ -36,7 +36,12 @@ import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { uploadMediaFile } from '../lib/imageUploader';
 import { formatCurrency, formatRelativeTime } from '../data/localization';
 import { useBikay } from '../context/BikayContext';
-import { BLUEPRINT_LIMITS, type ChatMessage, type Listing } from '../types/marketplace';
+import { BLUEPRINT_LIMITS, type ChatMessage, type Listing, type UserPublic } from '../types/marketplace';
+import {
+  PresenceStatusBadge,
+  ProfileAvatar,
+  evaluateLivePresence,
+} from './ProfileMediaVisuals';
 
 interface ChatWorkspaceProps {
   initialConversationId?: string | null;
@@ -104,6 +109,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     openReportModal,
     openSupportCenter,
     blockSellerLocally,
+    getPublicProfile,
+    subscribeToUserPresence,
     showToast,
     isFeatureEnabled,
   } = useBikay();
@@ -120,6 +127,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const [threadQuery, setThreadQuery] = useState('');
   const [threadStatusFilter, setThreadStatusFilter] = useState<'all' | 'active' | 'closed'>('all');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [peerPresenceById, setPeerPresenceById] = useState<Record<string, UserPublic | null>>({});
   const [draftText, setDraftText] = useState('');
   const [offerInput, setOfferInput] = useState('');
   const [showOfferBox, setShowOfferBox] = useState(false);
@@ -161,6 +169,42 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   }, [initialConversationId, conversations, selectedId]);
 
   const activeConversation = conversations.find((c) => c.id === selectedId) || null;
+  const activePeerId = activeConversation && user
+    ? user.uid === activeConversation.buyerId
+      ? activeConversation.sellerId
+      : activeConversation.buyerId
+    : null;
+
+  useEffect(() => {
+    if (!user || !activePeerId) return;
+    const unsub = subscribeToUserPresence(activePeerId, (prof) => {
+      setPeerPresenceById((prev) => ({ ...prev, [activePeerId]: prof }));
+    });
+    return () => unsub();
+  }, [user, activePeerId, subscribeToUserPresence]);
+
+  useEffect(() => {
+    if (!user || conversations.length === 0) return;
+    let cancelled = false;
+    const peerIds = Array.from(
+      new Set(
+        conversations
+          .slice(0, 12)
+          .map((c) => (user.uid === c.buyerId ? c.sellerId : c.buyerId))
+      )
+    );
+    peerIds.forEach((pid) => {
+      if (peerPresenceById[pid] !== undefined) return;
+      void getPublicProfile(pid).then((prof) => {
+        if (!cancelled) {
+          setPeerPresenceById((prev) => ({ ...prev, [pid]: prof }));
+        }
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [user, conversations, getPublicProfile, peerPresenceById]);
 
   useEffect(() => {
     setShowThreadMenu(false);
@@ -559,7 +603,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               {filteredConversations.map((c) => {
                 const active = c.id === selectedId;
                 const isBuying = user.uid === c.buyerId;
+                const peerId = isBuying ? c.sellerId : c.buyerId;
                 const peerName = isBuying ? c.sellerName : c.buyerName;
+                const peerProf = peerPresenceById[peerId] || null;
+                const peerPres = evaluateLivePresence(peerProf);
                 const threadListing = listings.find((l) => l.id === c.listingId);
                 const thumbUrl = threadListing?.imageUrls?.[0];
                 const updatedMs = getTimestampMs(c.updatedAt);
@@ -577,23 +624,52 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
                     }`}
                   >
-                    {thumbUrl ? (
-                      <img
-                        src={thumbUrl}
-                        alt={c.listingTitle}
-                        referrerPolicy="no-referrer"
-                        className="h-11 w-11 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-                      />
-                    ) : (
-                      <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-400 shrink-0">
-                        <ShoppingBag className="h-5 w-5" />
-                      </span>
-                    )}
+                    <div className="relative shrink-0">
+                      {thumbUrl ? (
+                        <img
+                          src={thumbUrl}
+                          alt={c.listingTitle}
+                          referrerPolicy="no-referrer"
+                          className="h-11 w-11 rounded-xl object-cover border border-slate-200 dark:border-slate-700"
+                        />
+                      ) : (
+                        <ProfileAvatar
+                          src={peerProf?.avatarUrl}
+                          name={peerName}
+                          styleMode={peerProf?.avatarStyle || 'static'}
+                          fitMode={peerProf?.avatarFit || 'cover'}
+                          sizeClass="h-11 w-11"
+                          roundedClass="rounded-xl"
+                        />
+                      )}
+                      {!peerPres.hiddenByPrivacy && peerProf && (
+                        <span
+                          title={peerPres.isOnlineNow ? 'Online now' : 'Offline'}
+                          className="absolute -bottom-0.5 -end-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-white dark:bg-slate-900"
+                        >
+                          {peerPres.isOnlineNow ? (
+                            <span className="relative flex h-2.5 w-2.5">
+                              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                              <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500" />
+                            </span>
+                          ) : (
+                            <span className="h-2.5 w-2.5 rounded-full bg-slate-400 dark:bg-slate-600" />
+                          )}
+                        </span>
+                      )}
+                    </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="truncate text-sm font-semibold text-slate-900 dark:text-white">
-                          {peerName}
-                        </span>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+                            {peerName}
+                          </span>
+                          {!peerPres.hiddenByPrivacy && peerPres.isOnlineNow && (
+                            <span className="shrink-0 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                              Online
+                            </span>
+                          )}
+                        </div>
                         <span className="font-mono-tabular text-[11px] font-semibold bk-primary-text shrink-0">
                           {formatCurrency(c.listingPrice, c.listingCurrency, currency)}
                         </span>
@@ -645,21 +721,28 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   >
                     <ArrowLeft className="h-4 w-4 rtl:rotate-180" />
                   </button>
-                  {activeListingObj?.imageUrls?.[0] && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenListing?.(activeListingObj)}
-                      aria-label={`Open ${activeConversation.listingTitle}`}
-                      className="hidden sm:block shrink-0 cursor-pointer rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700"
-                    >
-                      <img
-                        src={activeListingObj.imageUrls[0]}
-                        alt={activeConversation.listingTitle}
-                        referrerPolicy="no-referrer"
-                        className="h-10 w-10 object-cover"
-                      />
-                    </button>
-                  )}
+                  {(() => {
+                    const peerProf = activePeerId ? peerPresenceById[activePeerId] : null;
+                    const peerPres = evaluateLivePresence(peerProf);
+                    const peerName =
+                      user.uid === activeConversation.buyerId
+                        ? activeConversation.sellerName
+                        : activeConversation.buyerName;
+                    return (
+                      <div className="hidden sm:block shrink-0">
+                        <ProfileAvatar
+                          src={peerProf?.avatarUrl || activeListingObj?.imageUrls?.[0]}
+                          name={peerName}
+                          styleMode={peerProf?.avatarStyle || 'static'}
+                          fitMode={peerProf?.avatarFit || 'cover'}
+                          sizeClass="h-10 w-10"
+                          roundedClass="rounded-xl"
+                          showPresenceDot={!peerPres.hiddenByPrivacy && Boolean(peerProf)}
+                          isOnline={peerPres.isOnlineNow}
+                        />
+                      </div>
+                    );
+                  })()}
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 min-w-0">
                       <h2 className="truncate text-sm font-semibold text-slate-900 dark:text-white">
@@ -673,29 +756,36 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         )}
                       </span>
                     </div>
-                    <p className="truncate text-xs text-slate-500 dark:text-slate-400">
-                      With{' '}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const peerId =
-                            user.uid === activeConversation.buyerId
-                              ? activeConversation.sellerId
-                              : activeConversation.buyerId;
-                          const peerName =
-                            user.uid === activeConversation.buyerId
-                              ? activeConversation.sellerName
-                              : activeConversation.buyerName;
-                          onViewProfile?.({ userId: peerId, displayName: peerName });
-                        }}
-                        className="font-semibold bk-primary-text hover:underline cursor-pointer"
-                      >
-                        {user.uid === activeConversation.buyerId
-                          ? activeConversation.sellerName
-                          : activeConversation.buyerName}
-                      </button>
-                      {activeConversation.status === 'closed' ? ' · Closed' : ''}
-                    </p>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400">
+                      <span>
+                        With{' '}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const peerId =
+                              user.uid === activeConversation.buyerId
+                                ? activeConversation.sellerId
+                                : activeConversation.buyerId;
+                            const peerName =
+                              user.uid === activeConversation.buyerId
+                                ? activeConversation.sellerName
+                                : activeConversation.buyerName;
+                            onViewProfile?.({ userId: peerId, displayName: peerName });
+                          }}
+                          className="font-semibold bk-primary-text hover:underline cursor-pointer"
+                        >
+                          {user.uid === activeConversation.buyerId
+                            ? activeConversation.sellerName
+                            : activeConversation.buyerName}
+                        </button>
+                      </span>
+                      <PresenceStatusBadge
+                        profile={activePeerId ? peerPresenceById[activePeerId] : null}
+                        language={language}
+                        size="sm"
+                      />
+                      {activeConversation.status === 'closed' && <span>· Closed</span>}
+                    </div>
                   </div>
                 </div>
 

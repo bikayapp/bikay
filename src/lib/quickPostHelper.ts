@@ -145,25 +145,19 @@ const KEYWORD_RULES: {
     subcategory: 'Compact SUV & Crossover',
   },
   {
-    pattern: /\b(cg\s*125|cd\s*70|ybr|bike|motorcycle|scooter|vespa|kawasaki|yamaha|suzuki\s*150|125cc|70cc)\b/i,
+    pattern: /\b(ev\s*scoot|scooty|yadea|jolta|evee|vlektra|metro\s*(t9|m6|e8s)|ola\s*s1|ather\s*450|iqube|chetak|niu\s*nqi|polytron\s*fox|vinfast\s*evo|electric\s*(car|suv|scooter|bike)|byd|tesla|deepal|honri|hybrid\s*car)\b/i,
+    vertical: 'auto',
+    category: 'Electric Vehicles',
+    subcategory: 'Electric Scooter & E-Moto',
+  },
+  {
+    pattern: /\b(cg\s*125|cd\s*70|pridor|ybr|yb\s*125|gd\s*110|gs\s*150|united\s*(70|100|125)|road\s*prince|super\s*power|activa|splendor|pulsar|royal\s*enfield|vario|nmax|aerox|bike|motorcycle|scooter|vespa|kawasaki|yamaha|125cc|70cc)\b/i,
     vertical: 'auto',
     category: 'Motorcycles & Scooters',
     subcategory: '70cc–125cc Commuter Motorcycle',
   },
   {
-    pattern: /\b(ev|electric\s*(car|suv|scooter)|byd|tesla|hybrid\s*car)\b/i,
-    vertical: 'auto',
-    category: 'Electric Vehicles',
-    subcategory: 'Electric Car (EV)',
-  },
-  {
-    pattern: /\b(bicycle|mtb|e-bike|ebike|cycle)\b/i,
-    vertical: 'auto',
-    category: 'Bicycles & E-Bikes',
-    subcategory: 'Electric Commuter E-Bike',
-  },
-  {
-    pattern: /\b(tractor|harvester|thresher|massey|fiat\s*tractor)\b/i,
+    pattern: /\b(tractor|harvester|thresher|massey|millat|al-ghazi|fiat\s*(480|640|tractor))\b/i,
     vertical: 'auto',
     category: 'Tractors & Farm Machinery',
     subcategory: 'Agricultural Tractors',

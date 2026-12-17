@@ -181,16 +181,121 @@ async function tryDirectConfiguredProvider(
   return null;
 }
 
+async function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') resolve(reader.result);
+      else reject(new Error('Could not read selected file.'));
+    };
+    reader.onerror = () => reject(new Error('Failed to read selected file.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function isAnimatedWebp(file: File): Promise<boolean> {
+  if (file.type !== 'image/webp' && !/\.webp$/i.test(file.name)) return false;
+  try {
+    const headerBuf = await file.slice(0, 64).arrayBuffer();
+    const bytes = new Uint8Array(headerBuf);
+    const ascii = Array.from(bytes, (b) => String.fromCharCode(b)).join('');
+    if (ascii.includes('ANIM') || ascii.includes('ANMF')) return true;
+    // VP8X byte 16 bit 1 (0x02) indicates animation chunk
+    if (bytes.length >= 21 && ascii.slice(12, 16) === 'VP8X') {
+      return (bytes[20] & 0x02) !== 0;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+async function uploadBlobWithCascade(
+  blob: Blob,
+  ext: string,
+  mimeType: string,
+  fileName: string,
+  preEncodedDataUrl?: string
+): Promise<string> {
+  // 1. Try direct browser upload to Primary (Firebase Storage / Cloudinary Unsigned)
+  const primaryDirectUrl = await tryDirectConfiguredProvider(
+    activeServiceRouting.mediaPrimaryId,
+    blob,
+    ext,
+    mimeType,
+    'image'
+  );
+  if (primaryDirectUrl) {
+    return primaryDirectUrl;
+  }
+
+  // 2. Try Server-Presigned Direct-to-Cloud Upload (Cloudflare R2 / S3 / GCS / Signed Cloudinary)
+  const presignedUrl = await tryPresignedDirectUpload(blob, ext, mimeType, 'image');
+  if (presignedUrl) {
+    return presignedUrl;
+  }
+
+  // 3. Try Server Upload Relay (/api/uploads/image -> Primary -> Fallback -> Local ./uploads)
+  const relayCap = ext === 'gif' || ext === 'webp' ? 5 * 1024 * 1024 : 2 * 1024 * 1024;
+  if (blob.size <= relayCap) {
+    try {
+      const dataUrl = preEncodedDataUrl || (await blobToDataUrl(blob));
+      const res = await fetch('/api/uploads/image', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dataUrl, fileName }),
+      });
+      const ct = res.headers.get('content-type') || '';
+      if (res.ok && ct.includes('application/json')) {
+        const data = (await res.json()) as { url?: string };
+        if (data.url) return data.url;
+      }
+    } catch {
+      // Fall through to backup direct provider
+    }
+  }
+
+  // 4. Backup Direct Provider Cascade (Vercel-safe fallback)
+  const fallbackCandidates = [
+    activeServiceRouting.mediaFallbackId,
+    'media_cloudinary',
+    'media_firebase_storage',
+  ].filter((id, idx, arr) => Boolean(id) && arr.indexOf(id) === idx);
+
+  for (const candidate of fallbackCandidates) {
+    const backupUrl = await tryDirectConfiguredProvider(candidate, blob, ext, mimeType, 'image');
+    if (backupUrl) return backupUrl;
+  }
+
+  throw new Error(
+    'Image upload unavailable right now. Please sign in or keep animated GIF/WebP files under 5 MB.'
+  );
+}
+
 /**
  * Client-side image compression and resilient multi-provider upload utility.
- * Supports:
- * 1. Signed direct uploads (Cloudflare R2 / AWS S3 / GCS / Cloudinary) bypassing server body limits
- * 2. Zero-serverless browser uploads for Vercel (`bikay.vercel.app`) via Firebase Storage or Cloudinary Unsigned
- * 3. Server relay fallback (`/api/uploads/image`) with automatic backup provider cascade
+ * Automatically preserves animated GIF and animated WebP frames when `preserveAnimation`
+ * is enabled (default true) so avatars and animated wall covers keep full motion!
  */
-export async function compressAndUploadImage(file: File): Promise<string> {
+export async function compressAndUploadImage(
+  file: File,
+  options?: { preserveAnimation?: boolean; maxDim?: number }
+): Promise<string> {
   if (!file.type.startsWith('image/')) {
-    throw new Error('Please choose a valid image file (PNG, JPG, or WebP).');
+    throw new Error('Please choose a valid image or animated GIF/WebP file.');
+  }
+
+  const preserveAnimation = options?.preserveAnimation !== false;
+  const isGif = file.type === 'image/gif' || /\.gif$/i.test(file.name);
+  const animatedWebp = preserveAnimation ? await isAnimatedWebp(file) : false;
+
+  if (preserveAnimation && (isGif || animatedWebp)) {
+    if (file.size < 32 || file.size > 15 * 1024 * 1024) {
+      throw new Error('Animated GIF/WebP must be 15 MB or smaller (5 MB or smaller without cloud CDN).');
+    }
+    const ext = isGif ? 'gif' : 'webp';
+    const mimeType = isGif ? 'image/gif' : 'image/webp';
+    return uploadBlobWithCascade(file, ext, mimeType, file.name);
   }
 
   const bitmapUrl = URL.createObjectURL(file);
@@ -202,7 +307,7 @@ export async function compressAndUploadImage(file: File): Promise<string> {
       el.src = bitmapUrl;
     });
 
-    const maxDim = 1280;
+    const maxDim = options?.maxDim ?? 1600;
     const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
     const targetW = Math.max(1, Math.round(img.width * scale));
     const targetH = Math.max(1, Math.round(img.height * scale));
@@ -223,68 +328,71 @@ export async function compressAndUploadImage(file: File): Promise<string> {
     };
 
     const maxDataUrlLen = 2_450_000;
-    let dataUrl = encodeAtQuality(0.82);
+    let dataUrl = encodeAtQuality(0.84);
     if (dataUrl.length > maxDataUrlLen) {
-      dataUrl = encodeAtQuality(0.65);
+      dataUrl = encodeAtQuality(0.68);
     }
     if (dataUrl.length > maxDataUrlLen) {
-      dataUrl = encodeAtQuality(0.48);
+      dataUrl = encodeAtQuality(0.5);
     }
 
     const { blob, mimeType, ext } = dataUrlToBlob(dataUrl);
-
-    // 1. Try direct browser upload to Primary (e.g. Firebase Storage / Cloudinary Unsigned)
-    const primaryDirectUrl = await tryDirectConfiguredProvider(
-      activeServiceRouting.mediaPrimaryId,
-      blob,
-      ext,
-      mimeType,
-      'image'
-    );
-    if (primaryDirectUrl) {
-      return primaryDirectUrl;
-    }
-
-    // 2. Try Server-Presigned Direct-to-Cloud Upload (Cloudflare R2 / S3 / GCS / Signed Cloudinary)
-    const presignedUrl = await tryPresignedDirectUpload(blob, ext, mimeType, 'image');
-    if (presignedUrl) {
-      return presignedUrl;
-    }
-
-    // 3. Try Server Upload Relay (/api/uploads/image -> Primary -> Fallback -> Local ./uploads)
-    try {
-      const res = await fetch('/api/uploads/image', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ dataUrl, fileName: file.name }),
-      });
-      const ct = res.headers.get('content-type') || '';
-      if (res.ok && ct.includes('application/json')) {
-        const data = (await res.json()) as { url?: string };
-        if (data.url) return data.url;
-      }
-    } catch {
-      // Fall through to backup direct provider
-    }
-
-    // 4. Backup Direct Provider Cascade (Vercel-safe fallback)
-    const fallbackCandidates = [
-      activeServiceRouting.mediaFallbackId,
-      'media_cloudinary',
-      'media_firebase_storage',
-    ].filter((id, idx, arr) => Boolean(id) && arr.indexOf(id) === idx);
-
-    for (const candidate of fallbackCandidates) {
-      const backupUrl = await tryDirectConfiguredProvider(candidate, blob, ext, mimeType, 'image');
-      if (backupUrl) return backupUrl;
-    }
-
-    throw new Error(
-      'Image upload unavailable right now. Please sign in or configure Firebase Storage / Cloudinary / Cloudflare R2 in Admin → Service Providers.'
-    );
+    return uploadBlobWithCascade(blob, ext, mimeType, file.name, dataUrl);
   } finally {
     URL.revokeObjectURL(bitmapUrl);
   }
+}
+
+/**
+ * Inspects local video duration cleanly using metadata without loading full frames.
+ */
+export function getVideoDurationSeconds(file: Blob): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const video = document.createElement('video');
+    video.preload = 'metadata';
+    const timer = window.setTimeout(() => {
+      URL.revokeObjectURL(url);
+      reject(new Error('Timed out reading video length. Try a shorter MP4 or WebM clip.'));
+    }, 6000);
+
+    video.onloadedmetadata = () => {
+      window.clearTimeout(timer);
+      const duration = Number.isFinite(video.duration) ? video.duration : 0;
+      URL.revokeObjectURL(url);
+      resolve(duration);
+    };
+    video.onerror = () => {
+      window.clearTimeout(timer);
+      URL.revokeObjectURL(url);
+      reject(new Error('Could not read video metadata. Use MP4 or WebM format.'));
+    };
+    video.src = url;
+  });
+}
+
+/**
+ * Uploads a short 10–15 second profile intro/showcase video (strictly capped at maxDurationSec = 15.5s).
+ */
+export async function uploadProfileShortVideo(
+  file: File,
+  maxDurationSec = 15.5
+): Promise<{ url: string; durationSec: number; sizeBytes: number }> {
+  if (!file.type.startsWith('video/')) {
+    throw new Error('Please choose a valid MP4 or WebM short video.');
+  }
+  const durationSec = await getVideoDurationSeconds(file);
+  if (durationSec > maxDurationSec) {
+    throw new Error(
+      `Profile video is ${Math.round(durationSec)}s long. Please keep it between 1 and 15 seconds.`
+    );
+  }
+  const uploaded = await uploadMediaFile(file, 'video');
+  return {
+    url: uploaded.url,
+    durationSec: Math.round(durationSec * 10) / 10,
+    sizeBytes: uploaded.sizeBytes,
+  };
 }
 
 /**

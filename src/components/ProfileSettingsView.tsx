@@ -17,9 +17,11 @@ import {
   Eye,
   Globe,
   Heart,
+  Image as ImageIcon,
   LayoutGrid,
   LifeBuoy,
   Loader2,
+  Lock,
   LogOut,
   MapPin,
   Megaphone,
@@ -34,6 +36,7 @@ import {
   QrCode,
   RotateCcw,
   Shield,
+  ShieldAlert,
   ShieldCheck,
   ShoppingBag,
   ShoppingCart,
@@ -46,27 +49,53 @@ import {
   Truck,
   User,
   UserCheck,
+  Video,
   Wallet,
   Wifi,
 } from 'lucide-react';
 import { deleteDoc, doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { compressAndUploadImage } from '../lib/imageUploader';
-import { CURRENCIES, formatCurrency, LANGUAGES } from '../data/localization';
+import { compressAndUploadImage, uploadProfileShortVideo } from '../lib/imageUploader';
+import {
+  getCountryMarketToolkit,
+  getStoredUnitSystem,
+  setStoredUnitSystem,
+  type PreferredUnitSystem,
+} from '../data/countryMarketPresets';
+import { CURRENCIES, formatCurrency, formatCurrencyOptionLabel, LANGUAGES } from '../data/localization';
 import { useBikay, type PinnedLocationFilter } from '../context/BikayContext';
 import {
   BLUEPRINT_LIMITS,
   type Advertisement,
+  type AvatarFitMode,
+  type AvatarMotionStyle,
+  type CoverAnimationMode,
+  type CoverFocusMode,
   type CurrencyCode,
   type LanguageCode,
   type Listing,
   type ListingMode,
   type ListingStatus,
+  type ProfilePrivacySettings,
+  type SocialLinksMap,
   type SubscriptionPlan,
 } from '../types/marketplace';
 import { CascadingLocationSelector } from './CascadingLocationSelector';
+import {
+  AVATAR_MOTION_OPTIONS,
+  COVER_ANIMATION_OPTIONS,
+  PresenceStatusBadge,
+  ProfileAvatar,
+  ProfileCoverBackdrop,
+} from './ProfileMediaVisuals';
 import { PWAInstallButton } from './PWAInstallButton';
 import { RoleSwitcher } from './RoleSwitcher';
+import {
+  SOCIAL_PLATFORMS,
+  SocialMediaLinksBar,
+  SocialPlatformBrandIcon,
+  sanitizeSocialLinksMap,
+} from './SocialMediaIcons';
 import { StoreQrModal } from './StoreQrModal';
 import { ToggleSwitch } from './ToggleSwitch';
 import { renderTickIcon, VerificationTicksBadge } from './VerificationTicksBadge';
@@ -117,6 +146,8 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
   const {
     user,
     isAdmin,
+    isUsernameReservedOrTaken,
+    checkUsernameAvailabilityRemote,
     workspaceRole,
     setWorkspaceRole,
     userPublic,
@@ -145,6 +176,7 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
     reportedListingIds,
     clearReportedListings,
     blockedSellerIds,
+    unblockSellerLocally,
     clearBlockedSellers,
     hiddenAdIds,
     clearHiddenAds,
@@ -181,7 +213,26 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
   const [displayName, setDisplayName] = useState('');
   const [username, setUsername] = useState('');
   const [avatarUrl, setAvatarUrl] = useState('');
+  const [avatarStyle, setAvatarStyle] = useState<AvatarMotionStyle>('static');
+  const [avatarFit, setAvatarFit] = useState<AvatarFitMode>('cover');
+  const [coverUrl, setCoverUrl] = useState('');
+  const [coverFocus, setCoverFocus] = useState<CoverFocusMode>('auto');
+  const [coverAnimation, setCoverAnimation] = useState<CoverAnimationMode>('aurora');
+  const [profileVideoUrl, setProfileVideoUrl] = useState('');
   const [bio, setBio] = useState('');
+  const [about, setAbout] = useState('');
+  const [socialLinks, setSocialLinks] = useState<SocialLinksMap>({});
+  const [privacySettings, setPrivacySettings] = useState<ProfilePrivacySettings>({
+    showOnlineStatus: true,
+    showLocationLevel: 'full',
+    allowDirectMessages: 'everyone',
+    showSocialLinks: true,
+    showPhoneNumber: false,
+    hideFromSearch: false,
+  });
+  const [loginAlerts, setLoginAlerts] = useState(true);
+  const [twoStepEmailLock, setTwoStepEmailLock] = useState(false);
+  const [requireMeetupPin, setRequireMeetupPin] = useState(true);
   const [hasStore, setHasStore] = useState(false);
   const [storeName, setStoreName] = useState('');
   const [storeTagline, setStoreTagline] = useState('');
@@ -197,6 +248,7 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
   const [address, setAddress] = useState('');
   const [emailAlerts, setEmailAlerts] = useState(true);
   const [detectingGps, setDetectingGps] = useState(false);
+  const [unitSystem, setUnitSystem] = useState<PreferredUnitSystem>(() => getStoredUnitSystem());
 
   const [myListingFilter, setMyListingFilter] = useState<ListingStatus | 'all'>('all');
   const [myModeFilter, setMyModeFilter] = useState<'all' | ListingMode>('all');
@@ -206,7 +258,11 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
   const [docType, setDocType] = useState<'national_id' | 'passport' | 'driver_license'>('national_id');
   const [docLast4, setDocLast4] = useState('');
   const [saving, setSaving] = useState(false);
+  const [savingPrivacy, setSavingPrivacy] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [uploadingCover, setUploadingCover] = useState(false);
+  const [uploadingVideo, setUploadingVideo] = useState(false);
+  const [showHeroAboutExpanded, setShowHeroAboutExpanded] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const [requestingPlanId, setRequestingPlanId] = useState<string | null>(null);
   const [otpChallengeToken, setOtpChallengeToken] = useState<string | null>(null);
@@ -230,7 +286,23 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
       setDisplayName(userPublic.displayName || '');
       setUsername(userPublic.username || '');
       setAvatarUrl(userPublic.avatarUrl || '');
+      setAvatarStyle(userPublic.avatarStyle || 'static');
+      setAvatarFit(userPublic.avatarFit || 'cover');
+      setCoverUrl(userPublic.coverUrl || '');
+      setCoverFocus(userPublic.coverFocus || 'auto');
+      setCoverAnimation(userPublic.coverAnimation || 'aurora');
+      setProfileVideoUrl(userPublic.profileVideoUrl || '');
       setBio(userPublic.bio || '');
+      setAbout(userPublic.about || '');
+      setSocialLinks(userPublic.socialLinks || {});
+      setPrivacySettings({
+        showOnlineStatus: userPublic.privacySettings?.showOnlineStatus !== false,
+        showLocationLevel: userPublic.privacySettings?.showLocationLevel || 'full',
+        allowDirectMessages: userPublic.privacySettings?.allowDirectMessages || 'everyone',
+        showSocialLinks: userPublic.privacySettings?.showSocialLinks !== false,
+        showPhoneNumber: Boolean(userPublic.privacySettings?.showPhoneNumber),
+        hideFromSearch: Boolean(userPublic.privacySettings?.hideFromSearch),
+      });
       setHasStore(Boolean(userPublic.hasStore));
       setStoreName(userPublic.storeName || '');
       setStoreTagline(userPublic.storeTagline || '');
@@ -250,6 +322,9 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
       setPhone(userPrivate.phone || '');
       setAddress(userPrivate.address || '');
       setEmailAlerts(Boolean(userPrivate.emailAlerts));
+      setLoginAlerts(userPrivate.loginAlerts !== false);
+      setTwoStepEmailLock(Boolean(userPrivate.twoStepEmailLock));
+      setRequireMeetupPin(userPrivate.requireMeetupPin !== false);
     }
   }, [userPublic, userPrivate, homeCountry]);
 
@@ -331,12 +406,32 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
 
     setSaving(true);
     try {
+      if (cleanUsername && cleanUsername !== (userPublic?.username || '').toLowerCase() && !isSuperAdmin) {
+        const availability = await checkUsernameAvailabilityRemote(cleanUsername, user.uid);
+        if (!availability.available) {
+          showToast(
+            availability.reason || `Username @${cleanUsername} is reserved or already taken.`
+          );
+          setSaving(false);
+          return;
+        }
+      }
+      const cleanSocials = sanitizeSocialLinksMap(socialLinks);
       await updateDoc(doc(db, 'usersPublic', user.uid), {
         displayName:
           displayName.trim().slice(0, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX) || 'Bikay Member',
         username: cleanUsername,
         avatarUrl: avatarUrl.trim().slice(0, 500),
+        avatarStyle,
+        avatarFit,
+        coverUrl: coverUrl.trim().slice(0, 500),
+        coverFocus,
+        coverAnimation,
+        profileVideoUrl: profileVideoUrl.trim().slice(0, 500),
         bio: bio.trim().slice(0, BLUEPRINT_LIMITS.BIO_MAX),
+        about: about.trim().slice(0, BLUEPRINT_LIMITS.ABOUT_MAX),
+        socialLinks: cleanSocials,
+        privacySettings,
         hasStore,
         storeName: hasStore ? storeName.trim().slice(0, BLUEPRINT_LIMITS.STORE_NAME_MAX) : '',
         storeTagline: hasStore
@@ -358,14 +453,41 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
         phone: phone.trim().slice(0, BLUEPRINT_LIMITS.PHONE_MAX),
         address: address.trim().slice(0, BLUEPRINT_LIMITS.ADDRESS_MAX),
         emailAlerts,
+        loginAlerts,
+        twoStepEmailLock,
+        requireMeetupPin,
         updatedAt: serverTimestamp(),
       });
 
-      showToast('Profile, Store & preferences synced across all devices');
+      setSocialLinks(cleanSocials);
+      showToast('Profile, media, socials & preferences synced across all devices');
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `usersPublic/${user.uid}`);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSavePrivacyAndSecurity = async () => {
+    if (!user) return;
+    setSavingPrivacy(true);
+    try {
+      await updateDoc(doc(db, 'usersPublic', user.uid), {
+        privacySettings,
+        ...(privacySettings.showOnlineStatus === false ? { isOnline: false } : {}),
+        updatedAt: serverTimestamp(),
+      });
+      await updateDoc(doc(db, 'usersPrivate', user.uid), {
+        loginAlerts,
+        twoStepEmailLock,
+        requireMeetupPin,
+        updatedAt: serverTimestamp(),
+      });
+      showToast('Privacy & account security settings saved');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `usersPublic/${user.uid}`);
+    } finally {
+      setSavingPrivacy(false);
     }
   };
 
@@ -375,18 +497,72 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
     if (!file || !user) return;
     setUploadingAvatar(true);
     try {
-      const uploadedUrl = await compressAndUploadImage(file);
+      const isGif = file.type === 'image/gif' || /\.gif$/i.test(file.name);
+      const uploadedUrl = await compressAndUploadImage(file, { preserveAnimation: true, maxDim: 1024 });
       const clipped = uploadedUrl.slice(0, 500);
+      const nextStyle: AvatarMotionStyle = isGif ? 'gif' : avatarStyle;
       setAvatarUrl(clipped);
+      if (isGif) setAvatarStyle('gif');
       await updateDoc(doc(db, 'usersPublic', user.uid), {
         avatarUrl: clipped,
+        avatarStyle: nextStyle,
         updatedAt: serverTimestamp(),
       });
-      showToast('Profile photo updated across all devices');
+      showToast(isGif ? 'Animated GIF profile picture updated!' : 'Profile picture updated across all devices');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Could not upload profile photo');
+      showToast(err instanceof Error ? err.message : 'Could not upload profile picture');
     } finally {
       setUploadingAvatar(false);
+    }
+  };
+
+  const handleCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !user) return;
+    setUploadingCover(true);
+    try {
+      const isGif = file.type === 'image/gif' || /\.gif$/i.test(file.name);
+      const uploadedUrl = await compressAndUploadImage(file, { preserveAnimation: true, maxDim: 1920 });
+      const clipped = uploadedUrl.slice(0, 500);
+      const nextAnim: CoverAnimationMode = isGif
+        ? 'gif'
+        : coverAnimation === 'gif'
+        ? 'pan_zoom'
+        : coverAnimation;
+      setCoverUrl(clipped);
+      setCoverAnimation(nextAnim);
+      await updateDoc(doc(db, 'usersPublic', user.uid), {
+        coverUrl: clipped,
+        coverAnimation: nextAnim,
+        updatedAt: serverTimestamp(),
+      });
+      showToast(isGif ? 'Animated wall cover GIF updated!' : 'Wall cover picture updated across all devices');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not upload wall cover picture');
+    } finally {
+      setUploadingCover(false);
+    }
+  };
+
+  const handleProfileVideoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !user) return;
+    setUploadingVideo(true);
+    try {
+      const res = await uploadProfileShortVideo(file, 15.5);
+      const clipped = res.url.slice(0, 500);
+      setProfileVideoUrl(clipped);
+      await updateDoc(doc(db, 'usersPublic', user.uid), {
+        profileVideoUrl: clipped,
+        updatedAt: serverTimestamp(),
+      });
+      showToast(`Profile intro video (${res.durationSec}s) saved!`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not upload 10–15s profile video');
+    } finally {
+      setUploadingVideo(false);
     }
   };
 
@@ -827,126 +1003,202 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
 
   return (
     <div className="bk-container px-4 py-6 pb-24 sm:px-6 lg:px-8 space-y-6">
-      {/* Profile Identity Hero */}
-      <div className="bk-surface border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-6">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex items-center gap-4 min-w-0">
-            {activeAvatarSrc ? (
-              <img
-                src={activeAvatarSrc}
-                alt={displayName || 'User avatar'}
-                referrerPolicy="no-referrer"
-                className="h-16 w-16 rounded-2xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-              />
-            ) : (
-              <div
-                className="flex h-16 w-16 items-center justify-center rounded-2xl text-xl font-bold text-white shrink-0"
-                style={{ backgroundColor: 'var(--bk-primary)' }}
+      {/* Full-Page Profile Identity Hero with Animated Wall Cover, Avatar, Intro Video, Bio/About & Social Links */}
+      <div className="bk-surface overflow-hidden border border-slate-200 dark:border-slate-800">
+        <ProfileCoverBackdrop
+          coverUrl={coverUrl || userPublic?.coverUrl}
+          coverFocus={coverFocus}
+          coverAnimation={coverAnimation}
+          dataSaverMode={dataSaverMode}
+          heightClass="h-40 sm:h-52 lg:h-56"
+        >
+          <div className="absolute inset-x-0 top-0 flex flex-wrap items-center justify-between gap-2 p-3 sm:p-4">
+            <div className="flex items-center gap-2">
+              <RoleSwitcher compact />
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+              <button
+                type="button"
+                onClick={() => setActiveTab('profile')}
+                className="bk-control inline-flex items-center gap-1.5 bg-black/55 hover:bg-black/75 backdrop-blur-sm border border-white/20 px-3 py-1.5 text-xs font-semibold text-white cursor-pointer min-h-[38px]"
               >
-                {(displayName || 'B')[0]}
-              </div>
-            )}
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-900 dark:text-white truncate">
-                  {userPublic?.displayName || user.displayName}
-                </h1>
-                {userPublic?.username && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void navigator.clipboard?.writeText(storefrontDirectUrl);
-                      showToast(`Copied storefront link (@${userPublic.username})`);
-                    }}
-                    className="font-mono-tabular text-xs font-semibold bk-primary-text hover:underline cursor-pointer"
-                    title="Copy direct @username storefront link"
-                  >
-                    @{userPublic.username}
-                  </button>
-                )}
-                <VerificationTicksBadge
-                  grantedTicks={userPublic?.grantedTicks}
-                  legacyVerified={userPublic?.verificationStatus === 'verified'}
-                  teamRoleTitle={userPublic?.teamRoleTitle}
-                  subscriptionTier={userPublic?.subscriptionTier}
-                  showLabels
-                />
-                {userPublic?.phoneVerified && (
-                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-                    <Phone className="h-3 w-3" />
-                    Phone Verified
-                  </span>
-                )}
-              </div>
-              <p className="mt-0.5 text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-                {user.email} · {[island, activeCity.name, activeState.name, homeCountry.name].filter(Boolean).join(', ')}
-                {!isBuyerRole ? ` · ${effectivePlan.name}` : ' · Buyer Account'}
-                {isAdmin ? ' · Admin' : ''}
-              </p>
-              {!isBuyerRole && userPublic?.hasStore && userPublic.storeName && (
-                <p className="mt-1 inline-flex flex-wrap items-center gap-1.5 text-xs font-semibold bk-accent-text">
-                  <Store className="h-3.5 w-3.5" />
-                  Store: {userPublic.storeName}
-                  {userPublic.storeCodEnabled ? ' · Cash on Delivery Enabled' : ''}
-                  {typeof userPublic.avgResponseMinutes === 'number' && (
-                    <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300">
-                      · <Clock className="h-3 w-3" /> Replies in ~{userPublic.avgResponseMinutes} mins
+                <Camera className="h-3.5 w-3.5" />
+                <span>Customize Cover &amp; Media</span>
+              </button>
+              {onOpenActivity && (
+                <button
+                  type="button"
+                  onClick={() => onOpenActivity('alerts')}
+                  aria-label="Notifications and alerts"
+                  className="bk-control relative inline-flex h-[38px] w-[38px] items-center justify-center bg-black/55 hover:bg-black/75 backdrop-blur-sm border border-white/20 text-white cursor-pointer shrink-0"
+                >
+                  <Bell className="h-4 w-4" />
+                  {unreadNotificationCount > 0 && (
+                    <span
+                      className="absolute -end-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 font-mono-tabular text-[9px] font-bold text-white"
+                      style={{ backgroundColor: 'var(--bk-accent)' }}
+                    >
+                      {unreadNotificationCount > 9 ? '9+' : unreadNotificationCount}
                     </span>
                   )}
-                </p>
+                </button>
+              )}
+              {onViewProfile && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onViewProfile({
+                      userId: user.uid,
+                      displayName: userPublic?.displayName || user.displayName || 'Member',
+                      verified: userPublic?.verificationStatus === 'verified',
+                      countryCode: userPublic?.countryCode || homeCountry.code,
+                    })
+                  }
+                  className="bk-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]"
+                >
+                  <Eye className="h-3.5 w-3.5" />
+                  <span>Public View</span>
+                </button>
+              )}
+              {!isBuyerRole && (
+                <button
+                  type="button"
+                  onClick={() => setShowStoreQr(true)}
+                  className="bk-control inline-flex items-center gap-1.5 bg-black/55 hover:bg-black/75 backdrop-blur-sm border border-white/20 px-3 py-1.5 text-xs font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]"
+                >
+                  <QrCode className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Store QR</span>
+                </button>
               )}
             </div>
           </div>
+        </ProfileCoverBackdrop>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <RoleSwitcher compact />
-            {onOpenActivity && (
-              <button
-                type="button"
-                onClick={() => onOpenActivity('alerts')}
-                aria-label="Notifications and alerts"
-                className="bk-control bk-surface relative inline-flex h-10 w-10 items-center justify-center border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
-              >
-                <Bell className="h-4 w-4 bk-primary-text" />
-                {unreadNotificationCount > 0 && (
-                  <span
-                    className="absolute -end-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 font-mono-tabular text-[9px] font-bold text-white"
-                    style={{ backgroundColor: 'var(--bk-accent)' }}
-                  >
-                    {unreadNotificationCount > 9 ? '9+' : unreadNotificationCount}
-                  </span>
+        <div className="p-5 sm:p-6 space-y-5">
+          <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
+            <div className="flex flex-col sm:flex-row sm:items-start gap-4 min-w-0 flex-1">
+              <div className="-mt-14 sm:-mt-16 relative z-10 shrink-0 self-start">
+                <ProfileAvatar
+                  src={activeAvatarSrc}
+                  name={displayName || 'B'}
+                  styleMode={avatarStyle}
+                  fitMode={avatarFit}
+                  sizeClass="h-20 w-20 sm:h-24 sm:w-24"
+                  roundedClass="rounded-2xl"
+                  showPresenceDot={privacySettings.showOnlineStatus !== false}
+                  isOnline={privacySettings.showOnlineStatus !== false}
+                />
+              </div>
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-900 dark:text-white truncate">
+                    {userPublic?.displayName || user.displayName}
+                  </h1>
+                  {userPublic?.username && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(storefrontDirectUrl);
+                        showToast(`Copied storefront link (@${userPublic.username})`);
+                      }}
+                      className="font-mono-tabular text-xs font-semibold bk-primary-text hover:underline cursor-pointer"
+                      title="Copy direct @username storefront link"
+                    >
+                      @{userPublic.username}
+                    </button>
+                  )}
+                  <VerificationTicksBadge
+                    grantedTicks={userPublic?.grantedTicks}
+                    legacyVerified={userPublic?.verificationStatus === 'verified'}
+                    teamRoleTitle={userPublic?.teamRoleTitle}
+                    subscriptionTier={userPublic?.subscriptionTier}
+                    showLabels
+                  />
+                  {userPublic?.phoneVerified && (
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                      <Phone className="h-3 w-3" />
+                      Phone Verified
+                    </span>
+                  )}
+                  <PresenceStatusBadge
+                    profile={{
+                      isOnline: privacySettings.showOnlineStatus !== false,
+                      lastActiveAt: userPublic?.lastActiveAt || Date.now(),
+                      privacySettings,
+                    }}
+                    language={language}
+                    size="sm"
+                  />
+                </div>
+                <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+                  {user.email} · {[island, activeCity.name, activeState.name, homeCountry.name].filter(Boolean).join(', ')}
+                  {!isBuyerRole ? ` · ${effectivePlan.name}` : ' · Buyer Account'}
+                  {isAdmin ? ' · Admin' : ''}
+                </p>
+                {!isBuyerRole && userPublic?.hasStore && userPublic.storeName && (
+                  <p className="inline-flex flex-wrap items-center gap-1.5 text-xs font-semibold bk-accent-text">
+                    <Store className="h-3.5 w-3.5" />
+                    Store: {userPublic.storeName}
+                    {userPublic.storeCodEnabled ? ' · Cash on Delivery Enabled' : ''}
+                    {typeof userPublic.avgResponseMinutes === 'number' && (
+                      <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300">
+                        · <Clock className="h-3 w-3" /> Replies in ~{userPublic.avgResponseMinutes} mins
+                      </span>
+                    )}
+                  </p>
                 )}
-              </button>
-            )}
-            {onViewProfile && (
-              <button
-                type="button"
-                onClick={() =>
-                  onViewProfile({
-                    userId: user.uid,
-                    displayName: userPublic?.displayName || user.displayName || 'Member',
-                    verified: userPublic?.verificationStatus === 'verified',
-                    countryCode: userPublic?.countryCode || homeCountry.code,
-                  })
-                }
-                className="bk-btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[40px]"
-              >
-                <Eye className="h-3.5 w-3.5" />
-                <span>Public Profile</span>
-              </button>
-            )}
-            {!isBuyerRole && (
-              <button
-                type="button"
-                onClick={() => setShowStoreQr(true)}
-                className="bk-control inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer min-h-[40px]"
-              >
-                <QrCode className="h-3.5 w-3.5 bk-accent-text" />
-                <span>Store QR</span>
-              </button>
+
+                {(bio || userPublic?.bio) && (
+                  <p className="pt-1 text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 leading-relaxed">
+                    {bio || userPublic?.bio}
+                  </p>
+                )}
+
+                {(about || userPublic?.about) && (
+                  <div className="pt-0.5 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    <p className={showHeroAboutExpanded ? '' : 'line-clamp-2'}>
+                      {about || userPublic?.about}
+                    </p>
+                    {(about || userPublic?.about || '').length > 120 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowHeroAboutExpanded((v) => !v)}
+                        className="mt-0.5 text-[11px] font-semibold bk-primary-text hover:underline cursor-pointer"
+                      >
+                        {showHeroAboutExpanded ? 'Show less' : 'Read full about'}
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {Object.keys(socialLinks).length > 0 && (
+                  <div className="pt-2">
+                    <SocialMediaLinksBar socialLinks={socialLinks} showLabels compact />
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {(profileVideoUrl || userPublic?.profileVideoUrl) && (
+              <div className="w-full lg:w-64 shrink-0 overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-700 bg-black shadow-sm">
+                <div className="relative aspect-video w-full">
+                  <video
+                    src={profileVideoUrl || userPublic?.profileVideoUrl}
+                    controls
+                    playsInline
+                    muted
+                    loop
+                    preload="metadata"
+                    className="h-full w-full object-cover"
+                  />
+                  <span className="pointer-events-none absolute top-2 start-2 inline-flex items-center gap-1 rounded-md bg-black/65 px-2 py-0.5 text-[10px] font-semibold text-white">
+                    <Video className="h-3 w-3 bk-accent-text" />
+                    Profile Video
+                  </span>
+                </div>
+              </div>
             )}
           </div>
-        </div>
 
         {/* Role-Contextual 4-Column Account Scorecard + Completeness */}
         <div className="grid grid-cols-2 gap-4 border-t border-slate-100 dark:border-slate-800 pt-5 sm:grid-cols-4">
@@ -1046,6 +1298,7 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
             </div>
           </div>
         )}
+        </div>
       </div>
 
       {/* Desktop Sidebar Rail + Mobile Segmented Tabs + Content Grid */}
@@ -1557,6 +1810,30 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
                   className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bk-inset pl-9 pr-3 py-2 font-mono-tabular text-sm min-h-[42px]"
                 />
               </div>
+              {(() => {
+                const candidate = username.trim().toLowerCase().replace(/^_+|_+$/g, '');
+                if (!candidate) return null;
+                if (candidate.length < 3) {
+                  return (
+                    <p className="mt-1 text-[11px] text-amber-600 dark:text-amber-400">
+                      Username must be at least 3 characters.
+                    </p>
+                  );
+                }
+                const check = isUsernameReservedOrTaken(candidate, user?.uid);
+                if (check.blocked && !isSuperAdmin) {
+                  return (
+                    <p className="mt-1 text-[11px] font-semibold text-red-600 dark:text-red-400">
+                      {check.reason || 'This @handle is reserved or already taken.'}
+                    </p>
+                  );
+                }
+                return (
+                  <p className="mt-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                    @{candidate} is {isSuperAdmin && check.blocked ? 'reserved (Super Admin override allowed)' : 'available'}
+                  </p>
+                );
+              })()}
             </div>
 
             <div>
@@ -1727,68 +2004,387 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
             </div>
           )}
 
-          <div>
-            <div className="flex items-center justify-between">
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                Public Profile Bio
-              </label>
-              <span className="font-mono-tabular text-[11px] text-slate-400">
-                {bio.length}/{BLUEPRINT_LIMITS.BIO_MAX}
-              </span>
+          {/* Short Bio & Extended About */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <div className="flex items-center justify-between">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  Short Bio (Shown on Profile &amp; Store Products Page)
+                </label>
+                <span className="font-mono-tabular text-[11px] text-slate-400">
+                  {bio.length}/{BLUEPRINT_LIMITS.BIO_MAX}
+                </span>
+              </div>
+              <textarea
+                rows={3}
+                maxLength={BLUEPRINT_LIMITS.BIO_MAX}
+                value={bio}
+                onChange={(e) => setBio(e.target.value)}
+                placeholder="Quick intro: what you sell, meetup spots, COD availability..."
+                className="mt-1.5 w-full rounded-xl border border-slate-300 dark:border-slate-700 bk-inset px-3.5 py-2 text-sm"
+              />
             </div>
-            <textarea
-              rows={3}
-              maxLength={BLUEPRINT_LIMITS.BIO_MAX}
-              value={bio}
-              onChange={(e) => setBio(e.target.value)}
-              placeholder="Tell local buyers what you sell, meetup spots, or store hours..."
-              className="mt-1.5 w-full rounded-xl border border-slate-300 dark:border-slate-700 bk-inset px-3.5 py-2 text-sm"
-            />
+
+            <div>
+              <div className="flex items-center justify-between">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  About Me / Full Story (Shown on Profile &amp; Storefront)
+                </label>
+                <span className="font-mono-tabular text-[11px] text-slate-400">
+                  {about.length}/{BLUEPRINT_LIMITS.ABOUT_MAX}
+                </span>
+              </div>
+              <textarea
+                rows={3}
+                maxLength={BLUEPRINT_LIMITS.ABOUT_MAX}
+                value={about}
+                onChange={(e) => setAbout(e.target.value)}
+                placeholder="Share your experience, warranty terms, business hours, delivery coverage..."
+                className="mt-1.5 w-full rounded-xl border border-slate-300 dark:border-slate-700 bk-inset px-3.5 py-2 text-sm"
+              />
+            </div>
           </div>
 
-          <div className="space-y-2">
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-              Public Profile Photo / Store Avatar
-            </label>
-            <div className="flex flex-wrap items-center gap-3">
-              {activeAvatarSrc ? (
-                <img
+          {/* Media Studio: Animated Avatar/GIF, Animated Wall Cover & 10-15s Short Video */}
+          <div className="bk-inset rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="inline-flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
+                  <Sparkles className="h-4 w-4 bk-accent-text" />
+                  Profile Picture, Animated Wall Cover &amp; 10–15s Video Studio
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Upload static photos, animated GIFs, animated cover effects, or a 10–15 second intro video.
+                </p>
+              </div>
+            </div>
+
+            {/* 1. Profile Picture / Animated Picture */}
+            <div className="bk-surface rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+              <p className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                1. Profile Picture &amp; Animated Frame (Supports JPG, PNG, WebP &amp; Animated GIF)
+              </p>
+              <div className="flex flex-wrap items-center gap-3">
+                <ProfileAvatar
                   src={activeAvatarSrc}
-                  alt={displayName || 'Avatar preview'}
-                  referrerPolicy="no-referrer"
-                  className="h-12 w-12 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                  name={displayName || 'B'}
+                  styleMode={avatarStyle}
+                  fitMode={avatarFit}
+                  sizeClass="h-16 w-16"
+                  roundedClass="rounded-2xl"
                 />
-              ) : (
-                <div
-                  className="flex h-12 w-12 items-center justify-center rounded-xl text-sm font-bold text-white shrink-0"
-                  style={{ backgroundColor: 'var(--bk-primary)' }}
+                <label className="bk-control inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 bk-inset px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 bk-hover-primary cursor-pointer min-h-[42px]">
+                  {uploadingAvatar ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Camera className="h-3.5 w-3.5 bk-accent-text" />
+                  )}
+                  <span>{uploadingAvatar ? 'Uploading...' : 'Upload Photo / GIF'}</span>
+                  <input
+                    type="file"
+                    accept="image/*,.gif"
+                    disabled={uploadingAvatar}
+                    onChange={(e) => void handleAvatarUpload(e)}
+                    className="hidden"
+                  />
+                </label>
+                <input
+                  type="url"
+                  maxLength={500}
+                  value={avatarUrl}
+                  onChange={(e) => setAvatarUrl(e.target.value)}
+                  placeholder="Or paste photo/GIF URL (https://...)"
+                  className="bk-control min-w-[200px] flex-1 border border-slate-300 dark:border-slate-700 bk-inset px-3.5 py-2 text-sm min-h-[42px]"
+                />
+                {avatarUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setAvatarUrl('')}
+                    className="bk-control border border-rose-200 dark:border-rose-900 px-3 py-2 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer min-h-[42px]"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
+                    Avatar Animation Effect
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {AVATAR_MOTION_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setAvatarStyle(opt.id)}
+                        className={`bk-control border px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer min-h-[34px] ${
+                          avatarStyle === opt.id
+                            ? 'bk-btn-primary border-transparent'
+                            : 'bk-inset border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
+                    Auto-Adjust Picture Framing
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        { id: 'cover', label: 'Auto Fill' },
+                        { id: 'contain', label: 'Fit Full Picture' },
+                        { id: 'top', label: 'Focus Face / Top' },
+                        { id: 'center', label: 'Center Crop' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setAvatarFit(opt.id)}
+                        className={`bk-control border px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer min-h-[34px] ${
+                          avatarFit === opt.id
+                            ? 'bk-btn-accent border-transparent'
+                            : 'bk-inset border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* 2. Background Wall Cover (Static, Animated GIF, or Animated Motion Wall) */}
+            <div className="bk-surface rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                  2. Background Wall Cover (Auto-Adjustable Picture or Animated Wall)
+                </p>
+                {coverUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setCoverUrl('')}
+                    className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                  >
+                    Remove Cover Image
+                  </button>
+                )}
+              </div>
+
+              <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700">
+                <ProfileCoverBackdrop
+                  coverUrl={coverUrl}
+                  coverFocus={coverFocus}
+                  coverAnimation={coverAnimation}
+                  dataSaverMode={dataSaverMode}
+                  heightClass="h-28 sm:h-36"
                 >
-                  {(displayName || 'B')[0]}
+                  <div className="absolute bottom-2.5 start-3 text-xs font-semibold text-white/95">
+                    Live Wall Preview ({coverFocus.toUpperCase()} · {coverAnimation.replace('_', ' ')})
+                  </div>
+                </ProfileCoverBackdrop>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <label className="bk-control inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 bk-inset px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 bk-hover-primary cursor-pointer min-h-[42px]">
+                  {uploadingCover ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <ImageIcon className="h-3.5 w-3.5 bk-primary-text" />
+                  )}
+                  <span>{uploadingCover ? 'Uploading...' : 'Upload Wall Photo / GIF'}</span>
+                  <input
+                    type="file"
+                    accept="image/*,.gif"
+                    disabled={uploadingCover}
+                    onChange={(e) => void handleCoverUpload(e)}
+                    className="hidden"
+                  />
+                </label>
+                <input
+                  type="url"
+                  maxLength={500}
+                  value={coverUrl}
+                  onChange={(e) => setCoverUrl(e.target.value)}
+                  placeholder="Or paste cover / GIF URL (https://...)"
+                  className="bk-control min-w-[200px] flex-1 border border-slate-300 dark:border-slate-700 bk-inset px-3.5 py-2 text-sm min-h-[42px]"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
+                    Wall Animation Style
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {COVER_ANIMATION_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setCoverAnimation(opt.id)}
+                        className={`bk-control border px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer min-h-[34px] ${
+                          coverAnimation === opt.id
+                            ? 'bk-btn-primary border-transparent'
+                            : 'bk-inset border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
+                    Auto-Adjustable Wall Alignment
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        { id: 'auto', label: 'Auto Smart Fit' },
+                        { id: 'center', label: 'Center' },
+                        { id: 'top', label: 'Top Align' },
+                        { id: 'bottom', label: 'Bottom Align' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setCoverFocus(opt.id)}
+                        className={`bk-control border px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer min-h-[34px] ${
+                          coverFocus === opt.id
+                            ? 'bk-btn-accent border-transparent'
+                            : 'bk-inset border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* 3. Short 10-15 Second Profile Video */}
+            <div className="bk-surface rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                    3. Short 10–15 Second Profile Intro Video
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Welcome buyers or showcase your shop in a quick 10–15s MP4/WebM clip on your Profile &amp; Storefront.
+                  </p>
+                </div>
+                {profileVideoUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setProfileVideoUrl('')}
+                    className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                  >
+                    Remove Video
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="bk-control inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 bk-inset px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 bk-hover-primary cursor-pointer min-h-[42px]">
+                  {uploadingVideo ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Video className="h-3.5 w-3.5 bk-accent-text" />
+                  )}
+                  <span>{uploadingVideo ? 'Uploading Video...' : 'Upload 10–15s Video'}</span>
+                  <input
+                    type="file"
+                    accept="video/mp4,video/webm"
+                    disabled={uploadingVideo}
+                    onChange={(e) => void handleProfileVideoUpload(e)}
+                    className="hidden"
+                  />
+                </label>
+                <input
+                  type="url"
+                  maxLength={500}
+                  value={profileVideoUrl}
+                  onChange={(e) => setProfileVideoUrl(e.target.value)}
+                  placeholder="Or paste MP4/WebM short clip URL (https://...)"
+                  className="bk-control min-w-[200px] flex-1 border border-slate-300 dark:border-slate-700 bk-inset px-3.5 py-2 text-sm min-h-[42px]"
+                />
+              </div>
+
+              {profileVideoUrl && (
+                <div className="max-w-sm overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700 bg-black">
+                  <video
+                    src={profileVideoUrl}
+                    controls
+                    playsInline
+                    muted
+                    loop
+                    preload="metadata"
+                    className="aspect-video w-full object-cover"
+                  />
                 </div>
               )}
-              <label className="bk-control inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 bk-inset px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 bk-hover-primary cursor-pointer min-h-[40px]">
-                {uploadingAvatar ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Camera className="h-3.5 w-3.5 bk-accent-text" />
-                )}
-                <span>{uploadingAvatar ? 'Uploading...' : 'Upload Photo'}</span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  disabled={uploadingAvatar}
-                  onChange={(e) => void handleAvatarUpload(e)}
-                  className="hidden"
-                />
-              </label>
-              <input
-                type="url"
-                maxLength={500}
-                value={avatarUrl}
-                onChange={(e) => setAvatarUrl(e.target.value)}
-                placeholder="Or paste photo URL (https://...)"
-                className="bk-control min-w-[200px] flex-1 border border-slate-300 dark:border-slate-700 bk-inset px-3.5 py-2 text-sm min-h-[40px]"
-              />
+            </div>
+          </div>
+
+          {/* Connected Social Media Accounts Manager */}
+          <div className="bk-inset rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="inline-flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
+                  <Globe className="h-4 w-4 bk-primary-text" />
+                  Social Media Accounts &amp; Direct Contact Icons
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Enter your @username, WhatsApp number, or full link — icons appear on your Profile and Seller Storefront.
+                </p>
+              </div>
+              {Object.keys(sanitizeSocialLinksMap(socialLinks)).length > 0 && (
+                <div className="shrink-0">
+                  <SocialMediaLinksBar socialLinks={socialLinks} compact />
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {SOCIAL_PLATFORMS.map((plat) => (
+                <div
+                  key={plat.id}
+                  className="bk-surface rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-1.5"
+                >
+                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-100">
+                    <span
+                      className={`inline-flex h-7 w-7 items-center justify-center rounded-lg border ${plat.bgClass}`}
+                    >
+                      <SocialPlatformBrandIcon platform={plat.id} className="h-4 w-4" />
+                    </span>
+                    <span>{plat.label}</span>
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={180}
+                    value={socialLinks[plat.id] || ''}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setSocialLinks((prev) => {
+                        const next = { ...prev };
+                        if (val.trim()) next[plat.id] = val;
+                        else delete next[plat.id];
+                        return next;
+                      });
+                    }}
+                    placeholder={plat.placeholder}
+                    className="bk-inset w-full rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs min-h-[38px]"
+                  />
+                </div>
+              ))}
             </div>
           </div>
 
@@ -2310,13 +2906,54 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
       {/* TAB 3: PREFERENCES, LOCALIZATION, RADIUS SLIDER & ALERT SWITCHES */}
       {activeTab === 'preferences' && (
         <div className="bk-surface border border-slate-200 dark:border-slate-800 p-6 space-y-6">
-          <div>
-            <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
-              Display, Currency, Radius &amp; Notification Preferences
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              All changes sync automatically with your Bikay profile across desktop, iPad, and mobile.
-            </p>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+                Display, Country Units, Currency &amp; Notification Preferences
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                All changes sync automatically with your Bikay profile across desktop, iPad, and mobile.
+              </p>
+            </div>
+            {(() => {
+              const cc = userPublic?.countryCode || homeCountry.code;
+              const toolkit = getCountryMarketToolkit(cc);
+              const recLang = toolkit.recommendedLanguages[0] || 'en';
+              const recCurr = toolkit.defaultCurrency;
+              const isMatched = language === recLang && currency === recCurr;
+              return (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await setLanguage(recLang);
+                    if (currencyEnabled) {
+                      await setCurrency(recCurr);
+                    }
+                    const nextUnits: PreferredUnitSystem =
+                      cc === 'PK' || cc === 'IN' || cc === 'BD'
+                        ? 'south_asia'
+                        : toolkit.distanceUnit === 'mi'
+                        ? 'imperial'
+                        : 'metric';
+                    setStoredUnitSystem(nextUnits);
+                    setUnitSystem(nextUnits);
+                    showToast(
+                      `Matched ${homeCountry.name}: ${recLang.toUpperCase()} · ${recCurr}`
+                    );
+                  }}
+                  className={`bk-control inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold cursor-pointer min-h-[40px] whitespace-nowrap shrink-0 ${
+                    isMatched
+                      ? 'border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300'
+                      : 'bk-btn-primary'
+                  }`}
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  {isMatched
+                    ? `Synced to ${homeCountry.name}`
+                    : `1-Tap Match ${homeCountry.name} (${recCurr})`}
+                </button>
+              );
+            })()}
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -2350,7 +2987,7 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
                 >
                   {CURRENCIES.map((c) => (
                     <option key={c} value={c}>
-                      {c}
+                      {formatCurrencyOptionLabel(c)}
                     </option>
                   ))}
                 </select>
@@ -2380,6 +3017,107 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
               className="mt-2.5 h-1.5 w-full cursor-pointer"
             />
           </div>
+
+          {/* Local Distance & Land Measurement Units */}
+          <div className="bk-inset rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-slate-800 dark:text-slate-100">
+                Local Plot &amp; Distance Units
+              </span>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                Applies across listings &amp; converters
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {(
+                [
+                  { id: 'auto', label: `Auto (${homeCountry.code})` },
+                  { id: 'south_asia', label: 'Marla / Kanal · km' },
+                  { id: 'metric', label: 'm² · km' },
+                  { id: 'imperial', label: 'sq.ft / Acres · mi' },
+                ] as const
+              ).map((opt) => {
+                const active = unitSystem === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setStoredUnitSystem(opt.id);
+                      setUnitSystem(opt.id);
+                      showToast(`Unit display set to ${opt.label}`);
+                    }}
+                    className={`bk-control border px-3 py-2 text-xs font-semibold cursor-pointer min-h-[38px] ${
+                      active
+                        ? 'bk-btn-primary border-transparent'
+                        : 'bk-surface border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Live Country Features, Payments & Couriers Summary */}
+          {(() => {
+            const activeCountry = userPublic?.countryCode || homeCountry.code;
+            const toolkit = getCountryMarketToolkit(activeCountry);
+            const activeSummary = [
+              { label: 'Classified Ads', on: isFeatureEnabled('classified_ads_posting') },
+              { label: 'COD Stores', on: isFeatureEnabled('storefront_cod') },
+              { label: 'User Wallet', on: isFeatureEnabled('wallet_payments') },
+              { label: 'Escrow Pay', on: isFeatureEnabled('escrow_payments') },
+              { label: 'Motors Hub', on: isFeatureEnabled('auto_vehicles_hub') },
+              { label: 'Property Hub', on: isFeatureEnabled('real_estate_hub') },
+              { label: 'Maps & GPS', on: isFeatureEnabled('google_maps_view') },
+              { label: 'AI Search', on: isFeatureEnabled('ai_search_verify') },
+            ];
+            return (
+              <div className="bk-inset rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-slate-900 dark:text-white">
+                    What&apos;s Active in {homeCountry.name} ({activeCountry})
+                  </p>
+                  <span className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                    {activeSummary.filter((s) => s.on).length}/{activeSummary.length} core tools ON
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {activeSummary.map((item) => (
+                    <div
+                      key={item.label}
+                      className="bk-surface flex items-center justify-between rounded-lg border border-slate-200 dark:border-slate-800 px-2.5 py-2 text-[11px]"
+                    >
+                      <span className="font-medium text-slate-700 dark:text-slate-200 truncate">
+                        {item.label}
+                      </span>
+                      <span
+                        className={`font-bold shrink-0 ${
+                          item.on
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-amber-600 dark:text-amber-400'
+                        }`}
+                      >
+                        {item.on ? 'ON' : 'OFF'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Local payment channels:{' '}
+                  <strong className="text-slate-700 dark:text-slate-200">
+                    {toolkit.paymentRails.map((r) => r.label).join(' · ')}
+                  </strong>
+                  {' '}· Couriers:{' '}
+                  <strong className="text-slate-700 dark:text-slate-200">
+                    {toolkit.courierPartners.join(', ')}
+                  </strong>
+                </p>
+              </div>
+            );
+          })()}
 
           <div className="space-y-3">
             {darkModeEnabled && (
@@ -2901,104 +3639,278 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
         </div>
       )}
 
-      {/* TAB 5: PRIVACY, SECURITY & ACCOUNT DATA */}
+      {/* TAB 5: PRIVACY, SECURITY, SAFETY & ACCOUNT DATA */}
       {activeTab === 'privacy' && (
-        <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-          <div className="bk-surface border border-slate-200 dark:border-slate-800 p-6 space-y-4">
-            <h2 className="inline-flex items-center gap-2 font-display text-lg font-semibold text-slate-900 dark:text-white">
-              <Shield className="h-5 w-5 bk-primary-text" />
-              Account &amp; Region Privacy
-            </h2>
-            <div className="space-y-2.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-              <p>
-                <strong>PII Isolation:</strong> Your email ({user.email}), phone number, and street address are stored in an owner-only private collection and never exposed on public listings.
-              </p>
-              <p>
-                <strong>Local Country Marketplace:</strong> Your account connects directly with verified local buyers and sellers across every province, city, and village in{' '}
-                <strong>{homeCountry.name} ({homeCountry.code})</strong>.
-              </p>
-              <p>
-                <strong>Offline Persistence:</strong> Saved items, conversations, and cached local listings remain accessible automatically during weak connectivity.
-              </p>
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            {/* Visibility & Chat Privacy Controls */}
+            <div className="bk-surface border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="inline-flex items-center gap-2 font-display text-lg font-semibold text-slate-900 dark:text-white">
+                  <Shield className="h-5 w-5 bk-primary-text" />
+                  Profile Visibility &amp; Chat Privacy
+                </h2>
+                <span className="font-mono-tabular text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                  Synced
+                </span>
+              </div>
+
+              <div className="space-y-3">
+                <ToggleSwitch
+                  checked={privacySettings.showOnlineStatus !== false}
+                  onChange={() =>
+                    setPrivacySettings((p) => ({ ...p, showOnlineStatus: !(p.showOnlineStatus !== false) }))
+                  }
+                  label="Show Live Online & Last Seen Status in Chat"
+                  description="Let buyers and sellers see when you are active or when you were last online."
+                  icon={<Wifi className="h-4 w-4 text-emerald-500" />}
+                />
+
+                <ToggleSwitch
+                  checked={privacySettings.showSocialLinks !== false}
+                  onChange={() =>
+                    setPrivacySettings((p) => ({ ...p, showSocialLinks: !(p.showSocialLinks !== false) }))
+                  }
+                  label="Display Social Media Accounts on Storefront"
+                  description="Show your connected social icons on your Public Profile & Seller Store."
+                  icon={<Globe className="h-4 w-4 bk-primary-text" />}
+                />
+
+                <ToggleSwitch
+                  checked={Boolean(privacySettings.hideFromSearch)}
+                  onChange={() =>
+                    setPrivacySettings((p) => ({ ...p, hideFromSearch: !p.hideFromSearch }))
+                  }
+                  label="Hide Profile from Public Directory Suggestions"
+                  description="Only people with your direct link or active chat can view your profile card."
+                  icon={<Eye className="h-4 w-4 text-slate-500" />}
+                />
+
+                <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
+                      Public Location Precision
+                    </label>
+                    <select
+                      value={privacySettings.showLocationLevel || 'full'}
+                      onChange={(e) =>
+                        setPrivacySettings((p) => ({
+                          ...p,
+                          showLocationLevel: e.target.value as ProfilePrivacySettings['showLocationLevel'],
+                        }))
+                      }
+                      className="bk-inset w-full rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs min-h-[42px]"
+                    >
+                      <option value="full">Full Local Area (Village / City / State)</option>
+                      <option value="city_only">City &amp; Country Only</option>
+                      <option value="country_only">Country Only (Max Privacy)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
+                      Who Can Start New Chats
+                    </label>
+                    <select
+                      value={privacySettings.allowDirectMessages || 'everyone'}
+                      onChange={(e) =>
+                        setPrivacySettings((p) => ({
+                          ...p,
+                          allowDirectMessages: e.target.value as ProfilePrivacySettings['allowDirectMessages'],
+                        }))
+                      }
+                      className="bk-inset w-full rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs min-h-[42px]"
+                    >
+                      <option value="everyone">Everyone on Bikay</option>
+                      <option value="verified_only">Email-Verified Members Only</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={savingPrivacy}
+                onClick={() => void handleSavePrivacyAndSecurity()}
+                className="bk-btn-primary inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold cursor-pointer disabled:opacity-60 min-h-[42px]"
+              >
+                {savingPrivacy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>Save Privacy &amp; Visibility</span>
+              </button>
+            </div>
+
+            {/* Security & Account Safety Locks */}
+            <div className="bk-surface border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="inline-flex items-center gap-2 font-display text-lg font-semibold text-slate-900 dark:text-white">
+                  <Lock className="h-5 w-5 bk-accent-text" />
+                  Account Security &amp; Safety Locks
+                </h2>
+                <span className="font-mono-tabular text-xs font-semibold bk-primary-text">
+                  {user.emailVerified ? 'Verified Email' : 'Verify Needed'}
+                </span>
+              </div>
+
+              <div className="space-y-3">
+                <ToggleSwitch
+                  checked={loginAlerts}
+                  onChange={() => setLoginAlerts((v) => !v)}
+                  label="Sign-In & New Device Security Alerts"
+                  description="Receive immediate notice when your account is accessed on a new device."
+                  icon={<Bell className="h-4 w-4 bk-accent-text" />}
+                />
+
+                <ToggleSwitch
+                  checked={twoStepEmailLock}
+                  onChange={() => setTwoStepEmailLock((v) => !v)}
+                  label="Two-Step Account Protection Lock"
+                  description="Require verified email confirmation before high-value wallet or storefront updates."
+                  icon={<ShieldCheck className="h-4 w-4 text-emerald-500" />}
+                />
+
+                <ToggleSwitch
+                  checked={requireMeetupPin}
+                  onChange={() => setRequireMeetupPin((v) => !v)}
+                  label="Require 6-Digit Escrow / COD Handover Code"
+                  description="Protect every pickup or delivery until you confirm the buyer's handover PIN."
+                  icon={<ShieldAlert className="h-4 w-4 text-amber-500" />}
+                />
+
+                <div className="bk-inset rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 text-xs space-y-1 text-slate-600 dark:text-slate-300">
+                  <p>
+                    <strong>PII Isolation Active:</strong> Your email ({user.email}), phone number, and street address remain strictly private on owner-only records.
+                  </p>
+                  <p>
+                    <strong>Signed-In Region Lock:</strong> Protected under {homeCountry.name} ({homeCountry.code}) marketplace rules.
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={savingPrivacy}
+                onClick={() => void handleSavePrivacyAndSecurity()}
+                className="bk-btn-accent inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold cursor-pointer disabled:opacity-60 min-h-[42px]"
+              >
+                {savingPrivacy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>Save Security Locks</span>
+              </button>
             </div>
           </div>
 
-          <div className="bk-surface border border-slate-200 dark:border-slate-800 p-6 space-y-3">
-            <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
-              Account Data & Session Tools
-            </h2>
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            {/* Blocked Sellers Manager */}
+            <div className="bk-surface border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="inline-flex items-center gap-2 font-display text-base font-semibold text-slate-900 dark:text-white">
+                  <ShieldAlert className="h-4 w-4 text-rose-500" />
+                  Blocked Sellers &amp; Muted Accounts ({blockedSellerIds.length})
+                </h3>
+                {blockedSellerIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={clearBlockedSellers}
+                    className="text-xs font-semibold bk-primary-text hover:underline cursor-pointer"
+                  >
+                    Unblock All
+                  </button>
+                )}
+              </div>
+              {blockedSellerIds.length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  You have not blocked any sellers or stores. Blocked users cannot clutter your local marketplace feed.
+                </p>
+              ) : (
+                <div className="space-y-2 max-h-56 overflow-y-auto">
+                  {blockedSellerIds.map((sid) => (
+                    <div
+                      key={sid}
+                      className="bk-inset flex items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 px-3.5 py-2.5"
+                    >
+                      <span className="truncate font-mono-tabular text-xs font-medium text-slate-700 dark:text-slate-200">
+                        Member {sid.slice(0, 16)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => unblockSellerLocally(sid)}
+                        className="bk-control border border-slate-300 dark:border-slate-700 bk-surface px-3 py-1 text-xs font-semibold bk-primary-text hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        Unblock
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
 
-            {supportEnabled && (
+            {/* Session, Export & Safety Tools */}
+            <div className="bk-surface border border-slate-200 dark:border-slate-800 p-6 space-y-3">
+              <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                Account Data, Restores &amp; Session Controls
+              </h3>
+
+              {supportEnabled && (
+                <button
+                  type="button"
+                  onClick={() => openSupportCenter({ initialTab: 'solutions', pageContext: 'profile' })}
+                  className="bk-primary-soft bk-control flex w-full items-center justify-between border px-4 py-3 text-xs font-semibold hover:opacity-90 cursor-pointer min-h-[44px]"
+                >
+                  <span>
+                    Help, Safety &amp; Support Center (
+                    {mySupportTickets.filter((tk) => tk.status !== 'closed' && tk.status !== 'resolved').length}{' '}
+                    active)
+                  </span>
+                  <LifeBuoy className="h-4 w-4 bk-accent-text" />
+                </button>
+              )}
+
               <button
                 type="button"
-                onClick={() => openSupportCenter({ initialTab: 'solutions', pageContext: 'profile' })}
-                className="bk-primary-soft bk-control flex w-full items-center justify-between border px-4 py-3 text-xs font-semibold hover:opacity-90 cursor-pointer min-h-[44px]"
+                onClick={handleDownloadAccountExport}
+                className="flex w-full items-center justify-between rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-3 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer min-h-[44px]"
               >
-                <span>
-                  Help, Bug Reports &amp; Support Center (
-                  {mySupportTickets.filter((tk) => tk.status !== 'closed' && tk.status !== 'resolved').length}{' '}
-                  active)
-                </span>
-                <LifeBuoy className="h-4 w-4 bk-accent-text" />
+                <span>Download My Account Data (JSON Export)</span>
+                <Download className="h-4 w-4 bk-primary-text" />
               </button>
-            )}
 
-            <button
-              type="button"
-              onClick={handleDownloadAccountExport}
-              className="flex w-full items-center justify-between rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-3 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer min-h-[44px]"
-            >
-              <span>Download My Account Data (JSON Export)</span>
-              <Download className="h-4 w-4 bk-primary-text" />
-            </button>
+              <button
+                type="button"
+                onClick={handleClearPinnedLocalCache}
+                className="flex w-full items-center justify-between rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-3 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer min-h-[44px]"
+              >
+                <span>Clear Local Pinned Cache</span>
+                <PinOff className="h-4 w-4 text-slate-500" />
+              </button>
 
-            <button
-              type="button"
-              onClick={handleClearPinnedLocalCache}
-              className="flex w-full items-center justify-between rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-3 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
-            >
-              <span>Clear Local Pinned Cache</span>
-              <PinOff className="h-4 w-4 text-slate-500" />
-            </button>
+              <button
+                type="button"
+                disabled={reportedListingIds.length === 0}
+                onClick={clearReportedListings}
+                className="flex w-full items-center justify-between rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-3 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 cursor-pointer min-h-[44px]"
+              >
+                <span>Restore Hidden / Reported Ads ({reportedListingIds.length})</span>
+                <RotateCcw className="h-4 w-4 text-slate-500" />
+              </button>
 
-            <button
-              type="button"
-              disabled={reportedListingIds.length === 0}
-              onClick={clearReportedListings}
-              className="flex w-full items-center justify-between rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-3 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
-            >
-              <span>Restore Hidden / Reported Ads ({reportedListingIds.length})</span>
-              <RotateCcw className="h-4 w-4 text-slate-500" />
-            </button>
+              <button
+                type="button"
+                disabled={hiddenAdIds.length === 0}
+                onClick={clearHiddenAds}
+                className="flex w-full items-center justify-between rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-3 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 cursor-pointer min-h-[44px]"
+              >
+                <span>Restore Hidden Sponsored Ads ({hiddenAdIds.length})</span>
+                <RotateCcw className="h-4 w-4 text-slate-500" />
+              </button>
 
-            <button
-              type="button"
-              disabled={blockedSellerIds.length === 0}
-              onClick={clearBlockedSellers}
-              className="flex w-full items-center justify-between rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-3 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
-            >
-              <span>Unmute Hidden Sellers / Stores ({blockedSellerIds.length})</span>
-              <RotateCcw className="h-4 w-4 text-slate-500" />
-            </button>
-
-            <button
-              type="button"
-              disabled={hiddenAdIds.length === 0}
-              onClick={clearHiddenAds}
-              className="flex w-full items-center justify-between rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-3 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
-            >
-              <span>Restore Hidden Sponsored Ads ({hiddenAdIds.length})</span>
-              <RotateCcw className="h-4 w-4 text-slate-500" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void signOutUser()}
-              className="flex w-full items-center justify-between rounded-xl border border-red-300 dark:border-red-800 px-4 py-3 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
-            >
-              <span>Sign Out of Bikay</span>
-              <LogOut className="h-4 w-4" />
-            </button>
+              <button
+                type="button"
+                onClick={() => void signOutUser()}
+                className="flex w-full items-center justify-between rounded-xl border border-red-300 dark:border-red-800 px-4 py-3 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer min-h-[44px]"
+              >
+                <span>Sign Out of Bikay</span>
+                <LogOut className="h-4 w-4" />
+              </button>
+            </div>
           </div>
         </div>
       )}

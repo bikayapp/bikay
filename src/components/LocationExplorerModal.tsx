@@ -11,9 +11,15 @@ import {
   X,
 } from 'lucide-react';
 import {
+  ALL_WORLD_COUNTRIES,
+  getCountriesByRegionGroup,
+  getCountryGeoStats,
+  getCountryIslands,
   getWorldCountry,
+  isIslandNationCode,
   searchGlobalLocationHierarchy,
   type LocationQuickMatch,
+  type WorldRegionGroup,
 } from '../data/worldLocations';
 import { CascadingLocationSelector } from './CascadingLocationSelector';
 
@@ -105,6 +111,7 @@ export const LocationExplorerModal: React.FC<LocationExplorerModalProps> = ({
   extraDynamicVillages,
 }) => {
   const [quickQuery, setQuickQuery] = useState('');
+  const [regionFilter, setRegionFilter] = useState<'ALL' | WorldRegionGroup | 'ISLANDS'>('ALL');
   const [recentLocations, setRecentLocations] = useState<RecentLocationEntry[]>(() =>
     loadRecentLocations()
   );
@@ -122,6 +129,16 @@ export const LocationExplorerModal: React.FC<LocationExplorerModalProps> = ({
   if (!open) return null;
 
   const country = getWorldCountry(countryCode);
+  const geoStats = getCountryGeoStats(countryCode);
+  const countryIslands = getCountryIslands(countryCode).slice(0, 12);
+  const regionCountries =
+    regionFilter === 'ISLANDS'
+      ? ALL_WORLD_COUNTRIES.filter((c) => isIslandNationCode(c.code))
+      : regionFilter === 'ALL'
+      ? ['PK', 'IN', 'AE', 'SA', 'BD', 'US', 'GB', 'DE', 'TR', 'AU', 'CA', 'FR', 'SG', 'MY', 'ID', 'JP', 'KR', 'BR', 'NG', 'EG']
+          .filter((code) => ALL_WORLD_COUNTRIES.some((c) => c.code === code))
+          .map((code) => getWorldCountry(code))
+      : getCountriesByRegionGroup(regionFilter);
   const popularCities = country.states
     .flatMap((st) =>
       st.cities.map((c) => ({
@@ -278,8 +295,74 @@ export const LocationExplorerModal: React.FC<LocationExplorerModalProps> = ({
             )}
           </div>
 
-          {/* Active Country Chip + Use Current Location */}
+          {/* World Region Filter + Quick Switch Country + Active Country Chip */}
           <div className="space-y-2.5">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+              {(
+                [
+                  { id: 'ALL', label: `Featured (${ALL_WORLD_COUNTRIES.length})` },
+                  { id: 'South Asia', label: 'South Asia' },
+                  { id: 'Middle East', label: 'Middle East' },
+                  { id: 'Asia-Pacific', label: 'Asia-Pacific' },
+                  { id: 'Europe', label: 'Europe' },
+                  { id: 'Americas', label: 'Americas' },
+                  { id: 'Africa', label: 'Africa' },
+                  { id: 'ISLANDS', label: 'Island Nations' },
+                ] as const
+              ).map((reg) => {
+                const active = regionFilter === reg.id;
+                return (
+                  <button
+                    key={reg.id}
+                    type="button"
+                    onClick={() => setRegionFilter(reg.id)}
+                    className={`bk-control px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[30px] ${
+                      active
+                        ? 'bk-active-primary'
+                        : 'bk-inset border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {reg.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+              {regionCountries.map((cObj) => {
+                const active = cObj.code === country.code;
+                return (
+                  <button
+                    key={cObj.code}
+                    type="button"
+                    onClick={() => {
+                      if (cObj.code !== countryCode) {
+                        onChangeCountry(cObj.code);
+                        onChangeState('ALL');
+                        onChangeCity('ALL');
+                        onChangeVillage('ALL');
+                        onChangeIsland('ALL');
+                        onSetCoords({ lat: cObj.lat, lng: cObj.lng, label: cObj.name });
+                      }
+                    }}
+                    className={`bk-control inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[34px] ${
+                      active
+                        ? 'bk-btn-primary'
+                        : 'bk-inset border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 bk-hover-primary'
+                    }`}
+                  >
+                    <Globe className="h-3 w-3 shrink-0" />
+                    <span>{cObj.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              {geoStats.regionGroup} · {geoStats.statesCount} Provinces · {geoStats.citiesCount} Cities ·{' '}
+              {geoStats.villagesCount} Areas · {geoStats.islandsCount} Islands · {country.currency}
+            </p>
+
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 rounded-full bk-btn-primary px-3.5 py-1.5 text-xs font-semibold">
                 <Globe className="h-3.5 w-3.5" />
@@ -351,6 +434,57 @@ export const LocationExplorerModal: React.FC<LocationExplorerModalProps> = ({
                     {rec.label}
                   </button>
                 ))}
+              </div>
+            </div>
+          )}
+
+          {/* Islands in Active Country */}
+          {countryIslands.length > 0 && (
+            <div className="space-y-2">
+              <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                <MapPin className="h-3.5 w-3.5 bk-accent-text" />
+                Islands in {country.name}
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {countryIslands.map((isl) => {
+                  const active = islandName === isl.name;
+                  return (
+                    <button
+                      key={`${isl.stateName}_${isl.name}`}
+                      type="button"
+                      onClick={() => {
+                        onChangeState(isl.stateName);
+                        onChangeCity(isl.cityName);
+                        onChangeVillage(isl.name);
+                        onChangeIsland(isl.name);
+                        onSetCoords({
+                          lat: isl.lat,
+                          lng: isl.lng,
+                          label: `${isl.name}, ${country.name}`,
+                        });
+                        saveRecentLocation({
+                          id: `${countryCode}_${isl.stateName}_${isl.cityName}_${isl.name}_${isl.name}`,
+                          label: `${isl.name}, ${country.name}`,
+                          countryCode,
+                          stateName: isl.stateName,
+                          cityName: isl.cityName,
+                          villageName: isl.name,
+                          islandName: isl.name,
+                          lat: isl.lat,
+                          lng: isl.lng,
+                        });
+                        onClose();
+                      }}
+                      className={`bk-control border px-2.5 py-1.5 text-xs font-semibold cursor-pointer min-h-[36px] ${
+                        active
+                          ? 'bk-btn-primary border-transparent'
+                          : 'bk-inset bk-hover-primary border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      {isl.name}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           )}
