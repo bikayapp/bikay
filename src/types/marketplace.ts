@@ -231,7 +231,9 @@ export const BLUEPRINT_LIMITS = {
   STORE_NAME_MAX: 80,
   STORE_TAGLINE_MAX: 160,
   BIO_MAX: 320,
-  ABOUT_MAX: 1200,
+  ABOUT_MIN_WORDS: 4,
+  ABOUT_MAX_WORDS: 5000,
+  ABOUT_MAX: 35000,
   STATE_MAX: 80,
   CITY_MAX: 80,
   VILLAGE_MAX: 80,
@@ -290,6 +292,7 @@ export interface ProfilePrivacySettings {
   showLocationLevel?: 'full' | 'city_only' | 'country_only';
   allowDirectMessages?: 'everyone' | 'verified_only';
   showSocialLinks?: boolean;
+  showSavedAndFavorites?: boolean;
   showPhoneNumber?: boolean;
   hideFromSearch?: boolean;
 }
@@ -298,6 +301,7 @@ export interface UserPublic {
   uid: string;
   displayName: string;
   username?: string;
+  usernameChangeCount?: number;
   avatarUrl?: string;
   avatarStyle?: AvatarMotionStyle;
   avatarFit?: AvatarFitMode;
@@ -308,6 +312,8 @@ export interface UserPublic {
   bio?: string;
   about?: string;
   socialLinks?: SocialLinksMap;
+  publicSavedIds?: string[];
+  favoriteListingIds?: string[];
   isOnline?: boolean;
   lastActiveAt?: number;
   privacySettings?: ProfilePrivacySettings;
@@ -525,6 +531,24 @@ export interface Listing {
   isCatalogSample?: boolean;
 }
 
+export interface WallShare {
+  id: string;
+  userId: string;
+  listingId: string;
+  listingTitle: string;
+  listingPrice: number;
+  listingCurrency: CurrencyCode;
+  listingCategory: string;
+  listingCity: string;
+  listingCountryCode: string;
+  listingImageUrl?: string;
+  listingMode?: ListingMode;
+  originalSellerId: string;
+  originalSellerName: string;
+  note?: string;
+  createdAt?: unknown;
+}
+
 export interface Conversation {
   id: string;
   listingId: string;
@@ -537,6 +561,10 @@ export interface Conversation {
   sellerName: string;
   lastMessage: string;
   status: 'active' | 'closed';
+  buyerTypingAt?: number;
+  sellerTypingAt?: number;
+  buyerLastReadAt?: number;
+  sellerLastReadAt?: number;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -550,6 +578,11 @@ export interface ChatMessage {
   offerPrice?: number;
   audioUrl?: string;
   audioDurationSec?: number;
+  imageUrl?: string;
+  replyToId?: string;
+  replyToText?: string;
+  buyerReaction?: string;
+  sellerReaction?: string;
   createdAt?: unknown;
 }
 

@@ -227,6 +227,7 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
     showLocationLevel: 'full',
     allowDirectMessages: 'everyone',
     showSocialLinks: true,
+    showSavedAndFavorites: true,
     showPhoneNumber: false,
     hideFromSearch: false,
   });
@@ -300,6 +301,7 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
         showLocationLevel: userPublic.privacySettings?.showLocationLevel || 'full',
         allowDirectMessages: userPublic.privacySettings?.allowDirectMessages || 'everyone',
         showSocialLinks: userPublic.privacySettings?.showSocialLinks !== false,
+        showSavedAndFavorites: userPublic.privacySettings?.showSavedAndFavorites !== false,
         showPhoneNumber: Boolean(userPublic.privacySettings?.showPhoneNumber),
         hideFromSearch: Boolean(userPublic.privacySettings?.hideFromSearch),
       });
@@ -387,6 +389,16 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
       showToast('Username must be 3–32 characters using lowercase letters, numbers, or underscores.');
       return;
     }
+    const trimmedAbout = about.trim();
+    const aboutWords = trimmedAbout ? trimmedAbout.split(/\s+/).length : 0;
+    if (trimmedAbout && aboutWords < BLUEPRINT_LIMITS.ABOUT_MIN_WORDS) {
+      showToast(`About section must be at least ${BLUEPRINT_LIMITS.ABOUT_MIN_WORDS} words (currently ${aboutWords}).`);
+      return;
+    }
+    if (aboutWords > BLUEPRINT_LIMITS.ABOUT_MAX_WORDS) {
+      showToast(`About section cannot exceed ${BLUEPRINT_LIMITS.ABOUT_MAX_WORDS.toLocaleString()} words.`);
+      return;
+    }
     if (hasStore && storeName.trim().length < 2) {
       showToast('Please enter a Store Name to enable your Seller Store.');
       return;
@@ -406,7 +418,9 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
 
     setSaving(true);
     try {
-      if (cleanUsername && cleanUsername !== (userPublic?.username || '').toLowerCase() && !isSuperAdmin) {
+      const prevUsername = (userPublic?.username || '').toLowerCase();
+      const didChangeUsername = cleanUsername !== prevUsername && prevUsername !== '';
+      if (cleanUsername && cleanUsername !== prevUsername && !isSuperAdmin) {
         const availability = await checkUsernameAvailabilityRemote(cleanUsername, user.uid);
         if (!availability.available) {
           showToast(
@@ -416,11 +430,15 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
           return;
         }
       }
+      const nextChangeCount = didChangeUsername
+        ? (userPublic?.usernameChangeCount || 0) + 1
+        : userPublic?.usernameChangeCount || 0;
       const cleanSocials = sanitizeSocialLinksMap(socialLinks);
       await updateDoc(doc(db, 'usersPublic', user.uid), {
         displayName:
           displayName.trim().slice(0, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX) || 'Bikay Member',
         username: cleanUsername,
+        usernameChangeCount: nextChangeCount,
         avatarUrl: avatarUrl.trim().slice(0, 500),
         avatarStyle,
         avatarFit,
@@ -429,9 +447,11 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
         coverAnimation,
         profileVideoUrl: profileVideoUrl.trim().slice(0, 500),
         bio: bio.trim().slice(0, BLUEPRINT_LIMITS.BIO_MAX),
-        about: about.trim().slice(0, BLUEPRINT_LIMITS.ABOUT_MAX),
+        about: trimmedAbout.slice(0, BLUEPRINT_LIMITS.ABOUT_MAX),
         socialLinks: cleanSocials,
         privacySettings,
+        publicSavedIds:
+          privacySettings.showSavedAndFavorites !== false ? savedListingIds.slice(0, 60) : [],
         hasStore,
         storeName: hasStore ? storeName.trim().slice(0, BLUEPRINT_LIMITS.STORE_NAME_MAX) : '',
         storeTagline: hasStore
@@ -474,6 +494,8 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
     try {
       await updateDoc(doc(db, 'usersPublic', user.uid), {
         privacySettings,
+        publicSavedIds:
+          privacySettings.showSavedAndFavorites !== false ? savedListingIds.slice(0, 60) : [],
         ...(privacySettings.showOnlineStatus === false ? { isOnline: false } : {}),
         updatedAt: serverTimestamp(),
       });
@@ -1086,7 +1108,7 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
                   sizeClass="h-20 w-20 sm:h-24 sm:w-24"
                   roundedClass="rounded-2xl"
                   showPresenceDot={privacySettings.showOnlineStatus !== false}
-                  isOnline={privacySettings.showOnlineStatus !== false}
+                  presenceTier={privacySettings.showOnlineStatus !== false ? 'online' : 'offline'}
                 />
               </div>
               <div className="min-w-0 flex-1 space-y-1.5">
@@ -1133,6 +1155,7 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
                 <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
                   {user.email} · {[island, activeCity.name, activeState.name, homeCountry.name].filter(Boolean).join(', ')}
                   {!isBuyerRole ? ` · ${effectivePlan.name}` : ' · Buyer Account'}
+                  {` · Username changes: ${userPublic?.usernameChangeCount || 0}`}
                   {isAdmin ? ' · Admin' : ''}
                 </p>
                 {!isBuyerRole && userPublic?.hasStore && userPublic.storeName && (
@@ -1792,9 +1815,14 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                Public Username (@handle)
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  Public Username (@handle)
+                </label>
+                <span className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                  Changed {userPublic?.usernameChangeCount || 0}×
+                </span>
+              </div>
               <div className="relative mt-1.5">
                 <AtSign className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
                 <input
@@ -2026,20 +2054,31 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
             </div>
 
             <div>
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                  About Me / Full Story (Shown on Profile &amp; Storefront)
+                  About Me / Full Story (4 to 5,000 words · Shown on Profile &amp; Storefront)
                 </label>
-                <span className="font-mono-tabular text-[11px] text-slate-400">
-                  {about.length}/{BLUEPRINT_LIMITS.ABOUT_MAX}
-                </span>
+                {(() => {
+                  const wc = about.trim() ? about.trim().split(/\s+/).length : 0;
+                  const tooShort = wc > 0 && wc < BLUEPRINT_LIMITS.ABOUT_MIN_WORDS;
+                  const tooLong = wc > BLUEPRINT_LIMITS.ABOUT_MAX_WORDS;
+                  return (
+                    <span
+                      className={`font-mono-tabular text-[11px] ${
+                        tooShort || tooLong ? 'font-semibold text-amber-600 dark:text-amber-400' : 'text-slate-400'
+                      }`}
+                    >
+                      {wc.toLocaleString()}/{BLUEPRINT_LIMITS.ABOUT_MAX_WORDS.toLocaleString()} words
+                    </span>
+                  );
+                })()}
               </div>
               <textarea
-                rows={3}
+                rows={5}
                 maxLength={BLUEPRINT_LIMITS.ABOUT_MAX}
                 value={about}
                 onChange={(e) => setAbout(e.target.value)}
-                placeholder="Share your experience, warranty terms, business hours, delivery coverage..."
+                placeholder="Share 4 to 5,000 words about your background, specialties, warranty terms, business hours, and delivery coverage..."
                 className="mt-1.5 w-full rounded-xl border border-slate-300 dark:border-slate-700 bk-inset px-3.5 py-2 text-sm"
               />
             </div>
@@ -3674,6 +3713,19 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
                   label="Display Social Media Accounts on Storefront"
                   description="Show your connected social icons on your Public Profile & Seller Store."
                   icon={<Globe className="h-4 w-4 bk-primary-text" />}
+                />
+
+                <ToggleSwitch
+                  checked={privacySettings.showSavedAndFavorites !== false}
+                  onChange={() =>
+                    setPrivacySettings((p) => ({
+                      ...p,
+                      showSavedAndFavorites: !(p.showSavedAndFavorites !== false),
+                    }))
+                  }
+                  label="Show Saved Ads & Favorites on Public Profile"
+                  description="Allow profile visitors to browse your Saved Ads and Favorite Ads & Products sections."
+                  icon={<Heart className="h-4 w-4 text-rose-500" />}
                 />
 
                 <ToggleSwitch

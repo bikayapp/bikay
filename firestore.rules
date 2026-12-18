@@ -115,14 +115,15 @@ service cloud.firestore {
       return settings is map &&
         settings.keys().hasOnly([
           'showOnlineStatus', 'showLocationLevel', 'allowDirectMessages',
-          'showSocialLinks', 'showPhoneNumber', 'hideFromSearch'
+          'showSocialLinks', 'showPhoneNumber', 'hideFromSearch', 'showSavedAndFavorites'
         ]) &&
         (!('showOnlineStatus' in settings) || settings.showOnlineStatus is bool) &&
         (!('showLocationLevel' in settings) || settings.showLocationLevel in ['full', 'city_only', 'country_only']) &&
         (!('allowDirectMessages' in settings) || settings.allowDirectMessages in ['everyone', 'verified_only']) &&
         (!('showSocialLinks' in settings) || settings.showSocialLinks is bool) &&
         (!('showPhoneNumber' in settings) || settings.showPhoneNumber is bool) &&
-        (!('hideFromSearch' in settings) || settings.hideFromSearch is bool);
+        (!('hideFromSearch' in settings) || settings.hideFromSearch is bool) &&
+        (!('showSavedAndFavorites' in settings) || settings.showSavedAndFavorites is bool);
     }
 
     function isValidUserPublic(data) {
@@ -132,9 +133,10 @@ service cloud.firestore {
           'ratingCount', 'completedSales', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'uid', 'displayName', 'username', 'avatarUrl', 'avatarStyle', 'avatarFit',
+          'uid', 'displayName', 'username', 'usernameChangeCount', 'avatarUrl', 'avatarStyle', 'avatarFit',
           'coverUrl', 'coverFocus', 'coverAnimation', 'profileVideoUrl', 'bio', 'about',
           'socialLinks', 'isOnline', 'lastActiveAt', 'privacySettings',
+          'publicSavedIds', 'favoriteListingIds',
           'countryCode', 'countryLocked',
           'state', 'city', 'village', 'island', 'preferredLanguage', 'preferredCurrency',
           'hasStore', 'storeName', 'storeTagline', 'storeCodEnabled',
@@ -147,6 +149,7 @@ service cloud.firestore {
         isValidId(data.uid) &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
         (!('username' in data) || (data.username is string && (data.username == '' || data.username.matches('^[a-z0-9_]{3,32}$')))) &&
+        (!('usernameChangeCount' in data) || (data.usernameChangeCount is number && data.usernameChangeCount >= 0 && data.usernameChangeCount <= 1000)) &&
         (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 500)) &&
         (!('avatarStyle' in data) || data.avatarStyle in ['static', 'animated_pulse', 'animated_ring', 'animated_float', 'gif']) &&
         (!('avatarFit' in data) || data.avatarFit in ['cover', 'contain', 'top', 'center']) &&
@@ -155,11 +158,13 @@ service cloud.firestore {
         (!('coverAnimation' in data) || data.coverAnimation in ['none', 'aurora', 'mesh_shift', 'shimmer', 'pan_zoom', 'gif']) &&
         (!('profileVideoUrl' in data) || (data.profileVideoUrl is string && data.profileVideoUrl.size() <= 500)) &&
         (!('bio' in data) || (data.bio is string && data.bio.size() <= 320)) &&
-        (!('about' in data) || (data.about is string && data.about.size() <= 1200)) &&
+        (!('about' in data) || (data.about is string && data.about.size() <= 35000)) &&
         (!('socialLinks' in data) || isValidSocialLinks(data.socialLinks)) &&
         (!('isOnline' in data) || data.isOnline is bool) &&
         (!('lastActiveAt' in data) || (data.lastActiveAt is number && data.lastActiveAt >= 0 && data.lastActiveAt <= 4102444800000)) &&
         (!('privacySettings' in data) || isValidPrivacySettings(data.privacySettings)) &&
+        (!('publicSavedIds' in data) || isValidBoundedStringList(data.publicSavedIds, 60, 128)) &&
+        (!('favoriteListingIds' in data) || isValidBoundedStringList(data.favoriteListingIds, 60, 128)) &&
         data.countryCode is string && data.countryCode.size() == 2 && data.countryCode.matches('^[A-Z]{2}$') &&
         data.countryLocked is bool &&
         (!('state' in data) || (data.state is string && data.state.size() <= 80)) &&
@@ -309,6 +314,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'id', 'listingId', 'listingTitle', 'listingPrice', 'listingCurrency',
           'buyerId', 'buyerName', 'sellerId', 'sellerName', 'lastMessage',
+          'buyerTypingAt', 'sellerTypingAt', 'buyerLastReadAt', 'sellerLastReadAt',
           'status', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
@@ -321,6 +327,10 @@ service cloud.firestore {
         isValidId(data.sellerId) &&
         data.sellerName is string && data.sellerName.size() >= 1 && data.sellerName.size() <= 80 &&
         data.lastMessage is string && data.lastMessage.size() <= 500 &&
+        (!('buyerTypingAt' in data) || (data.buyerTypingAt is number && data.buyerTypingAt >= 0 && data.buyerTypingAt <= 4102444800000)) &&
+        (!('sellerTypingAt' in data) || (data.sellerTypingAt is number && data.sellerTypingAt >= 0 && data.sellerTypingAt <= 4102444800000)) &&
+        (!('buyerLastReadAt' in data) || (data.buyerLastReadAt is number && data.buyerLastReadAt >= 0 && data.buyerLastReadAt <= 4102444800000)) &&
+        (!('sellerLastReadAt' in data) || (data.sellerLastReadAt is number && data.sellerLastReadAt >= 0 && data.sellerLastReadAt <= 4102444800000)) &&
         data.status in ['active', 'closed'] &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -328,7 +338,11 @@ service cloud.firestore {
 
     function isValidChatMessage(data) {
       return data.keys().hasAll(['id', 'conversationId', 'senderId', 'senderName', 'text', 'createdAt']) &&
-        data.keys().hasOnly(['id', 'conversationId', 'senderId', 'senderName', 'text', 'offerPrice', 'audioUrl', 'audioDurationSec', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'conversationId', 'senderId', 'senderName', 'text', 'offerPrice',
+          'audioUrl', 'audioDurationSec', 'imageUrl', 'replyToId', 'replyToText',
+          'buyerReaction', 'sellerReaction', 'createdAt'
+        ]) &&
         isValidId(data.id) &&
         isValidId(data.conversationId) &&
         isValidId(data.senderId) &&
@@ -337,6 +351,38 @@ service cloud.firestore {
         (!('offerPrice' in data) || (data.offerPrice is number && data.offerPrice > 0 && data.offerPrice <= 1000000000)) &&
         (!('audioUrl' in data) || (data.audioUrl is string && data.audioUrl.size() <= 500)) &&
         (!('audioDurationSec' in data) || (data.audioDurationSec is number && data.audioDurationSec >= 1 && data.audioDurationSec <= 120)) &&
+        (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500)) &&
+        (!('replyToId' in data) || (data.replyToId is string && data.replyToId.size() <= 128)) &&
+        (!('replyToText' in data) || (data.replyToText is string && data.replyToText.size() <= 140)) &&
+        (!('buyerReaction' in data) || (data.buyerReaction is string && data.buyerReaction.size() <= 16)) &&
+        (!('sellerReaction' in data) || (data.sellerReaction is string && data.sellerReaction.size() <= 16)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidWallShare(data) {
+      return data.keys().hasAll([
+          'id', 'userId', 'listingId', 'listingTitle', 'listingPrice', 'listingCurrency',
+          'listingCategory', 'listingCity', 'listingCountryCode', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'listingId', 'listingTitle', 'listingPrice', 'listingCurrency',
+          'listingCategory', 'listingCity', 'listingCountryCode', 'listingImageUrl',
+          'listingMode', 'originalSellerId', 'originalSellerName', 'note', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.userId) &&
+        isValidId(data.listingId) &&
+        data.listingTitle is string && data.listingTitle.size() >= 1 && data.listingTitle.size() <= 120 &&
+        data.listingPrice is number && data.listingPrice >= 0 && data.listingPrice <= 100000000000 &&
+        isSupportedCurrency(data.listingCurrency) &&
+        data.listingCategory is string && data.listingCategory.size() >= 1 && data.listingCategory.size() <= 64 &&
+        data.listingCity is string && data.listingCity.size() >= 1 && data.listingCity.size() <= 80 &&
+        data.listingCountryCode is string && data.listingCountryCode.size() == 2 && data.listingCountryCode.matches('^[A-Z]{2}$') &&
+        (!('listingImageUrl' in data) || (data.listingImageUrl is string && data.listingImageUrl.size() <= 500)) &&
+        (!('listingMode' in data) || data.listingMode in ['classified_ad', 'store_product']) &&
+        (!('originalSellerId' in data) || (data.originalSellerId is string && data.originalSellerId.size() <= 128)) &&
+        (!('originalSellerName' in data) || (data.originalSellerName is string && data.originalSellerName.size() <= 80)) &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 240)) &&
         data.createdAt is timestamp;
     }
 
@@ -1064,6 +1110,7 @@ service cloud.firestore {
           userId == request.auth.uid &&
           (!('username' in incoming()) || incoming().username == '' ||
             isReservedUsernameAvailableForUser(incoming().username, userId)) &&
+          (!('usernameChangeCount' in incoming()) || incoming().usernameChangeCount == 0) &&
           incoming().countryLocked == true &&
           incoming().verificationStatus == 'unverified' &&
           (!('subscriptionTier' in incoming()) || incoming().subscriptionTier == 'free') &&
@@ -1102,6 +1149,9 @@ service cloud.firestore {
             incoming().ratingAvg == existing().ratingAvg &&
             incoming().ratingCount == existing().ratingCount &&
             incoming().completedSales == existing().completedSales &&
+            (!('usernameChangeCount' in incoming()) ||
+              !('usernameChangeCount' in existing()) ||
+              incoming().usernameChangeCount >= existing().usernameChangeCount) &&
             (!('username' in incoming()) || incoming().username == '' ||
               (('username' in existing()) && incoming().username == existing().username) ||
               isReservedUsernameAvailableForUser(incoming().username, userId)) &&
@@ -1113,9 +1163,10 @@ service cloud.firestore {
               incoming().subscriptionTier == 'free' ||
               (('subscriptionTier' in existing()) && incoming().subscriptionTier == existing().subscriptionTier)) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'displayName', 'username', 'avatarUrl', 'avatarStyle', 'avatarFit',
+              'displayName', 'username', 'usernameChangeCount', 'avatarUrl', 'avatarStyle', 'avatarFit',
               'coverUrl', 'coverFocus', 'coverAnimation', 'profileVideoUrl', 'bio', 'about',
               'socialLinks', 'isOnline', 'lastActiveAt', 'privacySettings',
+              'publicSavedIds', 'favoriteListingIds',
               'state', 'city', 'village', 'island',
               'preferredLanguage', 'preferredCurrency', 'hasStore', 'storeName',
               'storeTagline', 'storeCodEnabled', 'localDeliveryFee', 'nationalDeliveryFee',
@@ -1265,8 +1316,16 @@ service cloud.firestore {
         incoming().updatedAt == request.time && (
           isAdmin() ||
           (
-            (existing().buyerId == request.auth.uid || existing().sellerId == request.auth.uid) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'status', 'updatedAt'])
+            existing().buyerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'lastMessage', 'status', 'buyerTypingAt', 'buyerLastReadAt', 'updatedAt'
+            ])
+          ) ||
+          (
+            existing().sellerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'lastMessage', 'status', 'sellerTypingAt', 'sellerLastReadAt', 'updatedAt'
+            ])
           )
         );
       allow delete: if isAdmin() && isValidId(conversationId);
@@ -1298,7 +1357,27 @@ service cloud.firestore {
               )
             )
           );
-        allow update, delete: if isAdmin() && isValidId(conversationId) && isValidId(messageId);
+        allow update: if isVerifiedAuth() &&
+          isValidId(conversationId) &&
+          isValidId(messageId) &&
+          isValidChatMessage(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().conversationId == existing().conversationId &&
+          incoming().senderId == existing().senderId &&
+          incoming().senderName == existing().senderName &&
+          incoming().text == existing().text &&
+          incoming().createdAt == existing().createdAt && (
+            isAdmin() ||
+            (
+              get(/databases/$(database)/documents/conversations/$(conversationId)).data.buyerId == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['buyerReaction'])
+            ) ||
+            (
+              get(/databases/$(database)/documents/conversations/$(conversationId)).data.sellerId == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['sellerReaction'])
+            )
+          );
+        allow delete: if isAdmin() && isValidId(conversationId) && isValidId(messageId);
       }
     }
 
@@ -1884,6 +1963,37 @@ service cloud.firestore {
         incoming().actorUid == request.auth.uid &&
         incoming().createdAt == request.time;
       allow update, delete: if false;
+    }
+
+    match /wallShares/{shareId} {
+      allow get: if isValidId(shareId);
+      allow list: if isAdmin() || resource.data.listingPrice >= 0;
+      allow create: if isVerifiedAuth() &&
+        isValidId(shareId) &&
+        isValidWallShare(incoming()) &&
+        incoming().id == shareId &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/listings/$(incoming().listingId)) && (
+          isSuperAdmin() ||
+          incoming().userId == request.auth.uid
+        );
+      allow update: if isVerifiedAuth() &&
+        isValidId(shareId) &&
+        isValidWallShare(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        incoming().listingId == existing().listingId &&
+        incoming().createdAt == existing().createdAt && (
+          isAdmin() ||
+          (
+            existing().userId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['note'])
+          )
+        );
+      allow delete: if isValidId(shareId) && (
+        isAdmin() ||
+        (isVerifiedAuth() && existing().userId == request.auth.uid)
+      );
     }
   }
 }

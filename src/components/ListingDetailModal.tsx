@@ -18,6 +18,7 @@ import {
   Flag,
   Fuel,
   Gauge,
+  Heart,
   LifeBuoy,
   Loader2,
   MapPin,
@@ -25,6 +26,7 @@ import {
   Megaphone,
   MessageSquare,
   Package,
+  Repeat2,
   Send,
   Share2,
   ShieldCheck,
@@ -38,6 +40,7 @@ import {
   UserCheck,
   UserPlus,
   Wallet,
+  X,
 } from 'lucide-react';
 import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
@@ -95,6 +98,11 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
     reviews,
     savedListingIds,
     toggleSaveListing,
+    favoriteListingIds,
+    toggleFavoriteListing,
+    myWallShares,
+    reshareToWall,
+    removeWallReshare,
     followedSellerIds,
     toggleFollowSeller,
     recordListingView,
@@ -154,6 +162,9 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
   const [activeSectionTab, setActiveSectionTab] = useState<
     'details' | 'description' | 'posted_by' | 'related'
   >('details');
+  const [showWallShareComposer, setShowWallShareComposer] = useState(false);
+  const [wallShareNote, setWallShareNote] = useState('');
+  const [wallShareBusy, setWallShareBusy] = useState(false);
 
   const detailsRef = useRef<HTMLDivElement | null>(null);
   const descriptionRef = useRef<HTMLDivElement | null>(null);
@@ -194,6 +205,8 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
     setActiveImageIndex(0);
     setShowCheckout(false);
     setShowMakeOffer(false);
+    setShowWallShareComposer(false);
+    setWallShareNote('');
     setActiveSectionTab('details');
     setSelectedVariant(listing.variants?.[0] || '');
     setPaymentMethod(
@@ -207,6 +220,8 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
   }, [listing.id, listing.price, listing.codAvailable, listing.listingMode, listing.variants, codEnabled, recordListingView]);
 
   const isSaved = savedListingIds.includes(listing.id);
+  const isFavorited = favoriteListingIds.includes(listing.id);
+  const isOnMyWall = myWallShares.some((s) => s.listingId === listing.id);
   const isFollowed = followedSellerIds.includes(listing.sellerId);
   const isOwnListing = user?.uid === listing.sellerId;
   const isNegotiable = listing.seoKeywords?.some((k) => k.toLowerCase() === 'negotiable');
@@ -542,14 +557,47 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
           </nav>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => void toggleFavoriteListing(listing.id)}
+            aria-label={isFavorited ? 'Remove from favorites' : 'Add to favorites'}
+            className={`bk-control inline-flex min-h-[40px] items-center gap-1.5 border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+              isFavorited
+                ? 'border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400'
+                : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Heart className="h-3.5 w-3.5" fill={isFavorited ? 'currentColor' : 'none'} />
+            <span className="hidden sm:inline">{isFavorited ? 'Favorited' : 'Favorite'}</span>
+          </button>
+          <button
+            type="button"
+            disabled={wallShareBusy}
+            onClick={() => {
+              if (isOnMyWall) {
+                setWallShareBusy(true);
+                void removeWallReshare(listing.id).finally(() => setWallShareBusy(false));
+              } else {
+                setShowWallShareComposer((prev) => !prev);
+              }
+            }}
+            className={`bk-control inline-flex min-h-[40px] items-center gap-1.5 border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+              isOnMyWall
+                ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300'
+                : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Repeat2 className="h-3.5 w-3.5" />
+            <span>{isOnMyWall ? 'On Your Wall' : 'Share to Wall'}</span>
+          </button>
           <button
             type="button"
             onClick={() => void handleShare()}
             className="bk-control inline-flex min-h-[40px] items-center gap-1.5 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap shrink-0"
           >
             <Share2 className="h-3.5 w-3.5" />
-            Share
+            <span className="hidden sm:inline">Share</span>
           </button>
           <button
             type="button"
@@ -561,10 +609,54 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
             }`}
           >
             <Bookmark className="h-3.5 w-3.5" fill={isSaved ? 'currentColor' : 'none'} />
-            {isSaved ? 'Saved' : 'Save Ad'}
+            <span>{isSaved ? 'Saved' : 'Save Ad'}</span>
           </button>
         </div>
       </div>
+
+      {showWallShareComposer && !isOnMyWall && (
+        <div className="bk-surface flex flex-col gap-2.5 border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/40 dark:bg-emerald-950/20 p-3.5 sm:flex-row sm:items-center">
+          <div className="flex items-center gap-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300 shrink-0">
+            <Repeat2 className="h-4 w-4" />
+            <span>Share onto your Profile Wall</span>
+          </div>
+          <input
+            type="text"
+            maxLength={280}
+            value={wallShareNote}
+            onChange={(e) => setWallShareNote(e.target.value)}
+            placeholder="Add an optional note for your followers (e.g. Great deal nearby!)..."
+            className="bk-input flex-1 border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-white outline-none"
+          />
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={wallShareBusy}
+              onClick={async () => {
+                setWallShareBusy(true);
+                const ok = await reshareToWall(listing, wallShareNote.trim());
+                setWallShareBusy(false);
+                if (ok) {
+                  setWallShareNote('');
+                  setShowWallShareComposer(false);
+                }
+              }}
+              className="bk-btn-primary inline-flex min-h-[38px] items-center gap-1.5 px-3.5 text-xs font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+            >
+              {wallShareBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Repeat2 className="h-3.5 w-3.5" />}
+              Post to Wall
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowWallShareComposer(false)}
+              aria-label="Close share to wall box"
+              className="bk-control inline-flex h-[38px] w-[38px] items-center justify-center border border-slate-200 dark:border-slate-700 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Quick Section Jump Tabs */}
       <nav

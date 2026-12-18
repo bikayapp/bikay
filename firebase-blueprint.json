@@ -8,6 +8,7 @@
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "username": { "type": "string", "maxLength": 32 },
+        "usernameChangeCount": { "type": "number" },
         "avatarUrl": { "type": "string", "maxLength": 500 },
         "avatarStyle": { "type": "string", "enum": ["static", "animated_pulse", "animated_ring", "animated_float", "gif"] },
         "avatarFit": { "type": "string", "enum": ["cover", "contain", "top", "center"] },
@@ -16,8 +17,10 @@
         "coverAnimation": { "type": "string", "enum": ["none", "aurora", "mesh_shift", "shimmer", "pan_zoom", "gif"] },
         "profileVideoUrl": { "type": "string", "maxLength": 500 },
         "bio": { "type": "string", "maxLength": 320 },
-        "about": { "type": "string", "maxLength": 1200 },
+        "about": { "type": "string", "maxLength": 35000 },
         "socialLinks": { "type": "object" },
+        "publicSavedIds": { "type": "array" },
+        "favoriteListingIds": { "type": "array" },
         "isOnline": { "type": "boolean" },
         "lastActiveAt": { "type": "number" },
         "privacySettings": { "type": "object" },
@@ -162,6 +165,10 @@
         "sellerName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "lastMessage": { "type": "string", "maxLength": 500 },
         "status": { "type": "string", "enum": ["active", "closed"] },
+        "buyerTypingAt": { "type": "number" },
+        "sellerTypingAt": { "type": "number" },
+        "buyerLastReadAt": { "type": "number" },
+        "sellerLastReadAt": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -180,6 +187,11 @@
         "offerPrice": { "type": "number" },
         "audioUrl": { "type": "string", "maxLength": 500 },
         "audioDurationSec": { "type": "number" },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "replyToId": { "type": "string", "maxLength": 128 },
+        "replyToText": { "type": "string", "maxLength": 140 },
+        "buyerReaction": { "type": "string", "maxLength": 8 },
+        "sellerReaction": { "type": "string", "maxLength": 8 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "conversationId", "senderId", "senderName", "text", "createdAt"]
@@ -704,6 +716,29 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "actorUid", "actorName", "actorRole", "action", "targetType", "targetId", "summary", "createdAt"]
+    },
+    "WallShare": {
+      "title": "WallShare",
+      "description": "Reshared listing or shop product posted onto a user's public profile wall.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "listingPrice": { "type": "number" },
+        "listingCurrency": { "type": "string", "maxLength": 6 },
+        "listingCategory": { "type": "string", "maxLength": 80 },
+        "listingCity": { "type": "string", "maxLength": 80 },
+        "listingCountryCode": { "type": "string", "minLength": 2, "maxLength": 2 },
+        "listingImageUrl": { "type": "string", "maxLength": 500 },
+        "listingMode": { "type": "string", "enum": ["classified_ad", "store_product"] },
+        "originalSellerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "originalSellerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "note": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "listingId", "listingTitle", "listingPrice", "listingCurrency", "listingCategory", "listingCity", "listingCountryCode", "originalSellerId", "originalSellerName", "createdAt"]
     }
   },
   "firestore": {
@@ -814,6 +849,10 @@
     "/adminAuditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AdminAuditLog" },
       "description": "Immutable activity audit trail for Super Admin and Team Member governance actions."
+    },
+    "/wallShares/{shareId}": {
+      "schema": { "$ref": "#/entities/WallShare" },
+      "description": "Listings and shop products shared onto members' public profile walls."
     }
   }
 }

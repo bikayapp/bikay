@@ -22,6 +22,7 @@ import {
   Navigation,
   Pin,
   PinOff,
+  Repeat2,
   RotateCcw,
   Search,
   Share2,
@@ -225,6 +226,11 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
     setRadiusKm,
     savedListingIds,
     toggleSaveListing,
+    favoriteListingIds,
+    toggleFavoriteListing,
+    myWallShares,
+    reshareToWall,
+    removeWallReshare,
     pinnedListingIds,
     togglePinListing,
     pinnedFilters,
@@ -3505,6 +3511,8 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
           <div className={`grid grid-cols-2 gap-3.5 sm:gap-5 lg:gap-6 ${gridColumnsClass}`}>
             {filteredListings.slice(0, visibleCount).map(({ item, distanceKm }, index) => {
               const isSaved = savedListingIds.includes(item.id);
+              const isFavorited = favoriteListingIds.includes(item.id);
+              const isOnMyWall = myWallShares.some((s) => s.listingId === item.id);
               const isPinned = pinnedListingIds.includes(item.id);
               const menuOpen = openCardMenuId === item.id;
               const hasActiveBoost = Boolean(
@@ -3705,6 +3713,39 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                             >
                               <Bookmark className="h-3.5 w-3.5" />
                               {isSaved ? 'Remove from Saved' : 'Save to Watchlist'}
+                            </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                void toggleFavoriteListing(item.id);
+                                setOpenCardMenuId(null);
+                              }}
+                              className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                            >
+                              <Heart
+                                className={`h-3.5 w-3.5 ${isFavorited ? 'text-rose-500' : ''}`}
+                                fill={isFavorited ? 'currentColor' : 'none'}
+                              />
+                              {isFavorited ? 'Remove Favorite' : 'Add to Favorites'}
+                            </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                if (isOnMyWall) {
+                                  void removeWallReshare(item.id);
+                                } else {
+                                  void reshareToWall(item);
+                                }
+                                setOpenCardMenuId(null);
+                              }}
+                              className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                            >
+                              <Repeat2
+                                className={`h-3.5 w-3.5 ${isOnMyWall ? 'text-emerald-600 dark:text-emerald-400' : ''}`}
+                              />
+                              {isOnMyWall ? 'Remove from Wall' : 'Share to Profile Wall'}
                             </button>
                             <button
                               type="button"

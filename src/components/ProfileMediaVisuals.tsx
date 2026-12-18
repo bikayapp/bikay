@@ -70,17 +70,31 @@ export function evaluateLivePresence(
 ): {
   hiddenByPrivacy: boolean;
   isOnlineNow: boolean;
+  isAwayNow: boolean;
+  statusTier: 'online' | 'away' | 'offline';
   lastActiveAt: number;
 } {
   if (profile?.privacySettings?.showOnlineStatus === false) {
-    return { hiddenByPrivacy: true, isOnlineNow: false, lastActiveAt: 0 };
+    return {
+      hiddenByPrivacy: true,
+      isOnlineNow: false,
+      isAwayNow: false,
+      statusTier: 'offline',
+      lastActiveAt: 0,
+    };
   }
   const lastActiveAt = typeof profile?.lastActiveAt === 'number' ? profile.lastActiveAt : 0;
+  const ageMs = lastActiveAt > 0 ? Math.max(0, Date.now() - lastActiveAt) : Number.POSITIVE_INFINITY;
   const freshThresholdMs = 210_000; // 3.5 minutes heartbeat freshness
-  const isOnlineNow = Boolean(
-    profile?.isOnline && lastActiveAt > 0 && Date.now() - lastActiveAt <= freshThresholdMs
-  );
-  return { hiddenByPrivacy: false, isOnlineNow, lastActiveAt };
+  const awayThresholdMs = 900_000; // 15 minutes recent activity window
+  const isOnlineNow = Boolean(profile?.isOnline && lastActiveAt > 0 && ageMs <= freshThresholdMs);
+  const isAwayNow = Boolean(!isOnlineNow && lastActiveAt > 0 && ageMs <= awayThresholdMs);
+  const statusTier: 'online' | 'away' | 'offline' = isOnlineNow
+    ? 'online'
+    : isAwayNow
+    ? 'away'
+    : 'offline';
+  return { hiddenByPrivacy: false, isOnlineNow, isAwayNow, statusTier, lastActiveAt };
 }
 
 export const PresenceStatusBadge: React.FC<{
@@ -89,7 +103,7 @@ export const PresenceStatusBadge: React.FC<{
   size?: 'sm' | 'md';
   showOfflineLabel?: boolean;
 }> = ({ profile, language = 'en', size = 'sm', showOfflineLabel = true }) => {
-  const { hiddenByPrivacy, isOnlineNow, lastActiveAt } = evaluateLivePresence(profile);
+  const { hiddenByPrivacy, isOnlineNow, isAwayNow, lastActiveAt } = evaluateLivePresence(profile);
 
   if (hiddenByPrivacy) {
     if (!showOfflineLabel) return null;
@@ -108,15 +122,33 @@ export const PresenceStatusBadge: React.FC<{
   if (isOnlineNow) {
     return (
       <span
-        className={`inline-flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-300 ${
+        className={`inline-flex items-center gap-2 font-semibold text-emerald-700 dark:text-emerald-300 ${
           size === 'sm' ? 'text-[11px]' : 'text-xs'
         }`}
       >
-        <span className="relative flex h-2.5 w-2.5 shrink-0">
-          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-          <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-emerald-500/20" />
+        <span className="relative flex h-2.5 w-2.5 shrink-0 items-center justify-center">
+          <span className="bk-presence-radar absolute inline-flex h-full w-full rounded-full bg-emerald-400" />
+          <span className="bk-presence-radar-delay absolute inline-flex h-full w-full rounded-full bg-emerald-300" />
+          <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-emerald-500/25" />
         </span>
         <span>Online now</span>
+      </span>
+    );
+  }
+
+  if (isAwayNow) {
+    const awaySeen = lastActiveAt > 0 ? formatRelativeTime(lastActiveAt, language) : 'recently';
+    return (
+      <span
+        className={`inline-flex items-center gap-1.5 font-semibold text-amber-700 dark:text-amber-300 ${
+          size === 'sm' ? 'text-[11px]' : 'text-xs'
+        }`}
+      >
+        <span className="relative flex h-2.5 w-2.5 shrink-0 items-center justify-center">
+          <span className="absolute inline-flex h-full w-full animate-pulse rounded-full bg-amber-400 opacity-60" />
+          <span className="relative inline-flex h-2 w-2 rounded-full bg-amber-500" />
+        </span>
+        <span className="truncate">Active {awaySeen}</span>
       </span>
     );
   }
@@ -146,6 +178,7 @@ export const ProfileAvatar: React.FC<{
   sizeClass?: string;
   roundedClass?: string;
   isOnline?: boolean;
+  presenceTier?: 'online' | 'away' | 'offline';
   showPresenceDot?: boolean;
 }> = ({
   src,
@@ -155,8 +188,12 @@ export const ProfileAvatar: React.FC<{
   sizeClass = 'h-16 w-16',
   roundedClass = 'rounded-2xl',
   isOnline,
+  presenceTier,
   showPresenceDot = false,
 }) => {
+  const effectiveTier: 'online' | 'away' | 'offline' | undefined =
+    presenceTier ?? (typeof isOnline === 'boolean' ? (isOnline ? 'online' : 'offline') : undefined);
+
   const fitClass =
     fitMode === 'contain'
       ? 'object-contain bg-slate-900/5 dark:bg-white/5 p-0.5'
@@ -171,6 +208,8 @@ export const ProfileAvatar: React.FC<{
       ? 'ring-2 ring-[var(--bk-accent)]/60 animate-pulse p-[2px]'
       : styleMode === 'animated_float'
       ? 'bk-avatar-float p-[2px] bg-gradient-to-tr from-[var(--bk-primary)] to-[var(--bk-accent)]'
+      : showPresenceDot && effectiveTier === 'online'
+      ? 'bk-presence-glow-ring'
       : '';
 
   return (
@@ -190,16 +229,24 @@ export const ProfileAvatar: React.FC<{
           {(name || 'B').charAt(0).toUpperCase()}
         </div>
       )}
-      {showPresenceDot && typeof isOnline === 'boolean' && (
+      {showPresenceDot && effectiveTier && (
         <span
-          title={isOnline ? 'Online now' : 'Offline'}
-          className="absolute -bottom-0.5 -end-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-white dark:bg-slate-900"
+          title={
+            effectiveTier === 'online'
+              ? 'Online now'
+              : effectiveTier === 'away'
+              ? 'Recently active'
+              : 'Offline'
+          }
+          className="absolute -bottom-0.5 -end-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-white dark:bg-slate-900 shadow-sm"
         >
-          {isOnline ? (
-            <span className="relative flex h-2.5 w-2.5">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+          {effectiveTier === 'online' ? (
+            <span className="relative flex h-2.5 w-2.5 items-center justify-center">
+              <span className="bk-presence-radar absolute inline-flex h-full w-full rounded-full bg-emerald-400" />
               <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500" />
             </span>
+          ) : effectiveTier === 'away' ? (
+            <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-amber-400" />
           ) : (
             <span className="h-2.5 w-2.5 rounded-full bg-slate-400 dark:bg-slate-600" />
           )}

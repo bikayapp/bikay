@@ -400,6 +400,8 @@ const BikayShell: React.FC = () => {
   const navigateTo = useCallback((nextView: AppView) => {
     setSelectedListing(null);
     updateListingQueryParam(null);
+    setViewedProfileTarget(null);
+    updateProfileQueryParams(null);
     setViewHistory((prev) => {
       const current = prev[prev.length - 1];
       if (current === nextView) return prev;
@@ -428,6 +430,8 @@ const BikayShell: React.FC = () => {
   }, []);
 
   const openListingDetail = useCallback((item: Listing) => {
+    setViewedProfileTarget(null);
+    updateProfileQueryParams(null);
     setSelectedListing(item);
     try {
       const url = new URL(window.location.href);
@@ -461,18 +465,22 @@ const BikayShell: React.FC = () => {
   }, []);
 
   const openPublicProfile = useCallback((target: ProfileTargetState) => {
+    setSelectedListing(null);
+    updateListingQueryParam(null);
     setViewedProfileTarget(target);
     updateProfileQueryParams(target);
     try {
-      window.history.pushState({ bikayModal: 'profile', userId: target.userId }, '');
+      window.history.pushState({ bikayPage: 'profile', userId: target.userId }, '');
     } catch {
       // ignore
     }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
   const closePublicProfile = useCallback(() => {
     setViewedProfileTarget(null);
     updateProfileQueryParams(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
   const openCreateAdModal = useCallback(
@@ -740,7 +748,24 @@ const BikayShell: React.FC = () => {
       )}
 
       <main className="flex-1">
-        {selectedListing ? (
+        {viewedProfileTarget ? (
+          <Suspense fallback={<ViewSkeletonFallback />}>
+            <PublicUserProfileModal
+              userId={viewedProfileTarget.userId}
+              fallback={viewedProfileTarget}
+              onClose={closePublicProfile}
+              onSelectListing={(item) => {
+                closePublicProfile();
+                openListingDetail(item);
+              }}
+              onViewProfile={openPublicProfile}
+              onEditOwnProfile={() => {
+                closePublicProfile();
+                navigateTo('profile');
+              }}
+            />
+          </Suspense>
+        ) : selectedListing ? (
           <Suspense fallback={<ViewSkeletonFallback />}>
             <ListingDetailPage
               listing={selectedListing}
@@ -956,20 +981,6 @@ const BikayShell: React.FC = () => {
             onSelectListing={openListingDetail}
             onOpenSell={() => openSellModal()}
             onOpenCreateAd={() => openCreateAdModal()}
-          />
-        </Suspense>
-      )}
-
-      {viewedProfileTarget && (
-        <Suspense fallback={null}>
-          <PublicUserProfileModal
-            userId={viewedProfileTarget.userId}
-            fallback={viewedProfileTarget}
-            onClose={closePublicProfile}
-            onSelectListing={(item) => {
-              closePublicProfile();
-              openListingDetail(item);
-            }}
           />
         </Suspense>
       )}

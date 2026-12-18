@@ -107,6 +107,7 @@ import {
   type UserPublic,
   type VerificationRequest,
   type VerificationStatus,
+  type WallShare,
   type WalletAccount,
   type WalletTransaction,
   type WalletTransfer,
@@ -408,6 +409,12 @@ interface BikayContextValue {
   verificationRequests: VerificationRequest[];
   savedListingIds: string[];
   toggleSaveListing: (listingId: string) => Promise<void>;
+  favoriteListingIds: string[];
+  toggleFavoriteListing: (listingId: string) => Promise<void>;
+  myWallShares: WallShare[];
+  reshareToWall: (listing: Listing, note?: string) => Promise<boolean>;
+  removeWallReshare: (listingIdOrShareId: string) => Promise<void>;
+  subscribeUserWallShares: (userId: string, onUpdate: (shares: WallShare[]) => void) => () => void;
   pinnedListingIds: string[];
   togglePinListing: (listingId: string) => void;
   pinnedFilters: PinnedLocationFilter[];
@@ -664,9 +671,18 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [reviews, setReviews] = useState<Review[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [verificationRequests, setVerificationRequests] = useState<VerificationRequest[]>([]);
+  const [myWallShares, setMyWallShares] = useState<WallShare[]>([]);
   const [localSavedIds, setLocalSavedIds] = useState<string[]>(() => {
     try {
       const raw = localStorage.getItem('bikay_saved');
+      return raw ? (JSON.parse(raw) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [localFavoriteIds, setLocalFavoriteIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('bikay_favorites');
       return raw ? (JSON.parse(raw) as string[]) : [];
     } catch {
       return [];
@@ -1807,6 +1823,7 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setNeedsLocationRegistration(false);
         setMyListings([]);
         setMyAds([]);
+        setMyWallShares([]);
         setAdminAllListings([]);
         setAdminAllAds([]);
         setAdminDbAdSpaces([]);
@@ -1915,8 +1932,18 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           const payload: Record<string, unknown> = {
             uid: user.uid,
             displayName: cleanDisplayName,
+            usernameChangeCount: 0,
             avatarUrl: (user.photoURL || '').slice(0, 500),
             bio: `Local member in ${cityObj.name}, ${lockedCountry.name}.`.slice(0, 320),
+            privacySettings: {
+              showOnlineStatus: true,
+              showLocationLevel: 'full',
+              allowDirectMessages: 'everyone',
+              showSocialLinks: true,
+              showSavedAndFavorites: true,
+            },
+            publicSavedIds: [],
+            favoriteListingIds: [],
             countryCode: lockedCountry.code,
             countryLocked: true,
             state: stateObj.name.slice(0, 80),
@@ -2226,6 +2253,14 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         query(collection(db, 'advertisements'), where('ownerId', '==', uid), limit(60)),
         (snap) => setMyAds(snap.docs.map((d) => d.data() as Advertisement)),
         (err) => handleListenerError(err, OperationType.LIST, 'advertisements')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'wallShares'), where('userId', '==', uid), limit(60)),
+        (snap) => setMyWallShares(snap.docs.map((d) => d.data() as WallShare)),
+        (err) => handleListenerError(err, OperationType.LIST, 'wallShares')
       )
     );
 
@@ -4359,6 +4394,11 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [user, userPrivate, localSavedIds]
   );
 
+  const favoriteListingIds = useMemo(
+    () => (user && userPublic?.favoriteListingIds ? userPublic.favoriteListingIds : localFavoriteIds),
+    [user, userPublic?.favoriteListingIds, localFavoriteIds]
+  );
+
   const unreadNotificationCount = useMemo(
     () => notifications.filter((n) => !n.read).length,
     [notifications]
@@ -4586,9 +4626,109 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           handleFirestoreError(err, OperationType.UPDATE, `usersPrivate/${user.uid}`);
         }
       }
+      if (user && userPublic && userPublic.privacySettings?.showSavedAndFavorites !== false) {
+        try {
+          await updateDoc(doc(db, 'usersPublic', user.uid), {
+            publicSavedIds: next.slice(0, 60),
+            updatedAt: serverTimestamp(),
+          });
+        } catch {
+          // Non-critical public saved mirror
+        }
+      }
       showToast(exists ? 'Removed from saved items' : 'Saved to your watchlist');
     },
-    [savedListingIds, user, userPrivate, showToast]
+    [savedListingIds, user, userPrivate, userPublic, showToast]
+  );
+
+  const toggleFavoriteListing = useCallback(
+    async (listingId: string) => {
+      const exists = favoriteListingIds.includes(listingId);
+      const next = exists
+        ? favoriteListingIds.filter((id) => id !== listingId)
+        : [listingId, ...favoriteListingIds].slice(0, 60);
+
+      setLocalFavoriteIds(next);
+      try {
+        localStorage.setItem('bikay_favorites', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+
+      if (user && userPublic) {
+        try {
+          await updateDoc(doc(db, 'usersPublic', user.uid), {
+            favoriteListingIds: next,
+            updatedAt: serverTimestamp(),
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.UPDATE, `usersPublic/${user.uid}`);
+        }
+      }
+      showToast(exists ? 'Removed from favorites' : 'Added to Favorites');
+    },
+    [favoriteListingIds, user, userPublic, showToast]
+  );
+
+  const reshareToWall = useCallback(
+    async (listing: Listing, note?: string): Promise<boolean> => {
+      if (!user) {
+        openAuthModal('login');
+        showToast('Sign in to share ads onto your profile Wall');
+        return false;
+      }
+      const cleanId = `share_${user.uid}_${listing.id}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+      const cleanNote = (note || '').trim().slice(0, 240);
+      try {
+        const refDoc = doc(db, 'wallShares', cleanId);
+        const existingShare = myWallShares.find((s) => s.id === cleanId || s.listingId === listing.id);
+        if (existingShare) {
+          await updateDoc(refDoc, { note: cleanNote });
+          showToast('Updated your Wall share note');
+        } else {
+          await setDoc(refDoc, {
+            id: cleanId,
+            userId: user.uid,
+            listingId: listing.id,
+            listingTitle: listing.title.slice(0, 120),
+            listingPrice: Math.max(0, Number(listing.price) || 0),
+            listingCurrency: listing.currency,
+            listingCategory: listing.category.slice(0, 64),
+            listingCity: (listing.city || 'Local').slice(0, 80),
+            listingCountryCode: listing.countryCode,
+            ...(listing.imageUrls?.[0] ? { listingImageUrl: listing.imageUrls[0].slice(0, 500) } : {}),
+            ...(listing.listingMode ? { listingMode: listing.listingMode } : {}),
+            ...(listing.sellerId ? { originalSellerId: listing.sellerId.slice(0, 128) } : {}),
+            ...(listing.sellerName ? { originalSellerName: listing.sellerName.slice(0, 80) } : {}),
+            ...(cleanNote ? { note: cleanNote } : {}),
+            createdAt: serverTimestamp(),
+          });
+          showToast('Shared onto your Profile Wall!');
+        }
+        return true;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `wallShares/${cleanId}`);
+        showToast('Could not share to Wall — please make sure this listing is published');
+        return false;
+      }
+    },
+    [user, myWallShares, openAuthModal, showToast]
+  );
+
+  const removeWallReshare = useCallback(
+    async (listingIdOrShareId: string) => {
+      if (!user) return;
+      const targetId = listingIdOrShareId.startsWith('share_')
+        ? listingIdOrShareId
+        : `share_${user.uid}_${listingIdOrShareId}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+      try {
+        await deleteDoc(doc(db, 'wallShares', targetId));
+        showToast('Removed from your Profile Wall');
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `wallShares/${targetId}`);
+      }
+    },
+    [user, showToast]
   );
 
   const togglePinListing = useCallback(
@@ -5140,6 +5280,33 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         },
         () => {
           onUpdate(publicProfilesCacheRef.current[userId] || null);
+        }
+      );
+      return unsub;
+    },
+    []
+  );
+
+  const subscribeUserWallShares = useCallback(
+    (userId: string, onUpdate: (shares: WallShare[]) => void): (() => void) => {
+      if (!/^[a-zA-Z0-9_-]{1,128}$/.test(userId) || userId.startsWith('sample_seller_')) {
+        onUpdate([]);
+        return () => {};
+      }
+      const q = query(collection(db, 'wallShares'), where('userId', '==', userId), limit(60));
+      const unsub = onSnapshot(
+        q,
+        (snap) => {
+          const items = snap.docs.map((d) => d.data() as WallShare);
+          items.sort((a, b) => {
+            const aSec = (a.createdAt as { seconds?: number } | undefined)?.seconds || 0;
+            const bSec = (b.createdAt as { seconds?: number } | undefined)?.seconds || 0;
+            return bSec - aSec;
+          });
+          onUpdate(items);
+        },
+        () => {
+          onUpdate([]);
         }
       );
       return unsub;
@@ -5986,6 +6153,12 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     verificationRequests,
     savedListingIds,
     toggleSaveListing,
+    favoriteListingIds,
+    toggleFavoriteListing,
+    myWallShares,
+    reshareToWall,
+    removeWallReshare,
+    subscribeUserWallShares,
     pinnedListingIds,
     togglePinListing,
     pinnedFilters,

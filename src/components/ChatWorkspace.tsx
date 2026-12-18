@@ -4,22 +4,28 @@ import {
   Archive,
   ArrowLeft,
   Ban,
+  Check,
+  CheckCheck,
   CheckCircle2,
   ExternalLink,
   Flag,
+  Image as ImageIcon,
   LifeBuoy,
   Loader2,
   MessageSquare,
   Mic,
   MoreVertical,
+  Reply,
   RotateCcw,
   Search,
   Send,
   ShieldCheck,
   ShoppingBag,
+  SmilePlus,
   Square,
   Tag,
   Volume2,
+  X,
 } from 'lucide-react';
 import {
   collection,
@@ -33,7 +39,7 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { uploadMediaFile } from '../lib/imageUploader';
+import { compressAndUploadImage, uploadMediaFile } from '../lib/imageUploader';
 import { formatCurrency, formatRelativeTime } from '../data/localization';
 import { useBikay } from '../context/BikayContext';
 import { BLUEPRINT_LIMITS, type ChatMessage, type Listing, type UserPublic } from '../types/marketplace';
@@ -128,6 +134,20 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const [threadStatusFilter, setThreadStatusFilter] = useState<'all' | 'active' | 'closed'>('all');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [peerPresenceById, setPeerPresenceById] = useState<Record<string, UserPublic | null>>({});
+const QUICK_REACTIONS = ['👍', '❤️', '🤝', '🔥'] as const;
+
+function formatChatDayLabel(ms: number): string {
+  if (!ms) return '';
+  const d = new Date(ms);
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const msgStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const diffDays = Math.round((todayStart - msgStart) / 86400000);
+  if (diffDays === 0) return 'Today';
+  if (diffDays === 1) return 'Yesterday';
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
   const [draftText, setDraftText] = useState('');
   const [offerInput, setOfferInput] = useState('');
   const [showOfferBox, setShowOfferBox] = useState(false);
@@ -137,6 +157,15 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSec, setRecordingSec] = useState(0);
   const [uploadingAudio, setUploadingAudio] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [replyTarget, setReplyTarget] = useState<{
+    id: string;
+    senderName: string;
+    text: string;
+  } | null>(null);
+  const [openReactionMsgId, setOpenReactionMsgId] = useState<string | null>(null);
+  const [lightboxImageUrl, setLightboxImageUrl] = useState<string | null>(null);
+  const [nowTick, setNowTick] = useState(() => Date.now());
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
@@ -144,6 +173,14 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const recTimerRef = useRef<number | null>(null);
   const recSecRef = useRef(0);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const lastTypingWriteRef = useRef<number>(0);
+  const lastReadSyncRef = useRef<string>('');
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTick(Date.now()), 2000);
+    return () => window.clearInterval(id);
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -208,6 +245,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
   useEffect(() => {
     setShowThreadMenu(false);
+    setReplyTarget(null);
+    setOpenReactionMsgId(null);
     if (!user || !selectedId) {
       setMessages([]);
       return;
@@ -229,6 +268,24 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
     return () => unsub();
   }, [user, selectedId]);
+
+  useEffect(() => {
+    if (!user || !activeConversation) return;
+    const isBuyer = user.uid === activeConversation.buyerId;
+    const readField = isBuyer ? 'buyerLastReadAt' : 'sellerLastReadAt';
+    const myLastRead = (isBuyer ? activeConversation.buyerLastReadAt : activeConversation.sellerLastReadAt) || 0;
+    const latestMsg = messages[messages.length - 1];
+    const latestFromPeer = latestMsg && latestMsg.senderId !== user.uid;
+    const syncKey = `${activeConversation.id}_${messages.length}_${latestMsg?.id || 'empty'}`;
+    if (lastReadSyncRef.current === syncKey) return;
+    if (myLastRead === 0 || latestFromPeer) {
+      lastReadSyncRef.current = syncKey;
+      void updateDoc(doc(db, 'conversations', activeConversation.id), {
+        [readField]: Date.now(),
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+    }
+  }, [user, activeConversation, messages]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -269,11 +326,39 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     return null;
   }, [draftText, messages, user]);
 
+  const isPeerTyping = useMemo(() => {
+    if (!user || !activeConversation) return false;
+    const isBuyer = user.uid === activeConversation.buyerId;
+    const peerTypingAt = isBuyer
+      ? activeConversation.sellerTypingAt || 0
+      : activeConversation.buyerTypingAt || 0;
+    return peerTypingAt > 0 && nowTick - peerTypingAt <= 6500;
+  }, [user, activeConversation, nowTick]);
+
+  const peerLastReadAt = useMemo(() => {
+    if (!user || !activeConversation) return 0;
+    const isBuyer = user.uid === activeConversation.buyerId;
+    return (isBuyer ? activeConversation.sellerLastReadAt : activeConversation.buyerLastReadAt) || 0;
+  }, [user, activeConversation]);
+
+  const updateTypingHeartbeat = (typingActive: boolean) => {
+    if (!user || !activeConversation || !chatAllowed) return;
+    const now = Date.now();
+    if (typingActive && now - lastTypingWriteRef.current < 2200) return;
+    lastTypingWriteRef.current = typingActive ? now : 0;
+    const field = user.uid === activeConversation.buyerId ? 'buyerTypingAt' : 'sellerTypingAt';
+    void updateDoc(doc(db, 'conversations', activeConversation.id), {
+      [field]: typingActive ? now : 0,
+      updatedAt: serverTimestamp(),
+    }).catch(() => {});
+  };
+
   const sendMessageContent = async (
     textOverride?: string,
     offerOverride?: number,
     audioUrl?: string,
-    audioDurationSec?: number
+    audioDurationSec?: number,
+    imageUrl?: string
   ) => {
     if (!user || !activeConversation) return;
     if (!chatAllowed) {
@@ -290,11 +375,13 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         : showOfferBox && offerInput
         ? Number(offerInput)
         : undefined;
-    if (!cleanText && !offerNum && !audioUrl) return;
+    if (!cleanText && !offerNum && !audioUrl && !imageUrl) return;
 
     const finalText =
       cleanText ||
-      (audioUrl
+      (imageUrl
+        ? 'Shared a photo'
+        : audioUrl
         ? `Voice note (${audioDurationSec || 1}s)`
         : `Sent an offer of ${offerNum?.toLocaleString()} ${activeConversation.listingCurrency}`);
     const msgId = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -315,16 +402,35 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       if (audioUrl) {
         payload.audioUrl = audioUrl.slice(0, 500);
         if (typeof audioDurationSec === 'number' && audioDurationSec >= 1) {
-          payload.audioDurationSec = Math.min(300, Math.round(audioDurationSec));
+          payload.audioDurationSec = Math.min(120, Math.round(audioDurationSec));
         }
       }
+      if (imageUrl) {
+        payload.imageUrl = imageUrl.slice(0, 500);
+      }
+      if (replyTarget) {
+        payload.replyToId = replyTarget.id.slice(0, 128);
+        payload.replyToText = `${replyTarget.senderName}: ${replyTarget.text}`.slice(0, 140);
+      }
+
+      const isBuyer = user.uid === activeConversation.buyerId;
+      const typingField = isBuyer ? 'buyerTypingAt' : 'sellerTypingAt';
+      const readField = isBuyer ? 'buyerLastReadAt' : 'sellerLastReadAt';
 
       await setDoc(doc(db, 'conversations', activeConversation.id, 'messages', msgId), payload);
       await updateDoc(doc(db, 'conversations', activeConversation.id), {
-        lastMessage: (audioUrl ? `Voice note (${audioDurationSec || 1}s)` : finalText).slice(0, 500),
+        lastMessage: (imageUrl
+          ? '📷 Photo'
+          : audioUrl
+          ? `Voice note (${audioDurationSec || 1}s)`
+          : finalText
+        ).slice(0, 500),
+        [typingField]: 0,
+        [readField]: Date.now(),
         status: 'active',
         updatedAt: serverTimestamp(),
       });
+      lastTypingWriteRef.current = 0;
 
       // Best-effort Seller Response Speed calculation when seller replies to buyer message
       if (isSellerInThread && userPublic) {
@@ -371,15 +477,54 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         linkTarget: 'messages',
       });
 
-      if (textOverride === undefined && !audioUrl) {
+      if (textOverride === undefined && !audioUrl && !imageUrl) {
         setDraftText('');
         setOfferInput('');
         setShowOfferBox(false);
       }
+      setReplyTarget(null);
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `conversations/${activeConversation.id}/messages/${msgId}`);
     } finally {
       setSending(false);
+    }
+  };
+
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !activeConversation || !user) return;
+    setUploadingPhoto(true);
+    try {
+      const url = await compressAndUploadImage(file, { preserveAnimation: true, maxDim: 1280 });
+      await sendMessageContent(
+        draftText.trim() || 'Shared a photo',
+        undefined,
+        undefined,
+        undefined,
+        url
+      );
+      if (draftText.trim()) setDraftText('');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not upload photo');
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
+  const handleToggleReaction = async (msg: ChatMessage, emoji: string) => {
+    if (!user || !activeConversation) return;
+    const isBuyer = user.uid === activeConversation.buyerId;
+    const field = isBuyer ? 'buyerReaction' : 'sellerReaction';
+    const current = isBuyer ? msg.buyerReaction : msg.sellerReaction;
+    const nextVal = current === emoji ? '' : emoji;
+    setOpenReactionMsgId(null);
+    try {
+      await updateDoc(doc(db, 'conversations', activeConversation.id, 'messages', msg.id), {
+        [field]: nextVal,
+      });
+    } catch {
+      // Non-blocking reaction toggle
     }
   };
 
@@ -610,6 +755,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 const threadListing = listings.find((l) => l.id === c.listingId);
                 const thumbUrl = threadListing?.imageUrls?.[0];
                 const updatedMs = getTimestampMs(c.updatedAt);
+                const myReadAt = (isBuying ? c.buyerLastReadAt : c.sellerLastReadAt) || 0;
+                const peerTypingTs = (isBuying ? c.sellerTypingAt : c.buyerTypingAt) || 0;
+                const threadPeerTyping = peerTypingTs > 0 && nowTick - peerTypingTs <= 6500;
+                const hasUnread = !active && updatedMs > 0 && updatedMs > myReadAt;
                 return (
                   <button
                     key={c.id}
@@ -621,6 +770,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     className={`flex w-full items-start gap-3 px-4 py-3.5 text-start transition-colors cursor-pointer min-h-[72px] ${
                       active
                         ? 'bg-slate-100/90 dark:bg-slate-800/70'
+                        : hasUnread
+                        ? 'bg-emerald-50/45 dark:bg-emerald-950/20 hover:bg-emerald-50/75 dark:hover:bg-emerald-950/30'
                         : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
                     }`}
                   >
@@ -644,14 +795,22 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       )}
                       {!peerPres.hiddenByPrivacy && peerProf && (
                         <span
-                          title={peerPres.isOnlineNow ? 'Online now' : 'Offline'}
+                          title={
+                            peerPres.statusTier === 'online'
+                              ? 'Online now'
+                              : peerPres.statusTier === 'away'
+                              ? 'Recently active'
+                              : 'Offline'
+                          }
                           className="absolute -bottom-0.5 -end-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-white dark:bg-slate-900"
                         >
-                          {peerPres.isOnlineNow ? (
-                            <span className="relative flex h-2.5 w-2.5">
-                              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                          {peerPres.statusTier === 'online' ? (
+                            <span className="relative flex h-2.5 w-2.5 items-center justify-center">
+                              <span className="bk-presence-radar absolute inline-flex h-full w-full rounded-full bg-emerald-400" />
                               <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500" />
                             </span>
+                          ) : peerPres.statusTier === 'away' ? (
+                            <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-amber-400" />
                           ) : (
                             <span className="h-2.5 w-2.5 rounded-full bg-slate-400 dark:bg-slate-600" />
                           )}
@@ -668,6 +827,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                             <span className="shrink-0 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
                               Online
                             </span>
+                          )}
+                          {hasUnread && (
+                            <span
+                              title="Unread activity"
+                              className="h-2 w-2 rounded-full bg-emerald-500 shrink-0"
+                            />
                           )}
                         </div>
                         <span className="font-mono-tabular text-[11px] font-semibold bk-primary-text shrink-0">
@@ -688,8 +853,16 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         )}
                       </div>
                       <p className="mt-1 truncate text-xs text-slate-500 dark:text-slate-400">
-                        {c.status === 'closed' ? 'Closed · ' : ''}
-                        {c.lastMessage}
+                        {threadPeerTyping ? (
+                          <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                            Typing...
+                          </span>
+                        ) : (
+                          <>
+                            {c.status === 'closed' ? 'Closed · ' : ''}
+                            {c.lastMessage}
+                          </>
+                        )}
                       </p>
                     </div>
                   </button>
@@ -738,7 +911,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                           sizeClass="h-10 w-10"
                           roundedClass="rounded-xl"
                           showPresenceDot={!peerPres.hiddenByPrivacy && Boolean(peerProf)}
-                          isOnline={peerPres.isOnlineNow}
+                          presenceTier={peerPres.statusTier}
                         />
                       </div>
                     );
@@ -779,11 +952,17 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                             : activeConversation.buyerName}
                         </button>
                       </span>
-                      <PresenceStatusBadge
-                        profile={activePeerId ? peerPresenceById[activePeerId] : null}
-                        language={language}
-                        size="sm"
-                      />
+                      {isPeerTyping ? (
+                        <span className="inline-flex items-center gap-1 font-semibold text-emerald-600 dark:text-emerald-400">
+                          <span>typing...</span>
+                        </span>
+                      ) : (
+                        <PresenceStatusBadge
+                          profile={activePeerId ? peerPresenceById[activePeerId] : null}
+                          language={language}
+                          size="sm"
+                        />
+                      )}
                       {activeConversation.status === 'closed' && <span>· Closed</span>}
                     </div>
                   </div>
@@ -990,95 +1169,216 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 </div>
               )}
 
-              <div className="flex-1 space-y-3 overflow-y-auto p-4 sm:p-5 min-h-[280px] max-h-[50dvh]">
+              <div className="flex-1 space-y-3 overflow-y-auto p-4 sm:p-5 min-h-[280px] max-h-[52dvh]">
                 {messages.length === 0 ? (
                   <p className="text-center text-xs text-slate-500 dark:text-slate-400 py-8">
                     Start the conversation below or tap a quick reply to arrange a safe local meetup or escrow checkout.
                   </p>
                 ) : (
-                  messages.map((m) => {
+                  messages.map((m, idx) => {
                     const mine = m.senderId === user.uid;
                     const msgMs = getTimestampMs(m.createdAt);
+                    const prevMsgMs = idx > 0 ? getTimestampMs(messages[idx - 1].createdAt) : 0;
+                    const dayLabel = msgMs > 0 ? formatChatDayLabel(msgMs) : '';
+                    const prevDayLabel = prevMsgMs > 0 ? formatChatDayLabel(prevMsgMs) : '';
+                    const showDayDivider = Boolean(dayLabel && dayLabel !== prevDayLabel);
+                    const isSeen = mine && msgMs > 0 && peerLastReadAt >= msgMs;
+                    const reactions = [m.buyerReaction, m.sellerReaction].filter(Boolean) as string[];
+                    const reactionMenuOpen = openReactionMsgId === m.id;
+
                     return (
-                      <div
-                        key={m.id}
-                        className={`flex flex-col ${mine ? 'items-end' : 'items-start'}`}
-                      >
-                        <div
-                          className={`bk-control max-w-[82%] px-4 py-2.5 text-sm ${
-                            mine
-                              ? 'bk-btn-primary'
-                              : 'bg-slate-100 text-slate-900 dark:bg-slate-800 dark:text-slate-100'
-                          }`}
-                        >
-                          {m.offerPrice && (
-                            <p className="mb-1 font-mono-tabular text-xs font-semibold opacity-90">
-                              Offer: {formatCurrency(m.offerPrice, activeConversation.listingCurrency, currency)}
-                            </p>
-                          )}
-                          {m.audioUrl ? (
-                            <div className="space-y-1.5">
-                              <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
-                                <Volume2 className="h-3.5 w-3.5" />
-                                Voice message{m.audioDurationSec ? ` · ${m.audioDurationSec}s` : ''}
-                              </span>
-                              <audio
-                                controls
-                                src={m.audioUrl}
-                                preload="metadata"
-                                className="h-9 w-56 max-w-full"
-                              />
-                            </div>
-                          ) : (
-                            <p className="break-words">{m.text}</p>
-                          )}
-                        </div>
-                        {m.offerPrice && !mine && isSellerInThread && (
-                          <button
-                            type="button"
-                            disabled={sending}
-                            onClick={() =>
-                              void sendMessageContent(
-                                `Accepted your offer of ${m.offerPrice?.toLocaleString()} ${activeConversation.listingCurrency}! You can proceed with protected Escrow checkout or safe local meetup.`
-                              )
-                            }
-                            className="bk-control bk-primary-text mt-1 inline-flex items-center gap-1 border border-current/30 px-2.5 py-1 text-[11px] font-semibold hover:bg-slate-100/70 dark:hover:bg-slate-800/70 cursor-pointer"
-                          >
-                            <CheckCircle2 className="h-3 w-3" />
-                            Accept Offer ({m.offerPrice.toLocaleString()} {activeConversation.listingCurrency})
-                          </button>
+                      <React.Fragment key={m.id}>
+                        {showDayDivider && (
+                          <div className="my-2 flex items-center gap-3">
+                            <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
+                            <span className="font-mono-tabular text-[10px] font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500">
+                              {dayLabel}
+                            </span>
+                            <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
+                          </div>
                         )}
-                        <div className="mt-1 flex items-center gap-2 text-[11px] text-slate-400">
-                          <span>{mine ? 'You' : m.senderName}</span>
-                          {msgMs > 0 && <span>· {formatRelativeTime(msgMs, language)}</span>}
-                          {!mine && abuseReportingEnabled && (
+                        <div className={`group flex flex-col ${mine ? 'items-end' : 'items-start'}`}>
+                          <div
+                            className={`bk-control relative max-w-[84%] px-4 py-2.5 text-sm ${
+                              mine
+                                ? 'bk-btn-primary'
+                                : 'bg-slate-100 text-slate-900 dark:bg-slate-800 dark:text-slate-100'
+                            }`}
+                          >
+                            {m.replyToText && (
+                              <div
+                                className={`mb-2 rounded-lg border-s-2 px-2.5 py-1.5 text-[11px] ${
+                                  mine
+                                    ? 'border-white/60 bg-black/15 text-white/90'
+                                    : 'border-[var(--bk-primary)] bg-white/70 dark:bg-slate-900/60 text-slate-600 dark:text-slate-300'
+                                }`}
+                              >
+                                <p className="truncate font-medium">{m.replyToText}</p>
+                              </div>
+                            )}
+                            {m.offerPrice && (
+                              <p className="mb-1 font-mono-tabular text-xs font-semibold opacity-90">
+                                Offer: {formatCurrency(m.offerPrice, activeConversation.listingCurrency, currency)}
+                              </p>
+                            )}
+                            {m.imageUrl && (
+                              <button
+                                type="button"
+                                onClick={() => setLightboxImageUrl(m.imageUrl!)}
+                                className="mb-1.5 block overflow-hidden rounded-lg border border-black/10 dark:border-white/10 cursor-pointer"
+                              >
+                                <img
+                                  src={m.imageUrl}
+                                  alt="Chat photo"
+                                  referrerPolicy="no-referrer"
+                                  className="max-h-56 w-auto max-w-full object-cover"
+                                />
+                              </button>
+                            )}
+                            {m.audioUrl ? (
+                              <div className="space-y-1.5">
+                                <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                                  <Volume2 className="h-3.5 w-3.5" />
+                                  Voice message{m.audioDurationSec ? ` · ${m.audioDurationSec}s` : ''}
+                                </span>
+                                <audio
+                                  controls
+                                  src={m.audioUrl}
+                                  preload="metadata"
+                                  className="h-9 w-56 max-w-full"
+                                />
+                              </div>
+                            ) : (
+                              (!m.imageUrl || (m.text && m.text !== 'Shared a photo')) && (
+                                <p className="break-words">{m.text}</p>
+                              )
+                            )}
+                          </div>
+
+                          {reactions.length > 0 && (
+                            <div className="mt-1 flex items-center gap-1 text-xs">
+                              {reactions.map((emoji, rIdx) => (
+                                <span
+                                  key={`${m.id}_r_${rIdx}`}
+                                  className="rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-1.5 py-0.5 shadow-xs"
+                                >
+                                  {emoji}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+
+                          {reactionMenuOpen && (
+                            <div className="mt-1 flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-1 shadow-lg">
+                              {QUICK_REACTIONS.map((emoji) => (
+                                <button
+                                  key={emoji}
+                                  type="button"
+                                  onClick={() => void handleToggleReaction(m, emoji)}
+                                  className="rounded-lg px-2 py-1 text-sm hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                >
+                                  {emoji}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+
+                          {m.offerPrice && !mine && isSellerInThread && (
+                            <button
+                              type="button"
+                              disabled={sending}
+                              onClick={() =>
+                                void sendMessageContent(
+                                  `Accepted your offer of ${m.offerPrice?.toLocaleString()} ${activeConversation.listingCurrency}! You can proceed with protected Escrow checkout or safe local meetup.`
+                                )
+                              }
+                              className="bk-control bk-primary-text mt-1 inline-flex items-center gap-1 border border-current/30 px-2.5 py-1 text-[11px] font-semibold hover:bg-slate-100/70 dark:hover:bg-slate-800/70 cursor-pointer"
+                            >
+                              <CheckCircle2 className="h-3 w-3" />
+                              Accept Offer ({m.offerPrice.toLocaleString()} {activeConversation.listingCurrency})
+                            </button>
+                          )}
+
+                          <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+                            <span>{mine ? 'You' : m.senderName}</span>
+                            {msgMs > 0 && <span>· {formatRelativeTime(msgMs, language)}</span>}
+                            {mine && (
+                              <span
+                                title={isSeen ? 'Seen' : 'Delivered'}
+                                className={`inline-flex items-center gap-0.5 ${
+                                  isSeen ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : ''
+                                }`}
+                              >
+                                {isSeen ? (
+                                  <>
+                                    <CheckCheck className="h-3.5 w-3.5" />
+                                    <span>Seen</span>
+                                  </>
+                                ) : (
+                                  <Check className="h-3 w-3" />
+                                )}
+                              </span>
+                            )}
                             <button
                               type="button"
                               onClick={() =>
-                                openReportModal({
-                                  targetType: 'message',
-                                  targetId: activeConversation.id,
-                                  targetTitle: activeConversation.listingTitle,
-                                  targetOwnerId: m.senderId,
-                                  subtitle: `Message from ${m.senderName}`,
-                                  prefillDetails: m.audioUrl
-                                    ? `Reported voice message (${m.audioDurationSec || 0}s) from ${m.senderName}.`
-                                    : `Reported message from ${m.senderName}: "${m.text.slice(0, 140)}"`,
-                                })
+                                setReplyTarget({ id: m.id, senderName: m.senderName, text: m.text })
                               }
-                              title="Report this message"
-                              aria-label={`Report message from ${m.senderName}`}
-                              className="inline-flex items-center gap-0.5 text-[11px] text-slate-400 hover:text-rose-500 cursor-pointer"
+                              className="inline-flex items-center gap-0.5 text-[11px] text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
                             >
-                              <Flag className="h-2.5 w-2.5" />
-                              <span>Report</span>
+                              <Reply className="h-2.5 w-2.5" />
+                              <span>Reply</span>
                             </button>
-                          )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setOpenReactionMsgId((curr) => (curr === m.id ? null : m.id))
+                              }
+                              className="inline-flex items-center gap-0.5 text-[11px] text-slate-400 hover:text-amber-500 cursor-pointer"
+                            >
+                              <SmilePlus className="h-2.5 w-2.5" />
+                              <span>React</span>
+                            </button>
+                            {!mine && abuseReportingEnabled && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openReportModal({
+                                    targetType: 'message',
+                                    targetId: activeConversation.id,
+                                    targetTitle: activeConversation.listingTitle,
+                                    targetOwnerId: m.senderId,
+                                    subtitle: `Message from ${m.senderName}`,
+                                    prefillDetails: m.audioUrl
+                                      ? `Reported voice message (${m.audioDurationSec || 0}s) from ${m.senderName}.`
+                                      : `Reported message from ${m.senderName}: "${m.text.slice(0, 140)}"`,
+                                  })
+                                }
+                                title="Report this message"
+                                aria-label={`Report message from ${m.senderName}`}
+                                className="inline-flex items-center gap-0.5 text-[11px] text-slate-400 hover:text-rose-500 cursor-pointer"
+                              >
+                                <Flag className="h-2.5 w-2.5" />
+                                <span>Report</span>
+                              </button>
+                            )}
+                          </div>
                         </div>
-                      </div>
+                      </React.Fragment>
                     );
                   })
                 )}
+
+                {isPeerTyping && (
+                  <div className="flex items-start">
+                    <div className="bk-control inline-flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 px-3.5 py-2.5">
+                      <span className="bk-typing-dot-1 h-2 w-2 rounded-full bg-emerald-500" />
+                      <span className="bk-typing-dot-2 h-2 w-2 rounded-full bg-emerald-500" />
+                      <span className="bk-typing-dot-3 h-2 w-2 rounded-full bg-emerald-500" />
+                    </div>
+                  </div>
+                )}
+
                 <div ref={messagesEndRef} />
               </div>
 
@@ -1163,7 +1463,49 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   </div>
                 )}
 
+                {replyTarget && (
+                  <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bk-inset px-3 py-2 text-xs">
+                    <div className="min-w-0">
+                      <p className="font-semibold bk-primary-text">
+                        Replying to {replyTarget.senderName}
+                      </p>
+                      <p className="truncate text-slate-500 dark:text-slate-400">
+                        {replyTarget.text}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setReplyTarget(null)}
+                      aria-label="Cancel reply"
+                      className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer shrink-0"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                )}
+
                 <div className="flex items-center gap-2">
+                  <input
+                    ref={photoInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => void handlePhotoUpload(e)}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={!chatAllowed || uploadingPhoto || sending || isRecording}
+                    onClick={() => photoInputRef.current?.click()}
+                    aria-label="Send photo in chat"
+                    title="Send photo"
+                    className="bk-control inline-flex h-11 items-center justify-center border border-slate-300 dark:border-slate-700 px-3 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 shrink-0 cursor-pointer"
+                  >
+                    {uploadingPhoto ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <ImageIcon className="h-4 w-4" />
+                    )}
+                  </button>
                   <button
                     type="button"
                     disabled={!chatAllowed}
@@ -1215,7 +1557,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     disabled={!chatAllowed || isRecording}
                     maxLength={BLUEPRINT_LIMITS.MESSAGE_MAX}
                     value={draftText}
-                    onChange={(e) => setDraftText(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setDraftText(val);
+                      updateTypingHeartbeat(val.trim().length > 0);
+                    }}
+                    onBlur={() => updateTypingHeartbeat(false)}
                     placeholder={
                       isRecording
                         ? `Recording (${recordingSec}s)... tap Stop to send`
@@ -1227,7 +1574,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   />
                   <button
                     type="submit"
-                    disabled={sending || !chatAllowed || isRecording || uploadingAudio}
+                    disabled={sending || !chatAllowed || isRecording || uploadingAudio || uploadingPhoto}
                     className="bk-btn-accent inline-flex h-11 items-center gap-1.5 px-4 text-xs font-semibold disabled:opacity-50 shrink-0 cursor-pointer"
                   >
                     {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
@@ -1239,6 +1586,32 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           )}
         </section>
       </div>
+
+      {lightboxImageUrl && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Chat image viewer"
+          onClick={() => setLightboxImageUrl(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxImageUrl(null)}
+            aria-label="Close image preview"
+            className="absolute right-4 top-4 rounded-full bg-white/15 p-2 text-white hover:bg-white/25 cursor-pointer"
+          >
+            <X className="h-5 w-5" />
+          </button>
+          <img
+            src={lightboxImageUrl}
+            alt="Full size chat attachment"
+            referrerPolicy="no-referrer"
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[88dvh] max-w-full rounded-xl object-contain shadow-2xl"
+          />
+        </div>
+      )}
     </div>
   );
 };

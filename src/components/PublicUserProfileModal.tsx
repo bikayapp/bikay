@@ -2,15 +2,23 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Award,
+  Bookmark,
+  Calendar,
   Clock,
   Copy,
+  Edit3,
   ExternalLink,
   Flag,
+  Heart,
+  Info,
   Loader2,
+  Lock,
   MapPin,
+  Megaphone,
   Package,
   Phone,
   QrCode,
+  Repeat2,
   Search,
   Share2,
   ShieldCheck,
@@ -18,16 +26,22 @@ import {
   ShoppingCart,
   Star,
   Store,
+  Trash2,
   Truck,
   UserCheck,
   UserPlus,
   Video,
-  X,
 } from 'lucide-react';
 import { formatCurrency } from '../data/localization';
 import { getWorldCountry } from '../data/worldLocations';
 import { useBikay } from '../context/BikayContext';
-import type { Listing, ListingMode, MarketplaceVertical, UserPublic } from '../types/marketplace';
+import type {
+  Listing,
+  ListingCategory,
+  MarketplaceVertical,
+  UserPublic,
+  WallShare,
+} from '../types/marketplace';
 import { ListingVisual } from './ListingVisual';
 import {
   PresenceStatusBadge,
@@ -39,34 +53,100 @@ import { SOCIAL_PLATFORMS, SocialMediaLinksBar } from './SocialMediaIcons';
 import { StoreQrModal } from './StoreQrModal';
 import { VerificationTicksBadge } from './VerificationTicksBadge';
 
+export type ProfilePageSection =
+  | 'posted_ads'
+  | 'store'
+  | 'shop_products'
+  | 'wall_reshares'
+  | 'saved_ads'
+  | 'favorites'
+  | 'about';
+
 interface PublicUserProfileModalProps {
   userId: string;
   fallback?: {
     displayName?: string;
     verified?: boolean;
     countryCode?: string;
+    username?: string;
   };
   onClose: () => void;
   onSelectListing: (listing: Listing) => void;
+  onViewProfile?: (target: {
+    userId: string;
+    displayName?: string;
+    verified?: boolean;
+    countryCode?: string;
+    username?: string;
+  }) => void;
+  onEditOwnProfile?: () => void;
+}
+
+function formatRegistrationDate(createdAt: unknown): string {
+  if (!createdAt) return 'Active member';
+  try {
+    let dateObj: Date | null = null;
+    if (typeof (createdAt as { toDate?: () => Date }).toDate === 'function') {
+      dateObj = (createdAt as { toDate: () => Date }).toDate();
+    } else if (typeof (createdAt as { seconds?: number }).seconds === 'number') {
+      dateObj = new Date((createdAt as { seconds: number }).seconds * 1000);
+    } else if (typeof createdAt === 'number') {
+      dateObj = new Date(createdAt);
+    } else if (typeof createdAt === 'string') {
+      dateObj = new Date(createdAt);
+    }
+    if (!dateObj || Number.isNaN(dateObj.getTime())) return 'Active member';
+    return dateObj.toLocaleDateString(undefined, {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    });
+  } catch {
+    return 'Active member';
+  }
+}
+
+function countWords(text?: string): number {
+  if (!text) return 0;
+  const trimmed = text.trim();
+  if (!trimmed) return 0;
+  return trimmed.split(/\s+/).length;
 }
 
 /**
- * Mutual Public Storefront & Member Profile Modal:
- * Allows any buyer, seller, or admin to explore another member's storefront,
- * trust rating distribution, verified KYC/phone badges, delivery rates,
- * searchable inventory with instant Add-to-Cart for COD store items, and buyer reviews.
+ * Full-Page User Profile & Storefront View:
+ * Opens as a full page whenever a user profile is clicked anywhere in Bikay.
+ * Includes 7 structured profile sections:
+ * 1. Posted Ads
+ * 2. Store
+ * 3. Shop Products
+ * 4. Wall Reshares
+ * 5. Saved Ads
+ * 6. Favorites
+ * 7. About (4–5,000 word story, registration date, username change count, social icons, reviews)
  */
-export const PublicUserProfileModal: React.FC<PublicUserProfileModalProps> = ({
+export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
   userId,
   fallback,
   onClose,
   onSelectListing,
+  onViewProfile,
+  onEditOwnProfile,
 }) => {
   const {
     user,
     listings,
+    myListings,
     reviews,
     currency,
+    savedListingIds,
+    toggleSaveListing,
+    favoriteListingIds,
+    toggleFavoriteListing,
+    myWallShares,
+    reshareToWall,
+    removeWallReshare,
+    subscribeUserWallShares,
     reportedListingIds,
     followedSellerIds,
     toggleFollowSeller,
@@ -90,20 +170,27 @@ export const PublicUserProfileModal: React.FC<PublicUserProfileModalProps> = ({
   const storeCodFeatureEnabled = isFeatureEnabled('storefront_cod');
 
   const [profile, setProfile] = useState<UserPublic | null>(null);
+  const [wallShares, setWallShares] = useState<WallShare[]>([]);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<'listings' | 'reviews'>('listings');
+  const [activeSection, setActiveSection] = useState<ProfilePageSection>('posted_ads');
   const [verticalFilter, setVerticalFilter] = useState<MarketplaceVertical | 'all'>('all');
-  const [modeFilter, setModeFilter] = useState<'all' | ListingMode>('all');
-  const [storeSearch, setStoreSearch] = useState('');
+  const [sectionSearch, setSectionSearch] = useState('');
   const [showQrModal, setShowQrModal] = useState(false);
   const [showFullAbout, setShowFullAbout] = useState(false);
   const [showDataSaverVideo, setShowDataSaverVideo] = useState(false);
+  const [reshareModalListing, setReshareModalListing] = useState<Listing | null>(null);
+  const [reshareNote, setReshareNote] = useState('');
+  const [reshareSaving, setReshareSaving] = useState(false);
+
+  const isOwnProfile = Boolean(user && user.uid === userId);
+  const isFollowed = followedSellerIds.includes(userId);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
     setShowFullAbout(false);
     setShowDataSaverVideo(false);
+    setSectionSearch('');
 
     void getPublicProfile(userId, fallback).then((resolved) => {
       if (active) {
@@ -119,35 +206,94 @@ export const PublicUserProfileModal: React.FC<PublicUserProfileModalProps> = ({
       }
     });
 
+    const unsubWall = subscribeUserWallShares(userId, (shares) => {
+      if (active) {
+        setWallShares(shares);
+      }
+    });
+
     return () => {
       active = false;
       unsubPresence();
+      unsubWall();
     };
-  }, [userId, fallback, getPublicProfile, subscribeToUserPresence]);
+  }, [userId, fallback, getPublicProfile, subscribeToUserPresence, subscribeUserWallShares]);
 
-  const isOwnProfile = Boolean(user && user.uid === userId);
-  const isFollowed = followedSellerIds.includes(userId);
-
-  const allMemberListings = useMemo(
-    () => listings.filter((l) => l.sellerId === userId && !reportedListingIds.includes(l.id)),
-    [listings, userId, reportedListingIds]
+  const effectiveWallShares = useMemo(
+    () => (isOwnProfile && myWallShares.length >= wallShares.length ? myWallShares : wallShares),
+    [isOwnProfile, myWallShares, wallShares]
   );
 
-  const memberListings = useMemo(() => {
-    const q = storeSearch.trim().toLowerCase();
-    return allMemberListings.filter((l) => {
+  const allMemberListings = useMemo(() => {
+    const source = isOwnProfile
+      ? Array.from(
+          new Map([...myListings, ...listings.filter((l) => l.sellerId === userId)].map((l) => [l.id, l])).values()
+        )
+      : listings.filter((l) => l.sellerId === userId);
+    return source.filter((l) => !reportedListingIds.includes(l.id));
+  }, [isOwnProfile, myListings, listings, userId, reportedListingIds]);
+
+  const postedAds = useMemo(
+    () => allMemberListings.filter((l) => l.listingMode !== 'store_product'),
+    [allMemberListings]
+  );
+
+  const shopProducts = useMemo(
+    () => allMemberListings.filter((l) => l.listingMode === 'store_product'),
+    [allMemberListings]
+  );
+
+  const canViewSavedAndFavorites =
+    isOwnProfile || profile?.privacySettings?.showSavedAndFavorites !== false;
+
+  const profileSavedListings = useMemo(() => {
+    if (!canViewSavedAndFavorites) return [];
+    const ids = isOwnProfile ? savedListingIds : profile?.publicSavedIds || [];
+    const allPool = [...listings, ...myListings];
+    return ids
+      .map((id) => allPool.find((l) => l.id === id))
+      .filter((l): l is Listing => Boolean(l));
+  }, [canViewSavedAndFavorites, isOwnProfile, savedListingIds, profile?.publicSavedIds, listings, myListings]);
+
+  const profileFavoriteListings = useMemo(() => {
+    if (!canViewSavedAndFavorites) return [];
+    const ids = isOwnProfile ? favoriteListingIds : profile?.favoriteListingIds || [];
+    const allPool = [...listings, ...myListings];
+    return ids
+      .map((id) => allPool.find((l) => l.id === id))
+      .filter((l): l is Listing => Boolean(l));
+  }, [canViewSavedAndFavorites, isOwnProfile, favoriteListingIds, profile?.favoriteListingIds, listings, myListings]);
+
+  const filterListingSlice = (items: Listing[]) => {
+    const q = sectionSearch.trim().toLowerCase();
+    return items.filter((l) => {
       if (verticalFilter !== 'all' && l.vertical !== verticalFilter) return false;
-      const m: ListingMode = l.listingMode === 'store_product' ? 'store_product' : 'classified_ad';
-      if (modeFilter !== 'all' && m !== modeFilter) return false;
       if (q && !`${l.title} ${l.category} ${l.city}`.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [allMemberListings, verticalFilter, modeFilter, storeSearch]);
+  };
 
-  const storeProductsCount = useMemo(
-    () => allMemberListings.filter((l) => l.listingMode === 'store_product').length,
-    [allMemberListings]
+  const filteredPostedAds = useMemo(
+    () => filterListingSlice(postedAds),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [postedAds, verticalFilter, sectionSearch]
   );
+
+  const filteredShopProducts = useMemo(
+    () => filterListingSlice(shopProducts),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [shopProducts, verticalFilter, sectionSearch]
+  );
+
+  const filteredWallShares = useMemo(() => {
+    const q = sectionSearch.trim().toLowerCase();
+    if (!q) return effectiveWallShares;
+    return effectiveWallShares.filter((s) =>
+      `${s.listingTitle} ${s.listingCategory} ${s.listingCity} ${s.originalSellerName || ''} ${s.note || ''}`
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [effectiveWallShares, sectionSearch]);
 
   const memberReviews = useMemo(
     () => reviews.filter((r) => r.sellerId === userId),
@@ -197,6 +343,14 @@ export const PublicUserProfileModal: React.FC<PublicUserProfileModalProps> = ({
     return SOCIAL_PLATFORMS.some((plat) => Boolean(profile.socialLinks?.[plat.id]?.trim()));
   }, [profile?.privacySettings?.showSocialLinks, profile?.socialLinks]);
 
+  const registeredDateLabel = useMemo(
+    () => formatRegistrationDate(profile?.createdAt),
+    [profile?.createdAt]
+  );
+
+  const usernameChangesCount = profile?.usernameChangeCount ?? 0;
+  const aboutWordCount = useMemo(() => countWords(profile?.about), [profile?.about]);
+
   const storefrontShareUrl = useMemo(() => {
     return `${window.location.origin}/?${
       profile?.username
@@ -229,67 +383,277 @@ export const PublicUserProfileModal: React.FC<PublicUserProfileModalProps> = ({
     }
   };
 
+  const handleOpenListingFromWall = (share: WallShare) => {
+    const found = listings.find((l) => l.id === share.listingId);
+    if (found) {
+      onSelectListing(found);
+      return;
+    }
+    const synthetic: Listing = {
+      id: share.listingId,
+      sellerId: share.originalSellerId || userId,
+      sellerName: share.originalSellerName || displayName,
+      sellerVerified: false,
+      vertical: 'products',
+      listingMode: share.listingMode || 'classified_ad',
+      title: share.listingTitle,
+      description: share.note || `${share.listingTitle} shared on ${displayName}'s Bikay Wall.`,
+      category: (share.listingCategory || 'Electronics') as ListingCategory,
+      condition: 'Good',
+      price: share.listingPrice,
+      currency: share.listingCurrency,
+      countryCode: share.listingCountryCode,
+      state: '',
+      city: share.listingCity,
+      lat: 0,
+      lng: 0,
+      imageUrls: share.listingImageUrl ? [share.listingImageUrl] : [],
+      status: 'active',
+      viewsCount: 0,
+      createdAt: share.createdAt,
+      updatedAt: share.createdAt,
+    };
+    onSelectListing(synthetic);
+  };
+
+  const handleConfirmReshare = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reshareModalListing) return;
+    setReshareSaving(true);
+    try {
+      const ok = await reshareToWall(reshareModalListing, reshareNote);
+      if (ok) {
+        setReshareModalListing(null);
+        setReshareNote('');
+      }
+    } finally {
+      setReshareSaving(false);
+    }
+  };
+
+  const profileSections: {
+    id: ProfilePageSection;
+    label: string;
+    count?: number;
+    icon: React.ReactNode;
+  }[] = [
+    {
+      id: 'posted_ads',
+      label: 'Posted Ads',
+      count: postedAds.length,
+      icon: <Megaphone className="h-3.5 w-3.5 shrink-0" />,
+    },
+    {
+      id: 'store',
+      label: 'Store',
+      icon: <Store className="h-3.5 w-3.5 shrink-0" />,
+    },
+    {
+      id: 'shop_products',
+      label: 'Shop Products',
+      count: shopProducts.length,
+      icon: <ShoppingBag className="h-3.5 w-3.5 shrink-0" />,
+    },
+    {
+      id: 'wall_reshares',
+      label: 'Wall Reshares',
+      count: effectiveWallShares.length,
+      icon: <Repeat2 className="h-3.5 w-3.5 shrink-0" />,
+    },
+    {
+      id: 'saved_ads',
+      label: 'Saved Ads',
+      count: canViewSavedAndFavorites ? profileSavedListings.length : undefined,
+      icon: <Bookmark className="h-3.5 w-3.5 shrink-0" />,
+    },
+    {
+      id: 'favorites',
+      label: 'Favorites',
+      count: canViewSavedAndFavorites ? profileFavoriteListings.length : undefined,
+      icon: <Heart className="h-3.5 w-3.5 shrink-0" />,
+    },
+    {
+      id: 'about',
+      label: 'About',
+      icon: <Info className="h-3.5 w-3.5 shrink-0" />,
+    },
+  ];
+
+  const renderListingCard = (ad: Listing) => {
+    const canQuickCart =
+      storeCodFeatureEnabled &&
+      !isOwnProfile &&
+      ad.listingMode === 'store_product' &&
+      ad.status === 'active' &&
+      Boolean(ad.codAvailable);
+    const isFav = favoriteListingIds.includes(ad.id);
+    const isSaved = savedListingIds.includes(ad.id);
+    const isReshared = myWallShares.some((s) => s.listingId === ad.id);
+
+    return (
+      <div
+        key={ad.id}
+        className="bk-listing-card flex flex-col justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bk-surface p-3.5 shadow-sm"
+      >
+        <div className="flex items-start gap-3">
+          <button
+            type="button"
+            onClick={() => onSelectListing(ad)}
+            className="flex min-w-0 flex-1 items-start gap-3 text-left cursor-pointer"
+          >
+            <div className="h-20 w-20 shrink-0 overflow-hidden rounded-xl bg-slate-100 dark:bg-slate-900">
+              <ListingVisual
+                imageUrls={ad.imageUrls}
+                title={ad.title}
+                category={ad.category}
+                dataSaver={dataSaverMode}
+              />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="truncate font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                {ad.listingMode === 'store_product'
+                  ? `Shop Product${ad.codAvailable ? ' · COD' : ''}`
+                  : 'Posted Ad'}{' '}
+                · {ad.category} · {ad.city}
+              </p>
+              <p className="mt-0.5 line-clamp-2 text-sm font-semibold text-slate-900 dark:text-white">
+                {ad.title}
+              </p>
+              <p className="mt-1 font-mono-tabular text-sm font-bold bk-primary-text">
+                {formatCurrency(ad.price, ad.currency, currency)}
+              </p>
+            </div>
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 dark:border-slate-800 pt-2.5">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void toggleFavoriteListing(ad.id)}
+              title={isFav ? 'Remove from Favorites' : 'Add to Favorites'}
+              className={`bk-control inline-flex items-center gap-1 border px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer min-h-[34px] ${
+                isFav
+                  ? 'border-rose-300 bg-rose-50 text-rose-600 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-300'
+                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Heart className={`h-3.5 w-3.5 ${isFav ? 'fill-current' : ''}`} />
+              <span>{isFav ? 'Favorited' : 'Favorite'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void toggleSaveListing(ad.id)}
+              title={isSaved ? 'Remove from Saved Ads' : 'Save Ad'}
+              className={`bk-control inline-flex items-center gap-1 border px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer min-h-[34px] ${
+                isSaved
+                  ? 'bk-active-primary'
+                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Bookmark className={`h-3.5 w-3.5 ${isSaved ? 'fill-current' : ''}`} />
+              <span>{isSaved ? 'Saved' : 'Save'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setReshareNote('');
+                setReshareModalListing(ad);
+              }}
+              title="Share onto your Profile Wall"
+              className={`bk-control inline-flex items-center gap-1 border px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer min-h-[34px] ${
+                isReshared
+                  ? 'border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300'
+                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Repeat2 className="h-3.5 w-3.5" />
+              <span>{isReshared ? 'On Wall' : 'Share to Wall'}</span>
+            </button>
+          </div>
+
+          {canQuickCart && (
+            <button
+              type="button"
+              onClick={() => addToCart(ad, undefined, 1)}
+              className="bk-btn-accent inline-flex items-center gap-1 px-3 py-1.5 text-[11px] font-semibold cursor-pointer min-h-[34px]"
+            >
+              <ShoppingCart className="h-3.5 w-3.5" />
+              <span>Add to Cart</span>
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={`Public profile of ${displayName}`}
-      onClick={onClose}
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-sm sm:items-center sm:p-6"
+      role="region"
+      aria-label={`Full profile page of ${displayName}`}
+      className="min-h-[82vh] pb-20"
     >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="bk-surface max-h-[92dvh] w-full max-w-3xl overflow-y-auto rounded-t-3xl sm:rounded-[var(--bk-radius-card)] border border-slate-200 dark:border-slate-800 shadow-2xl"
-      >
-        {/* Sticky Top Bar with Mobile Back */}
-        <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 bk-bar-surface px-4 sm:px-6 py-3.5">
+      {/* Full-Page Top Navigation Bar */}
+      <div className="sticky top-0 z-20 border-b border-slate-200 dark:border-slate-800 bk-bar-surface">
+        <div className="bk-container flex items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={onClose}
-              aria-label="Back"
-              className="bk-control inline-flex h-9 items-center gap-1 border border-slate-200 dark:border-slate-700 px-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+              className="bk-control inline-flex items-center gap-1.5 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0 min-h-[40px]"
             >
               <ArrowLeft className="h-4 w-4" />
-              <span className="sm:hidden">Back</span>
+              <span>Back</span>
             </button>
             <div className="min-w-0">
               <p className="truncate font-display text-sm sm:text-base font-bold text-slate-900 dark:text-white">
                 {isOwnProfile
-                  ? 'My Public Profile Preview'
+                  ? `${displayName} (My Profile)`
                   : profile?.hasStore && profile.storeName
-                    ? profile.storeName
-                    : `${displayName}'s Profile`}
+                  ? `${displayName} · ${profile.storeName}`
+                  : displayName}
               </p>
-              {profile?.username && (
-                <p className="truncate font-mono-tabular text-[11px] bk-primary-text">
-                  @{profile.username}
-                </p>
-              )}
+              <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-slate-500 dark:text-slate-400">
+                {profile?.username && (
+                  <span className="font-mono-tabular font-semibold bk-primary-text">
+                    @{profile.username}
+                  </span>
+                )}
+                <PresenceStatusBadge profile={profile} language={language} size="sm" />
+              </div>
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {isOwnProfile && onEditOwnProfile && (
+              <button
+                type="button"
+                onClick={onEditOwnProfile}
+                className="bk-btn-primary inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold cursor-pointer min-h-[40px]"
+              >
+                <Edit3 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Edit Profile</span>
+              </button>
+            )}
             {cartCount > 0 && (
               <button
                 type="button"
-                onClick={() => {
-                  onClose();
-                  setShowCartDrawer(true);
-                }}
-                className="bk-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold cursor-pointer min-h-[38px]"
+                onClick={() => setShowCartDrawer(true)}
+                className="bk-btn-accent inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold cursor-pointer min-h-[40px]"
               >
-                <ShoppingBag className="h-3.5 w-3.5 bk-accent-text" />
+                <ShoppingBag className="h-3.5 w-3.5" />
                 <span>Cart ({cartCount})</span>
               </button>
             )}
             <button
               type="button"
               onClick={() => setShowQrModal(true)}
-              className="bk-control inline-flex items-center gap-1.5 border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-h-[38px]"
+              className="bk-control inline-flex items-center gap-1.5 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-h-[40px]"
             >
               <QrCode className="h-3.5 w-3.5 bk-accent-text" />
-              <span className="hidden sm:inline">QR Poster</span>
+              <span className="hidden md:inline">QR Poster</span>
             </button>
             <a
               href={`https://wa.me/?text=${encodeURIComponent(
@@ -297,92 +661,87 @@ export const PublicUserProfileModal: React.FC<PublicUserProfileModalProps> = ({
               )}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="bk-control inline-flex items-center gap-1.5 border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 px-3 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 min-h-[38px]"
+              className="bk-control hidden sm:inline-flex items-center gap-1.5 border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 px-3 py-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 min-h-[40px]"
             >
               <ExternalLink className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">WhatsApp</span>
+              <span>WhatsApp</span>
             </a>
             <button
               type="button"
               onClick={() => void handleShareProfile()}
-              className="bk-control inline-flex items-center gap-1.5 border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-h-[38px]"
+              className="bk-control inline-flex items-center gap-1.5 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-h-[40px]"
             >
               <Share2 className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Share</span>
             </button>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close member profile"
-              className="bk-control flex h-9 w-9 items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-            >
-              <X className="h-4 w-4" />
-            </button>
           </div>
         </div>
+      </div>
 
+      {/* Main Full-Page Container */}
+      <div className="bk-container px-4 py-6 sm:px-6 lg:px-8 space-y-6">
         {loading && !profile ? (
-          <div className="flex flex-col items-center justify-center py-16 gap-3">
-            <Loader2 className="h-7 w-7 animate-spin bk-primary-text" />
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Loading member storefront &amp; ratings...
+          <div className="bk-surface flex flex-col items-center justify-center border border-slate-200 dark:border-slate-800 py-24 gap-3">
+            <Loader2 className="h-8 w-8 animate-spin bk-primary-text" />
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              Loading member profile, wall reshares, store &amp; reviews...
             </p>
           </div>
         ) : (
-          <div className="p-5 sm:p-6 space-y-6">
-            {/* Member & Storefront Hero with Animated Cover, Avatar, Bio, Video & Social Links */}
-            <div className="overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bk-inset">
+          <>
+            {/* Profile Hero Card */}
+            <div className="bk-surface overflow-hidden border border-slate-200 dark:border-slate-800 shadow-sm">
               <ProfileCoverBackdrop
                 coverUrl={profile?.coverUrl}
                 coverFocus={profile?.coverFocus}
                 coverAnimation={profile?.coverAnimation}
                 dataSaverMode={dataSaverMode}
-                heightClass="h-36 sm:h-48"
+                heightClass="h-44 sm:h-60 lg:h-72"
               >
-                <div className="relative z-10 flex h-full items-start justify-between p-3.5 sm:p-5">
-                  <span className="inline-flex items-center gap-1.5 rounded-lg bg-black/50 backdrop-blur-md px-2.5 py-1 text-[11px] font-semibold text-white">
-                    <MapPin className="h-3 w-3 text-emerald-300" />
+                <div className="relative z-10 flex h-full items-start justify-between p-4 sm:p-6">
+                  <span className="inline-flex items-center gap-1.5 rounded-lg bg-black/55 backdrop-blur-md px-3 py-1.5 text-xs font-semibold text-white">
+                    <MapPin className="h-3.5 w-3.5 text-emerald-300" />
                     <span>{countryInfo.name}</span>
                   </span>
                   {profile?.hasStore && profile.storeCodEnabled && (
-                    <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-600/90 backdrop-blur-md px-2.5 py-1 text-[11px] font-semibold text-white">
-                      <Truck className="h-3 w-3" />
-                      <span>COD Store</span>
+                    <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600/90 backdrop-blur-md px-3 py-1.5 text-xs font-semibold text-white">
+                      <Truck className="h-3.5 w-3.5" />
+                      <span>Cash on Delivery Store</span>
                     </span>
                   )}
                 </div>
               </ProfileCoverBackdrop>
 
-              <div className="p-4 sm:p-6 space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4 relative z-10">
-                  <div className="flex flex-col sm:flex-row sm:items-end gap-3 sm:gap-4 min-w-0">
-                    <div className="-mt-14 sm:-mt-16 shrink-0 self-start sm:self-auto">
+              <div className="p-5 sm:p-6 lg:p-8 space-y-5">
+                <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 relative z-10">
+                  <div className="flex flex-col sm:flex-row sm:items-end gap-4 min-w-0">
+                    <div className="-mt-16 sm:-mt-20 shrink-0 self-start sm:self-auto">
                       <ProfileAvatar
                         src={profile?.avatarUrl}
                         name={displayName}
                         styleMode={profile?.avatarStyle}
                         fitMode={profile?.avatarFit}
-                        sizeClass="h-20 w-20 sm:h-24 sm:w-24"
+                        sizeClass="h-24 w-24 sm:h-28 sm:w-28"
                         roundedClass="rounded-2xl"
-                        isOnline={presenceState.isOnlineNow}
+                        presenceTier={presenceState.statusTier}
                         showPresenceDot={!presenceState.hiddenByPrivacy}
                       />
                     </div>
 
-                    <div className="min-w-0 space-y-1">
+                    <div className="min-w-0 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2">
-                        <h2 className="truncate font-display text-lg sm:text-xl font-bold text-slate-900 dark:text-white">
+                        <h1 className="truncate font-display text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white">
                           {displayName}
-                        </h2>
+                        </h1>
                         {profile?.username && (
                           <button
                             type="button"
                             onClick={() => {
                               void navigator.clipboard?.writeText(storefrontShareUrl);
-                              showToast(`Copied storefront link (@${profile.username})`);
+                              showToast(`Copied profile link (@${profile.username})`);
                             }}
-                            className="font-mono-tabular text-xs font-semibold bk-primary-text hover:underline cursor-pointer"
-                            title="Copy storefront link"
+                            className="font-mono-tabular text-xs sm:text-sm font-semibold bk-primary-text hover:underline cursor-pointer"
+                            title="Copy direct profile link"
                           >
                             @{profile.username}
                           </button>
@@ -396,15 +755,27 @@ export const PublicUserProfileModal: React.FC<PublicUserProfileModalProps> = ({
                         />
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-                        <PresenceStatusBadge profile={profile} language={language} size="sm" />
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm">
+                        <PresenceStatusBadge profile={profile} language={language} size="md" />
+                        <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">
+                          ·
+                        </span>
                         <span className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-300">
                           <MapPin className="h-3.5 w-3.5 bk-accent-text shrink-0" />
                           <span>{formattedLocation}</span>
                         </span>
                       </div>
 
-                      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                      <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono-tabular text-xs text-slate-500 dark:text-slate-400">
+                        <span className="inline-flex items-center gap-1 font-sans">
+                          <Calendar className="h-3.5 w-3.5 bk-primary-text" />
+                          Joined {registeredDateLabel}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-sans">
+                          Username changes: <strong className="font-mono-tabular text-slate-700 dark:text-slate-200">{usernameChangesCount}</strong>
+                        </span>
+                        <span aria-hidden="true">·</span>
                         <span>
                           {subscriptionPlans.find((p) => p.id === (profile?.subscriptionTier || 'free'))
                             ?.name || 'Free Starter'}
@@ -435,7 +806,7 @@ export const PublicUserProfileModal: React.FC<PublicUserProfileModalProps> = ({
                           className="inline-flex items-center gap-1 underline hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
                         >
                           ID {userId.slice(0, 10)}
-                          <Copy className="h-2.5 w-2.5" />
+                          <Copy className="h-3 w-3" />
                         </button>
                       </p>
                     </div>
@@ -446,7 +817,7 @@ export const PublicUserProfileModal: React.FC<PublicUserProfileModalProps> = ({
                       <button
                         type="button"
                         onClick={() => toggleFollowSeller(userId, displayName)}
-                        className={`bk-control inline-flex items-center gap-1.5 border px-4 py-2 text-xs font-semibold cursor-pointer transition-colors min-h-[42px] ${
+                        className={`bk-control inline-flex items-center gap-1.5 border px-4 py-2.5 text-xs sm:text-sm font-semibold cursor-pointer transition-colors min-h-[44px] ${
                           isFollowed
                             ? 'bk-btn-primary border-transparent'
                             : 'border-slate-300 dark:border-slate-700 bk-surface text-slate-800 dark:text-slate-100 bk-hover-primary'
@@ -455,12 +826,12 @@ export const PublicUserProfileModal: React.FC<PublicUserProfileModalProps> = ({
                         {isFollowed ? (
                           <>
                             <UserCheck className="h-4 w-4" />
-                            <span>Following Seller</span>
+                            <span>Following</span>
                           </>
                         ) : (
                           <>
                             <UserPlus className="h-4 w-4" />
-                            <span>Follow Seller</span>
+                            <span>Follow Member</span>
                           </>
                         )}
                       </button>
@@ -476,7 +847,7 @@ export const PublicUserProfileModal: React.FC<PublicUserProfileModalProps> = ({
                               subtitle: countryInfo.name,
                             })
                           }
-                          className="bk-control inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 bk-surface px-3.5 py-2 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer whitespace-nowrap shrink-0 min-h-[42px]"
+                          className="bk-control inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 bk-surface px-3.5 py-2.5 text-xs sm:text-sm font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer whitespace-nowrap shrink-0 min-h-[44px]"
                         >
                           <Flag className="h-3.5 w-3.5" />
                           <span>{profile?.hasStore ? 'Report Store' : 'Report'}</span>
@@ -486,127 +857,74 @@ export const PublicUserProfileModal: React.FC<PublicUserProfileModalProps> = ({
                   )}
                 </div>
 
-                {profile?.hasStore && profile.storeName && (
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bk-surface px-4 py-3">
-                    <div className="min-w-0">
-                      <p className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold bk-primary-text">
-                        <Store className="h-4 w-4 bk-accent-text shrink-0" />
-                        {profile.storeName}
-                      </p>
-                      {profile.storeTagline && (
-                        <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
-                          {profile.storeTagline}
-                        </p>
-                      )}
-                    </div>
-                    <div className="space-y-0.5 text-right">
-                      {profile.storeCodEnabled && (
-                        <span className="inline-flex items-center gap-1.5 font-mono-tabular text-xs font-semibold bk-primary-text">
-                          <Truck className="h-3.5 w-3.5 bk-accent-text" />
-                          Cash on Delivery (COD)
-                        </span>
-                      )}
-                      {(typeof profile.localDeliveryFee === 'number' ||
-                        typeof profile.nationalDeliveryFee === 'number') && (
-                        <p className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
-                          {typeof profile.localDeliveryFee === 'number' &&
-                            `Local: ${formatCurrency(
-                              profile.localDeliveryFee,
-                              profile.preferredCurrency || countryInfo.currency,
-                              currency
-                            )}`}
-                          {typeof profile.localDeliveryFee === 'number' &&
-                            typeof profile.nationalDeliveryFee === 'number' &&
-                            ' · '}
-                          {typeof profile.nationalDeliveryFee === 'number' &&
-                            `Nationwide: ${formatCurrency(
-                              profile.nationalDeliveryFee,
-                              profile.preferredCurrency || countryInfo.currency,
-                              currency
-                            )}`}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                {/* Short Bio & About Section on User Products / Storefront */}
-                {(profile?.bio || profile?.about) && (
-                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bk-surface p-3.5 sm:p-4 space-y-2">
+                {/* Short Bio & Intro Video */}
+                {(profile?.bio || profile?.profileVideoUrl) && (
+                  <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
                     {profile?.bio && (
-                      <p className="text-xs sm:text-sm font-medium leading-relaxed text-slate-800 dark:text-slate-100">
-                        {profile.bio}
-                      </p>
-                    )}
-                    {profile?.about && (
-                      <div className={profile.bio ? 'border-t border-slate-100 dark:border-slate-800 pt-2' : ''}>
+                      <div
+                        className={`rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-4 ${
+                          profile?.profileVideoUrl ? 'lg:col-span-7' : 'lg:col-span-12'
+                        }`}
+                      >
                         <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500 mb-1">
-                          About {profile.storeName || displayName}
+                          Short Bio
                         </p>
-                        <p className="whitespace-pre-line text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                          {showFullAbout || profile.about.length <= 180
-                            ? profile.about
-                            : `${profile.about.slice(0, 180).trim()}...`}
+                        <p className="text-sm font-medium leading-relaxed text-slate-800 dark:text-slate-100">
+                          {profile.bio}
                         </p>
-                        {profile.about.length > 180 && (
-                          <button
-                            type="button"
-                            onClick={() => setShowFullAbout((v) => !v)}
-                            className="mt-1 text-[11px] font-semibold bk-primary-text hover:underline cursor-pointer"
-                          >
-                            {showFullAbout ? 'Show less' : 'Read full about'}
-                          </button>
+                      </div>
+                    )}
+
+                    {profile?.profileVideoUrl && (
+                      <div
+                        className={`rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-3.5 space-y-2 ${
+                          profile?.bio ? 'lg:col-span-5' : 'lg:col-span-12'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100">
+                            <Video className="h-3.5 w-3.5 bk-accent-text" />
+                            <span>Intro Video (10–15s)</span>
+                          </span>
+                          {dataSaverMode && !showDataSaverVideo && (
+                            <button
+                              type="button"
+                              onClick={() => setShowDataSaverVideo(true)}
+                              className="bk-control border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-[11px] font-semibold bk-primary-text cursor-pointer"
+                            >
+                              Load video
+                            </button>
+                          )}
+                        </div>
+                        {(!dataSaverMode || showDataSaverVideo) && (
+                          <div className="overflow-hidden rounded-lg bg-black aspect-video max-h-56 w-full">
+                            <video
+                              src={profile.profileVideoUrl}
+                              controls
+                              playsInline
+                              muted
+                              loop
+                              preload="metadata"
+                              className="h-full w-full object-contain"
+                            />
+                          </div>
                         )}
                       </div>
                     )}
                   </div>
                 )}
 
-                {/* Short 10-15s Profile Intro Video */}
-                {profile?.profileVideoUrl && (
-                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bk-surface p-3 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100">
-                        <Video className="h-3.5 w-3.5 bk-accent-text" />
-                        <span>Intro Video (10–15s)</span>
-                      </span>
-                      {dataSaverMode && !showDataSaverVideo && (
-                        <button
-                          type="button"
-                          onClick={() => setShowDataSaverVideo(true)}
-                          className="bk-control border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-[11px] font-semibold bk-primary-text cursor-pointer"
-                        >
-                          Load video
-                        </button>
-                      )}
-                    </div>
-                    {(!dataSaverMode || showDataSaverVideo) && (
-                      <div className="overflow-hidden rounded-lg bg-black aspect-video max-h-64 w-full">
-                        <video
-                          src={profile.profileVideoUrl}
-                          controls
-                          playsInline
-                          muted
-                          loop
-                          preload="metadata"
-                          className="h-full w-full object-contain"
-                        />
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* Social Media Accounts with Brand Icons */}
+                {/* Social Media Platform Icons Bar — Clearly visible so visitors recognize connected accounts */}
                 {hasVisibleSocialLinks && (
-                  <div className="space-y-1.5">
-                    <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500">
-                      Connect on Social Media
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-4 space-y-2">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                      Verified Social Media Profiles
                     </p>
-                    <SocialMediaLinksBar socialLinks={profile?.socialLinks} showLabels compact />
+                    <SocialMediaLinksBar socialLinks={profile?.socialLinks} showLabels />
                   </div>
                 )}
 
-                {/* 4-Metric Trust Scorecard */}
+                {/* 4-Metric Trust & Activity Summary */}
                 <div className="grid grid-cols-2 gap-3 border-t border-slate-200 dark:border-slate-800 pt-4 sm:grid-cols-4">
                   <div>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">Trust Rating</p>
@@ -627,14 +945,11 @@ export const PublicUserProfileModal: React.FC<PublicUserProfileModalProps> = ({
                     </p>
                   </div>
                   <div>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">Store &amp; Ads</p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Ads · Shop · Wall
+                    </p>
                     <p className="mt-0.5 font-mono-tabular text-base font-bold text-slate-900 dark:text-white">
-                      {allMemberListings.length}
-                      {storeProductsCount > 0 && (
-                        <span className="ml-1 text-[11px] font-normal text-slate-500 dark:text-slate-400">
-                          ({storeProductsCount} COD)
-                        </span>
-                      )}
+                      {postedAds.length} · {shopProducts.length} · {effectiveWallShares.length}
                     </p>
                   </div>
                   <div>
@@ -647,219 +962,684 @@ export const PublicUserProfileModal: React.FC<PublicUserProfileModalProps> = ({
               </div>
             </div>
 
-            {/* Section Tabs + Storefront Search & Filters */}
-            <div className="space-y-3 border-b border-slate-200 dark:border-slate-800 pb-3">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setTab('listings')}
-                    className={`bk-control inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold cursor-pointer min-h-[40px] ${
-                      tab === 'listings'
-                        ? 'bk-btn-primary'
-                        : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                    }`}
-                  >
-                    <Package className="h-3.5 w-3.5" />
-                    <span>Storefront ({allMemberListings.length})</span>
-                  </button>
-                  {reviewsFeatureEnabled && (
+            {/* 7-Section Profile Navigation Bar */}
+            <div className="bk-surface border border-slate-200 dark:border-slate-800 p-3 sm:p-4 space-y-3">
+              <div
+                role="tablist"
+                aria-label="User profile 7 sections"
+                className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1"
+              >
+                {profileSections.map((sec) => {
+                  const active = activeSection === sec.id;
+                  return (
                     <button
+                      key={sec.id}
                       type="button"
-                      onClick={() => setTab('reviews')}
-                      className={`bk-control inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold cursor-pointer min-h-[40px] ${
-                        tab === 'reviews'
-                          ? 'bk-btn-primary'
-                          : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setActiveSection(sec.id)}
+                      className={`bk-control inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[42px] transition-colors ${
+                        active
+                          ? 'bk-btn-primary shadow-sm'
+                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
                       }`}
                     >
-                      <Award className="h-3.5 w-3.5" />
-                      <span>Verified Reviews ({memberReviews.length})</span>
+                      {sec.icon}
+                      <span>{sec.label}</span>
+                      {typeof sec.count === 'number' && (
+                        <span
+                          className={`font-mono-tabular text-[11px] ${
+                            active ? 'text-emerald-200' : 'text-slate-400 dark:text-slate-500'
+                          }`}
+                        >
+                          ({sec.count})
+                        </span>
+                      )}
                     </button>
-                  )}
-                </div>
+                  );
+                })}
+              </div>
 
-                {tab === 'listings' && allMemberListings.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <select
-                      value={modeFilter}
-                      onChange={(e) => setModeFilter(e.target.value as 'all' | ListingMode)}
-                      aria-label="Filter between store products and ads"
-                      className="bk-control border border-slate-300 dark:border-slate-700 bk-inset px-3 py-1.5 text-xs font-medium cursor-pointer min-h-[38px]"
-                    >
-                      <option value="all">Store &amp; Ads</option>
-                      <option value="store_product">Store Products (COD)</option>
-                      <option value="classified_ad">Classified Ads</option>
-                    </select>
+              {(activeSection === 'posted_ads' ||
+                activeSection === 'shop_products' ||
+                activeSection === 'wall_reshares') && (
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 border-t border-slate-100 dark:border-slate-800 pt-3">
+                  <div className="relative flex-1">
+                    <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
+                    <input
+                      type="search"
+                      value={sectionSearch}
+                      onChange={(e) => setSectionSearch(e.target.value)}
+                      placeholder={`Search ${displayName}'s ${
+                        activeSection === 'posted_ads'
+                          ? 'posted ads'
+                          : activeSection === 'shop_products'
+                          ? 'shop products'
+                          : 'wall reshares'
+                      }...`}
+                      className="bk-control w-full border border-slate-300 dark:border-slate-700 bk-inset pl-9 pr-3 py-2 text-xs sm:text-sm min-h-[42px]"
+                    />
+                  </div>
+                  {(activeSection === 'posted_ads' || activeSection === 'shop_products') && (
                     <select
                       value={verticalFilter}
                       onChange={(e) => setVerticalFilter(e.target.value as MarketplaceVertical | 'all')}
-                      aria-label="Filter member listings by vertical"
-                      className="bk-control border border-slate-300 dark:border-slate-700 bk-inset px-3 py-1.5 text-xs font-medium cursor-pointer min-h-[38px]"
+                      aria-label="Filter by marketplace category hub"
+                      className="bk-control border border-slate-300 dark:border-slate-700 bk-inset px-3 py-2 text-xs font-medium cursor-pointer min-h-[42px]"
                     >
-                      <option value="all">All Verticals</option>
+                      <option value="all">All Categories</option>
                       <option value="products">Products &amp; Goods</option>
                       {realEstateEnabled && <option value="real_estate">Real Estate</option>}
                       {autoEnabled && <option value="auto">Auto &amp; Vehicles</option>}
                     </select>
-                  </div>
-                )}
-              </div>
-
-              {tab === 'listings' && allMemberListings.length > 2 && (
-                <div className="relative">
-                  <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-                  <input
-                    type="search"
-                    value={storeSearch}
-                    onChange={(e) => setStoreSearch(e.target.value)}
-                    placeholder={`Search ${profile?.storeName || displayName}'s items by title, category, or city...`}
-                    className="bk-control w-full border border-slate-300 dark:border-slate-700 bk-inset pl-9 pr-3 py-2 text-xs sm:text-sm"
-                  />
+                  )}
                 </div>
               )}
             </div>
 
-            {tab === 'listings' ? (
-              memberListings.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center text-xs text-slate-500 dark:text-slate-400">
-                  No active listings found for {displayName} under this filter.
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  {memberListings.map((ad) => {
-                    const canQuickCart =
-                      storeCodFeatureEnabled &&
-                      !isOwnProfile &&
-                      ad.listingMode === 'store_product' &&
-                      ad.status === 'active' &&
-                      Boolean(ad.codAvailable);
-                    return (
-                      <div
-                        key={ad.id}
-                        className="bk-listing-card flex items-center gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-3"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onSelectListing(ad);
-                            onClose();
-                          }}
-                          className="flex min-w-0 flex-1 items-center gap-3 text-left cursor-pointer"
-                        >
-                          <div className="h-16 w-16 shrink-0 overflow-hidden rounded-lg bg-slate-100 dark:bg-slate-900">
-                            <ListingVisual
-                              imageUrls={ad.imageUrls}
-                              title={ad.title}
-                              category={ad.category}
-                              dataSaver={dataSaverMode}
-                            />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
-                              {ad.listingMode === 'store_product'
-                                ? `Store${ad.codAvailable ? ' · COD' : ''}`
-                                : 'Ad Post'}{' '}
-                              · {ad.category} · {ad.city}
-                            </p>
-                            <p className="mt-0.5 truncate text-xs sm:text-sm font-semibold text-slate-900 dark:text-white">
-                              {ad.title}
-                            </p>
-                            <p className="mt-1 font-mono-tabular text-xs font-bold bk-primary-text">
-                              {formatCurrency(ad.price, ad.currency, currency)}
-                            </p>
-                          </div>
-                        </button>
-
-                        {canQuickCart && (
-                          <button
-                            type="button"
-                            onClick={() => addToCart(ad, undefined, 1)}
-                            title="Add COD Store item to Cart"
-                            aria-label={`Add ${ad.title} to Cart`}
-                            className="bk-btn-accent inline-flex h-10 w-10 shrink-0 items-center justify-center cursor-pointer"
-                          >
-                            <ShoppingCart className="h-4 w-4" />
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )
-            ) : memberReviews.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center text-xs text-slate-500 dark:text-slate-400 space-y-1.5">
-                <ShieldCheck className="mx-auto h-7 w-7 bk-primary-text" />
-                <p>No written buyer reviews yet. Ratings appear after completed escrow handovers.</p>
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {/* Real Rating Star Breakdown */}
-                <div className="grid grid-cols-1 gap-4 rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-4 sm:grid-cols-12 sm:items-center">
-                  <div className="sm:col-span-4 text-center sm:border-r sm:border-slate-200 sm:dark:border-slate-800 sm:pr-4">
-                    <p className="font-mono-tabular text-3xl font-bold text-slate-900 dark:text-white">
-                      {computedRating.toFixed(1)}
+            {/* SECTION 1: POSTED ADS */}
+            {activeSection === 'posted_ads' && (
+              <section aria-label="Posted Ads" className="space-y-4">
+                {filteredPostedAds.length === 0 ? (
+                  <div className="bk-surface border border-dashed border-slate-300 dark:border-slate-700 p-10 text-center space-y-2">
+                    <Megaphone className="mx-auto h-8 w-8 text-slate-400" />
+                    <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+                      No posted classified ads yet
                     </p>
-                    <div className="mt-1 flex items-center justify-center gap-0.5 text-amber-500">
-                      {[1, 2, 3, 4, 5].map((s) => (
-                        <Star
-                          key={s}
-                          className={`h-3.5 w-3.5 ${
-                            s <= Math.round(computedRating) ? 'fill-current' : 'opacity-25'
-                          }`}
-                        />
-                      ))}
-                    </div>
-                    <p className="mt-1 font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
-                      {memberReviews.length} verified reviews
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      {displayName} has no active classified ads matching this filter. Check their Shop Products or Wall Reshares tabs!
                     </p>
                   </div>
-                  <div className="sm:col-span-8 space-y-1.5">
-                    {ratingBreakdown.map((row) => (
-                      <div key={row.stars} className="flex items-center gap-2 text-[11px]">
-                        <span className="w-8 font-mono-tabular font-semibold text-slate-700 dark:text-slate-300">
-                          {row.stars} ★
-                        </span>
-                        <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
-                          <div
-                            className="h-full rounded-full bg-amber-500 transition-all"
-                            style={{ width: `${row.pct}%` }}
-                          />
+                ) : (
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+                    {filteredPostedAds.map(renderListingCard)}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* SECTION 2: STORE */}
+            {activeSection === 'store' && (
+              <section aria-label="Store" className="space-y-4">
+                {profile?.hasStore && profile.storeName ? (
+                  <div className="bk-surface border border-slate-200 dark:border-slate-800 p-6 space-y-5">
+                    <div className="flex flex-wrap items-start justify-between gap-4">
+                      <div className="space-y-1.5">
+                        <div className="inline-flex items-center gap-2 text-lg sm:text-xl font-display font-bold bk-primary-text">
+                          <Store className="h-5 w-5 bk-accent-text" />
+                          <span>{profile.storeName}</span>
                         </div>
-                        <span className="w-8 text-right font-mono-tabular text-slate-500 dark:text-slate-400">
-                          {row.count}
-                        </span>
+                        {profile.storeTagline && (
+                          <p className="text-sm text-slate-600 dark:text-slate-300">
+                            {profile.storeTagline}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setActiveSection('shop_products')}
+                          className="bk-btn-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold cursor-pointer min-h-[40px]"
+                        >
+                          <ShoppingBag className="h-4 w-4" />
+                          <span>Browse {shopProducts.length} Shop Products</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowQrModal(true)}
+                          className="bk-control inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-h-[40px]"
+                        >
+                          <QrCode className="h-4 w-4 bk-accent-text" />
+                          <span>Store QR Code</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 border-t border-slate-100 dark:border-slate-800 pt-4">
+                      <div className="bk-inset rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-1">
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                          Payment &amp; Fulfillment
+                        </p>
+                        <p className="inline-flex items-center gap-1.5 text-sm font-bold bk-primary-text">
+                          <Truck className="h-4 w-4 bk-accent-text" />
+                          {profile.storeCodEnabled ? 'Cash on Delivery (COD) Active' : 'Escrow & Local Pickup'}
+                        </p>
+                      </div>
+                      <div className="bk-inset rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-1">
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                          Local City Delivery
+                        </p>
+                        <p className="font-mono-tabular text-sm font-bold text-slate-900 dark:text-white">
+                          {typeof profile.localDeliveryFee === 'number' && profile.localDeliveryFee > 0
+                            ? formatCurrency(
+                                profile.localDeliveryFee,
+                                profile.preferredCurrency || countryInfo.currency,
+                                currency
+                              )
+                            : 'Free / Agreed with seller'}
+                        </p>
+                      </div>
+                      <div className="bk-inset rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-1">
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                          Nationwide Shipping
+                        </p>
+                        <p className="font-mono-tabular text-sm font-bold text-slate-900 dark:text-white">
+                          {typeof profile.nationalDeliveryFee === 'number' &&
+                          profile.nationalDeliveryFee > 0
+                            ? formatCurrency(
+                                profile.nationalDeliveryFee,
+                                profile.preferredCurrency || countryInfo.currency,
+                                currency
+                              )
+                            : 'Calculated at checkout'}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="bk-surface border border-dashed border-slate-300 dark:border-slate-700 p-10 text-center space-y-2.5">
+                    <Store className="mx-auto h-9 w-9 text-slate-400" />
+                    <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                      {isOwnProfile
+                        ? 'You have not opened a Cash on Delivery Store yet'
+                        : `${displayName} has not opened a dedicated Storefront yet`}
+                    </p>
+                    <p className="mx-auto max-w-md text-xs text-slate-500 dark:text-slate-400">
+                      {isOwnProfile
+                        ? 'Switch to Seller Mode in Profile Settings to enable your retail Store name, COD shipping rates, and Store QR poster.'
+                        : 'You can still browse their Posted Ads, Wall Reshares, and Reviews on this page.'}
+                    </p>
+                    {isOwnProfile && onEditOwnProfile && (
+                      <button
+                        type="button"
+                        onClick={onEditOwnProfile}
+                        className="bk-btn-accent inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold cursor-pointer min-h-[40px]"
+                      >
+                        Open Store Settings
+                      </button>
+                    )}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* SECTION 3: SHOP PRODUCTS */}
+            {activeSection === 'shop_products' && (
+              <section aria-label="Shop Products" className="space-y-4">
+                {filteredShopProducts.length === 0 ? (
+                  <div className="bk-surface border border-dashed border-slate-300 dark:border-slate-700 p-10 text-center space-y-2">
+                    <ShoppingBag className="mx-auto h-8 w-8 text-slate-400" />
+                    <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+                      No shop products listed yet
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Store products with Cart &amp; Cash on Delivery checkout appear here.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+                    {filteredShopProducts.map(renderListingCard)}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* SECTION 4: WALL RESHARES (Shared Other Ads & Products) */}
+            {activeSection === 'wall_reshares' && (
+              <section aria-label="Wall Reshares" className="space-y-4">
+                {filteredWallShares.length === 0 ? (
+                  <div className="bk-surface border border-dashed border-slate-300 dark:border-slate-700 p-10 text-center space-y-2">
+                    <Repeat2 className="mx-auto h-8 w-8 bk-primary-text" />
+                    <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+                      No ads or products shared on this Wall yet
+                    </p>
+                    <p className="mx-auto max-w-md text-xs text-slate-500 dark:text-slate-400">
+                      {isOwnProfile
+                        ? 'Click "Share to Wall" on any listing or product across the marketplace to recommend it on your Profile Wall.'
+                        : `${displayName} hasn't shared other marketplace ads onto their Wall yet.`}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+                    {filteredWallShares.map((share) => (
+                      <div
+                        key={share.id}
+                        className="bk-surface flex flex-col justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 p-4 shadow-sm"
+                      >
+                        <div className="space-y-2.5">
+                          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                            <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-300">
+                              <Repeat2 className="h-3.5 w-3.5" />
+                              Shared to Wall
+                            </span>
+                            {isOwnProfile && (
+                              <button
+                                type="button"
+                                onClick={() => void removeWallReshare(share.id)}
+                                className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                                Remove
+                              </button>
+                            )}
+                          </div>
+
+                          {share.note && (
+                            <p className="rounded-lg bk-inset border border-slate-200 dark:border-slate-800 px-3 py-2 text-xs italic text-slate-700 dark:text-slate-200">
+                              &ldquo;{share.note}&rdquo;
+                            </p>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => handleOpenListingFromWall(share)}
+                            className="flex w-full items-start gap-3 text-left cursor-pointer group"
+                          >
+                            <div className="h-20 w-20 shrink-0 overflow-hidden rounded-xl bg-slate-100 dark:bg-slate-900">
+                              <ListingVisual
+                                imageUrls={share.listingImageUrl ? [share.listingImageUrl] : []}
+                                title={share.listingTitle}
+                                category={(share.listingCategory || 'Electronics') as ListingCategory}
+                                dataSaver={dataSaverMode}
+                              />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                                {share.listingMode === 'store_product' ? 'Shop Product' : 'Ad'} ·{' '}
+                                {share.listingCategory} · {share.listingCity}
+                              </p>
+                              <p className="mt-0.5 line-clamp-2 text-sm font-semibold text-slate-900 dark:text-white group-hover:underline">
+                                {share.listingTitle}
+                              </p>
+                              <p className="mt-1 font-mono-tabular text-sm font-bold bk-primary-text">
+                                {formatCurrency(share.listingPrice, share.listingCurrency, currency)}
+                              </p>
+                            </div>
+                          </button>
+                        </div>
+
+                        {share.originalSellerName && (
+                          <div className="flex items-center justify-between gap-2 border-t border-slate-100 dark:border-slate-800 pt-2 text-[11px] text-slate-500 dark:text-slate-400">
+                            <span>
+                              Originally posted by{' '}
+                              {share.originalSellerId && onViewProfile ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onViewProfile({
+                                      userId: share.originalSellerId!,
+                                      displayName: share.originalSellerName,
+                                      countryCode: share.listingCountryCode,
+                                    })
+                                  }
+                                  className="font-semibold bk-primary-text hover:underline cursor-pointer"
+                                >
+                                  {share.originalSellerName}
+                                </button>
+                              ) : (
+                                <strong className="text-slate-700 dark:text-slate-200">
+                                  {share.originalSellerName}
+                                </strong>
+                              )}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenListingFromWall(share)}
+                              className="font-semibold bk-accent-text hover:underline cursor-pointer"
+                            >
+                              View Item
+                            </button>
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>
-                </div>
-
-                <div className="space-y-3">
-                  {memberReviews.map((rev) => (
-                    <div
-                      key={rev.id}
-                      className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-4 space-y-1.5"
-                    >
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-semibold text-slate-900 dark:text-white">
-                          {rev.reviewerName}
-                        </span>
-                        <span className="inline-flex items-center gap-1 font-mono-tabular font-semibold text-amber-600 dark:text-amber-400">
-                          <Star className="h-3.5 w-3.5 fill-current" />
-                          {rev.rating.toFixed(1)} / 5.0
-                        </span>
-                      </div>
-                      <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                        {rev.comment}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              </div>
+                )}
+              </section>
             )}
-          </div>
+
+            {/* SECTION 5: SAVED ADS */}
+            {activeSection === 'saved_ads' && (
+              <section aria-label="Saved Ads" className="space-y-4">
+                {!canViewSavedAndFavorites ? (
+                  <div className="bk-surface border border-slate-200 dark:border-slate-800 p-10 text-center space-y-2">
+                    <Lock className="mx-auto h-8 w-8 text-slate-400" />
+                    <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+                      Saved Ads are set to Private
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      {displayName} keeps their saved watchlist private in Profile Privacy settings.
+                    </p>
+                  </div>
+                ) : profileSavedListings.length === 0 ? (
+                  <div className="bk-surface border border-dashed border-slate-300 dark:border-slate-700 p-10 text-center space-y-2">
+                    <Bookmark className="mx-auto h-8 w-8 text-slate-400" />
+                    <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+                      No saved ads yet
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Ads bookmarked with the Save button appear here for quick access.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+                    {profileSavedListings.map(renderListingCard)}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* SECTION 6: FAVORITES (Favorite Ads & Products) */}
+            {activeSection === 'favorites' && (
+              <section aria-label="Favorites" className="space-y-4">
+                {!canViewSavedAndFavorites ? (
+                  <div className="bk-surface border border-slate-200 dark:border-slate-800 p-10 text-center space-y-2">
+                    <Lock className="mx-auto h-8 w-8 text-slate-400" />
+                    <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+                      Favorites are set to Private
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      {displayName} keeps their favorites list private in Profile Privacy settings.
+                    </p>
+                  </div>
+                ) : profileFavoriteListings.length === 0 ? (
+                  <div className="bk-surface border border-dashed border-slate-300 dark:border-slate-700 p-10 text-center space-y-2">
+                    <Heart className="mx-auto h-8 w-8 text-rose-400" />
+                    <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+                      No favorite ads or products yet
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Tap Favorite on any classified ad or shop product to feature it in Favorites.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+                    {profileFavoriteListings.map(renderListingCard)}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* SECTION 7: ABOUT (Full Story 4–5000 words, Registration Date, Username Changes, Social Media Icons, Reviews) */}
+            {activeSection === 'about' && (
+              <section aria-label="About User" className="space-y-6">
+                <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+                  {/* Left: Full About Story + Account History */}
+                  <div className="lg:col-span-7 space-y-6">
+                    <div className="bk-surface border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+                          About {profile?.storeName || displayName}
+                        </h2>
+                        {aboutWordCount > 0 && (
+                          <span className="font-mono-tabular text-xs text-slate-500 dark:text-slate-400">
+                            {aboutWordCount.toLocaleString()} words
+                          </span>
+                        )}
+                      </div>
+
+                      {profile?.bio && (
+                        <div className="rounded-xl bk-inset border border-slate-200 dark:border-slate-800 p-3.5">
+                          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 mb-1">
+                            Short Bio
+                          </p>
+                          <p className="text-sm font-medium text-slate-800 dark:text-slate-100 leading-relaxed">
+                            {profile.bio}
+                          </p>
+                        </div>
+                      )}
+
+                      {profile?.about ? (
+                        <div className="space-y-2">
+                          <p className="whitespace-pre-line text-sm leading-relaxed text-slate-700 dark:text-slate-200">
+                            {showFullAbout || profile.about.length <= 1200
+                              ? profile.about
+                              : `${profile.about.slice(0, 1200).trim()}...`}
+                          </p>
+                          {profile.about.length > 1200 && (
+                            <button
+                              type="button"
+                              onClick={() => setShowFullAbout((v) => !v)}
+                              className="text-xs font-semibold bk-primary-text hover:underline cursor-pointer"
+                            >
+                              {showFullAbout ? 'Collapse full story' : 'Read full story'}
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          {isOwnProfile
+                            ? 'Write 4 to 5,000 words in Edit Profile so buyers know who you are, what you specialize in, and your meetup/delivery preferences.'
+                            : `${displayName} has not written a detailed About story yet.`}
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Verified Reviews inside About */}
+                    {reviewsFeatureEnabled && (
+                      <div className="bk-surface border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+                        <h3 className="inline-flex items-center gap-2 font-display text-base font-bold text-slate-900 dark:text-white">
+                          <Award className="h-4 w-4 bk-accent-text" />
+                          Verified Buyer Reviews ({memberReviews.length})
+                        </h3>
+
+                        {memberReviews.length === 0 ? (
+                          <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-6 text-center text-xs text-slate-500 dark:text-slate-400 space-y-1">
+                            <ShieldCheck className="mx-auto h-6 w-6 bk-primary-text" />
+                            <p>No written buyer reviews yet. Ratings appear after completed handovers.</p>
+                          </div>
+                        ) : (
+                          <div className="space-y-4">
+                            <div className="grid grid-cols-1 gap-4 rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-4 sm:grid-cols-12 sm:items-center">
+                              <div className="sm:col-span-4 text-center sm:border-r sm:border-slate-200 sm:dark:border-slate-800 sm:pr-4">
+                                <p className="font-mono-tabular text-3xl font-bold text-slate-900 dark:text-white">
+                                  {computedRating.toFixed(1)}
+                                </p>
+                                <div className="mt-1 flex items-center justify-center gap-0.5 text-amber-500">
+                                  {[1, 2, 3, 4, 5].map((s) => (
+                                    <Star
+                                      key={s}
+                                      className={`h-3.5 w-3.5 ${
+                                        s <= Math.round(computedRating) ? 'fill-current' : 'opacity-25'
+                                      }`}
+                                    />
+                                  ))}
+                                </div>
+                                <p className="mt-1 font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                                  {memberReviews.length} reviews
+                                </p>
+                              </div>
+                              <div className="sm:col-span-8 space-y-1.5">
+                                {ratingBreakdown.map((row) => (
+                                  <div key={row.stars} className="flex items-center gap-2 text-[11px]">
+                                    <span className="w-8 font-mono-tabular font-semibold text-slate-700 dark:text-slate-300">
+                                      {row.stars} ★
+                                    </span>
+                                    <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                                      <div
+                                        className="h-full rounded-full bg-amber-500 transition-all"
+                                        style={{ width: `${row.pct}%` }}
+                                      />
+                                    </div>
+                                    <span className="w-8 text-right font-mono-tabular text-slate-500 dark:text-slate-400">
+                                      {row.count}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+
+                            <div className="space-y-3">
+                              {memberReviews.map((rev) => (
+                                <div
+                                  key={rev.id}
+                                  className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-4 space-y-1.5"
+                                >
+                                  <div className="flex items-center justify-between text-xs">
+                                    <span className="font-semibold text-slate-900 dark:text-white">
+                                      {rev.reviewerName}
+                                    </span>
+                                    <span className="inline-flex items-center gap-1 font-mono-tabular font-semibold text-amber-600 dark:text-amber-400">
+                                      <Star className="h-3.5 w-3.5 fill-current" />
+                                      {rev.rating.toFixed(1)} / 5.0
+                                    </span>
+                                  </div>
+                                  <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                                    {rev.comment}
+                                  </p>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Right: Registration Metadata, Username Change Counter & Connected Social Media Icons */}
+                  <div className="lg:col-span-5 space-y-6">
+                    <div className="bk-surface border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+                      <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                        Account Transparency &amp; History
+                      </h3>
+                      <dl className="space-y-3 text-xs sm:text-sm">
+                        <div className="flex items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-2.5">
+                          <dt className="text-slate-500 dark:text-slate-400">Member Registered</dt>
+                          <dd className="font-mono-tabular font-semibold text-slate-900 dark:text-white">
+                            {registeredDateLabel}
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-2.5">
+                          <dt className="text-slate-500 dark:text-slate-400">Current @Username</dt>
+                          <dd className="font-mono-tabular font-semibold bk-primary-text">
+                            {profile?.username ? `@${profile.username}` : 'Not set yet'}
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-2.5">
+                          <dt className="text-slate-500 dark:text-slate-400">
+                            Username Changed Count
+                          </dt>
+                          <dd className="font-mono-tabular font-semibold text-slate-900 dark:text-white">
+                            {usernameChangesCount}{' '}
+                            {usernameChangesCount === 1 ? 'time' : 'times'}
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-2.5">
+                          <dt className="text-slate-500 dark:text-slate-400">Live Status</dt>
+                          <dd>
+                            <PresenceStatusBadge profile={profile} language={language} size="sm" />
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-2.5">
+                          <dt className="text-slate-500 dark:text-slate-400">Location</dt>
+                          <dd className="text-right font-medium text-slate-800 dark:text-slate-200">
+                            {formattedLocation}
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between gap-3">
+                          <dt className="text-slate-500 dark:text-slate-400">Verification</dt>
+                          <dd className="font-semibold text-slate-900 dark:text-white">
+                            {isVerified ? 'Verified Seller' : 'Standard Member'}
+                            {profile?.phoneVerified ? ' · Phone OTP' : ''}
+                          </dd>
+                        </div>
+                      </dl>
+                    </div>
+
+                    <div className="bk-surface border border-slate-200 dark:border-slate-800 p-6 space-y-3">
+                      <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                        Social Media Accounts
+                      </h3>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        Verified external platforms linked by {displayName} so buyers know where else to reach or verify them.
+                      </p>
+                      {hasVisibleSocialLinks ? (
+                        <SocialMediaLinksBar socialLinks={profile?.socialLinks} showLabels />
+                      ) : (
+                        <p className="rounded-xl bk-inset border border-dashed border-slate-300 dark:border-slate-700 p-4 text-xs text-slate-500 dark:text-slate-400">
+                          {profile?.privacySettings?.showSocialLinks === false
+                            ? 'Social links are hidden by user privacy preferences.'
+                            : 'No social media accounts added yet.'}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </section>
+            )}
+          </>
         )}
       </div>
+
+      {/* Share to Wall Modal */}
+      {reshareModalListing && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Share item to your Profile Wall"
+          onClick={() => setReshareModalListing(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => void handleConfirmReshare(e)}
+            className="bk-surface w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="inline-flex items-center gap-2 font-display text-base font-bold text-slate-900 dark:text-white">
+                <Repeat2 className="h-4 w-4 bk-accent-text" />
+                <span>Share onto Your Profile Wall</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setReshareModalListing(null)}
+                className="text-xs text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+            <div className="rounded-xl bk-inset border border-slate-200 dark:border-slate-800 p-3">
+              <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                {reshareModalListing.title}
+              </p>
+              <p className="mt-0.5 font-mono-tabular text-xs font-bold bk-primary-text">
+                {formatCurrency(reshareModalListing.price, reshareModalListing.currency, currency)} ·{' '}
+                {reshareModalListing.city}
+              </p>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                Optional Note for Visitors (Recommended)
+              </label>
+              <textarea
+                rows={3}
+                maxLength={240}
+                value={reshareNote}
+                onChange={(e) => setReshareNote(e.target.value)}
+                placeholder="Why are you recommending or sharing this ad on your Wall?"
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bk-inset px-3 py-2 text-xs sm:text-sm"
+              />
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setReshareModalListing(null)}
+                className="bk-control border border-slate-300 dark:border-slate-700 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer min-h-[40px]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={reshareSaving}
+                className="bk-btn-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold cursor-pointer disabled:opacity-60 min-h-[40px]"
+              >
+                {reshareSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>Share to My Wall</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       <StoreQrModal
         isOpen={showQrModal}
@@ -873,3 +1653,6 @@ export const PublicUserProfileModal: React.FC<PublicUserProfileModalProps> = ({
     </div>
   );
 };
+
+// Keep PublicUserProfileModal export alias for existing lazy imports
+export const PublicUserProfileModal = PublicUserProfilePage;
