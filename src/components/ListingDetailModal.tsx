@@ -25,7 +25,9 @@ import {
   Maximize2,
   Megaphone,
   MessageSquare,
+  Minus,
   Package,
+  Plus,
   Repeat2,
   Send,
   Share2,
@@ -116,6 +118,7 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
     t,
     isFeatureEnabled,
     dataSaverMode,
+    cartItems,
     cartCount,
     setShowCartDrawer,
     addToCart,
@@ -156,6 +159,7 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
   const [checkoutBusy, setCheckoutBusy] = useState(false);
   const [chatBusy, setChatBusy] = useState(false);
   const [selectedVariant, setSelectedVariant] = useState<string>(listing.variants?.[0] || '');
+  const [cartQty, setCartQty] = useState<number>(1);
   const [sellerProfile, setSellerProfile] = useState<UserPublic | null>(null);
   const [showCountryToolkit, setShowCountryToolkit] = useState(false);
   const [toolkitInitialTab, setToolkitInitialTab] = useState<'tools' | 'safety' | 'payments'>('tools');
@@ -209,6 +213,7 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
     setWallShareNote('');
     setActiveSectionTab('details');
     setSelectedVariant(listing.variants?.[0] || '');
+    setCartQty(1);
     setPaymentMethod(
       (listing.codAvailable || listing.listingMode === 'store_product') && codEnabled
         ? 'cod_verified'
@@ -1370,6 +1375,28 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
                     </div>
                   )}
 
+                {sellerProfile?.isUnclaimedProfile && sellerProfile.claimStatus !== 'claimed' && (
+                  <div className="bk-control flex flex-wrap items-center justify-between gap-2 border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/20 px-3 py-2 text-[11px]">
+                    <span className="text-amber-900 dark:text-amber-200 font-medium">
+                      Directory Business · Own {listing.storeName || listing.sellerName}?
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onViewProfile?.({
+                          userId: listing.sellerId,
+                          displayName: listing.sellerName,
+                          verified: listing.sellerVerified,
+                          countryCode: listing.countryCode,
+                        })
+                      }
+                      className="font-bold text-amber-800 dark:text-amber-300 hover:underline cursor-pointer whitespace-nowrap"
+                    >
+                      Claim Profile &amp; Ads →
+                    </button>
+                  </div>
+                )}
+
                 {!isOwnListing ? (
                   <div className="flex flex-wrap items-center gap-2">
                     <button
@@ -1393,6 +1420,23 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
                         </>
                       )}
                     </button>
+                    {onViewProfile && (sellerProfile?.hasStore || listing.listingMode === 'store_product') && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onViewProfile({
+                            userId: listing.sellerId,
+                            displayName: listing.sellerName,
+                            verified: listing.sellerVerified,
+                            countryCode: listing.countryCode,
+                          })
+                        }
+                        className="bk-control inline-flex items-center justify-center gap-1.5 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-semibold bk-primary-text hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap shrink-0 min-h-[40px]"
+                      >
+                        <Store className="h-3.5 w-3.5" />
+                        Visit Full Shop →
+                      </button>
+                    )}
                     {abuseReportingEnabled && (
                       <button
                         type="button"
@@ -1451,27 +1495,68 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
                       : 'Buy with Escrow Protection'}
                   </button>
 
-                  {!isOwnListing && escrowEnabled && (
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => addToCart(listing, selectedVariant || undefined, 1)}
-                        className="bk-control bk-primary-text flex flex-1 items-center justify-center gap-1.5 border border-current/30 px-3 py-2.5 text-xs font-semibold hover:bg-slate-100/70 dark:hover:bg-slate-800/70 cursor-pointer transition-colors"
-                      >
-                        <ShoppingBag className="h-3.5 w-3.5" />
-                        Add to Store Cart{selectedVariant ? ` (${selectedVariant})` : ''}
-                      </button>
-                      {cartCount > 0 && (
+                  {!isOwnListing && escrowEnabled && (() => {
+                    const maxOrderQty = Math.max(
+                      1,
+                      Math.min(20, listing.stockQty && listing.stockQty > 0 ? listing.stockQty : 20)
+                    );
+                    const inBagForItem = cartItems
+                      .filter(
+                        (c) =>
+                          c.listingId === listing.id &&
+                          (!selectedVariant || (c.variant || undefined) === selectedVariant)
+                      )
+                      .reduce((sum, c) => sum + c.qty, 0);
+                    return (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="bk-control bk-inset inline-flex items-center border border-slate-300 dark:border-slate-700">
+                          <button
+                            type="button"
+                            aria-label="Decrease quantity"
+                            onClick={() => setCartQty((q) => Math.max(1, q - 1))}
+                            className="flex h-10 w-8 items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                          >
+                            <Minus className="h-3.5 w-3.5" />
+                          </button>
+                          <span className="w-7 text-center font-mono-tabular text-xs font-bold text-slate-900 dark:text-white">
+                            {cartQty}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label="Increase quantity"
+                            onClick={() => setCartQty((q) => Math.min(maxOrderQty, q + 1))}
+                            className="flex h-10 w-8 items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                         <button
                           type="button"
-                          onClick={() => setShowCartDrawer(true)}
-                          className="bk-btn-primary px-3 py-2.5 text-xs font-semibold cursor-pointer"
+                          disabled={listing.stockQty === 0}
+                          onClick={() => addToCart(listing, selectedVariant || undefined, cartQty)}
+                          className="bk-control bk-primary-text flex flex-1 items-center justify-center gap-1.5 border border-current/30 px-3 py-2.5 text-xs font-semibold hover:bg-slate-100/70 dark:hover:bg-slate-800/70 cursor-pointer transition-colors min-h-[42px] whitespace-nowrap disabled:opacity-50"
                         >
-                          Cart ({cartCount})
+                          <ShoppingBag className="h-3.5 w-3.5 shrink-0" />
+                          <span>
+                            {listing.stockQty === 0
+                              ? 'Out of Stock'
+                              : inBagForItem > 0
+                              ? `Add +${cartQty} (${inBagForItem} in Bag)`
+                              : `Add to Bag${selectedVariant ? ` · ${selectedVariant}` : ''}`}
+                          </span>
                         </button>
-                      )}
-                    </div>
-                  )}
+                        {cartCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setShowCartDrawer(true)}
+                            className="bk-btn-primary px-3 py-2.5 text-xs font-semibold cursor-pointer min-h-[42px] whitespace-nowrap"
+                          >
+                            Bag ({cartCount})
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   <div className="grid grid-cols-2 gap-2">
                     <button
@@ -1577,7 +1662,7 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
                           listing.price,
                           listing.currency,
                           currency
-                        )}) on Bikay: ${window.location.origin}/?listing=${encodeURIComponent(listing.id)}`
+                        )}) on Bikay: ${typeof window !== 'undefined' ? window.location.origin : ''}/?listing=${encodeURIComponent(listing.id)}`
                       )}`}
                       target="_blank"
                       rel="noopener noreferrer"

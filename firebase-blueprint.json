@@ -48,6 +48,13 @@
         "customMaxAdPosts": { "type": "number" },
         "customMaxStoreProducts": { "type": "number" },
         "walletEnabled": { "type": "boolean" },
+        "isUnclaimedProfile": { "type": "boolean" },
+        "claimStatus": { "type": "string", "enum": ["unclaimed", "claim_pending", "claimed"] },
+        "claimedByUid": { "type": "string", "maxLength": 128 },
+        "claimSourceLabel": { "type": "string", "maxLength": 80 },
+        "claimSourceUrl": { "type": "string", "maxLength": 300 },
+        "claimContactHint": { "type": "string", "maxLength": 160 },
+        "addedByAdminUid": { "type": "string", "maxLength": 128 },
         "ratingAvg": { "type": "number" },
         "ratingCount": { "type": "number" },
         "completedSales": { "type": "number" },
@@ -144,6 +151,13 @@
         "mileageKm": { "type": "number" },
         "fuelType": { "type": "string", "enum": ["Petrol", "Diesel", "Electric", "Hybrid"] },
         "viewsCount": { "type": "number" },
+        "sourceFeedId": { "type": "string", "maxLength": 128 },
+        "sourceFeedName": { "type": "string", "maxLength": 80 },
+        "externalSourceId": { "type": "string", "maxLength": 128 },
+        "sourceUrl": { "type": "string", "maxLength": 300 },
+        "lastSyncedAt": { "type": "number" },
+        "expiresAt": { "type": "number" },
+        "addedByAdminUid": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -709,7 +723,7 @@
         "actorName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "actorRole": { "type": "string", "enum": ["super_admin", "team_member"] },
         "action": { "type": "string" },
-        "targetType": { "type": "string", "enum": ["user", "listing", "ad", "order", "username", "team", "admin", "setting", "broadcast", "ticket", "report", "system", "wallet"] },
+        "targetType": { "type": "string", "enum": ["user", "listing", "ad", "order", "username", "team", "admin", "setting", "broadcast", "ticket", "report", "system", "wallet", "feed", "claim"] },
         "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "countryCode": { "type": "string", "maxLength": 10 },
         "summary": { "type": "string", "minLength": 2, "maxLength": 240 },
@@ -739,6 +753,59 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "userId", "listingId", "listingTitle", "listingPrice", "listingCurrency", "listingCategory", "listingCity", "listingCountryCode", "originalSellerId", "originalSellerName", "createdAt"]
+    },
+    "FeedSource": {
+      "title": "FeedSource",
+      "description": "Authorized partner API, Shopify store JSON, RSS/XML, or CSV bulk feed configuration managed by Admin or Admin Team.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "providerType": { "type": "string", "enum": ["remotive_jobs", "arbeitnow_jobs", "shopify_json", "rss_atom_xml", "json_feed", "csv_manual"] },
+        "feedUrl": { "type": "string", "maxLength": 500 },
+        "targetVertical": { "type": "string", "enum": ["products", "real_estate", "auto"] },
+        "defaultCategory": { "type": "string", "maxLength": 64 },
+        "countryCode": { "type": "string", "minLength": 2, "maxLength": 2 },
+        "state": { "type": "string", "maxLength": 80 },
+        "city": { "type": "string", "maxLength": 80 },
+        "defaultCurrency": { "type": "string", "minLength": 3, "maxLength": 6 },
+        "targetSellerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "targetSellerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "syncIntervalHours": { "type": "number" },
+        "autoApprove": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "lastSyncedAt": { "type": "number" },
+        "lastImportedCount": { "type": "number" },
+        "lastStatusMessage": { "type": "string", "maxLength": 240 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "providerType", "feedUrl", "targetVertical", "defaultCategory", "countryCode", "state", "city", "defaultCurrency", "targetSellerId", "targetSellerName", "syncIntervalHours", "autoApprove", "active", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "ProfileClaimRequest": {
+      "title": "ProfileClaimRequest",
+      "description": "Verification request submitted by a real business or seller to claim an unclaimed directory profile and transfer its listings.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetProfileId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "targetProfileName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "claimantUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "claimantName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "claimantEmail": { "type": "string", "maxLength": 160 },
+        "businessPhone": { "type": "string", "maxLength": 32 },
+        "websiteOrSocialProof": { "type": "string", "maxLength": 300 },
+        "note": { "type": "string", "maxLength": 400 },
+        "countryCode": { "type": "string", "minLength": 2, "maxLength": 2 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewNote": { "type": "string", "maxLength": 240 },
+        "transferredListingCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "targetProfileId", "targetProfileName", "claimantUid", "claimantName", "claimantEmail", "businessPhone", "note", "countryCode", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -853,6 +920,14 @@
     "/wallShares/{shareId}": {
       "schema": { "$ref": "#/entities/WallShare" },
       "description": "Listings and shop products shared onto members' public profile walls."
+    },
+    "/feedSources/{feedId}": {
+      "schema": { "$ref": "#/entities/FeedSource" },
+      "description": "Admin and Admin Team managed authorized external feed sources for live listing synchronization."
+    },
+    "/profileClaims/{claimId}": {
+      "schema": { "$ref": "#/entities/ProfileClaimRequest" },
+      "description": "Owner verification requests to claim unclaimed directory stores/profiles and transfer listings."
     }
   }
 }

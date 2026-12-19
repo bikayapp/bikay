@@ -44,7 +44,7 @@ import {
   buildHomeCountryShowcaseListings,
   DEFAULT_AD_SPACES,
 } from '../data/catalogSeed';
-import { convertCurrency, formatCurrency, getUIStrings, LANGUAGES, type UIStrings } from '../data/localization';
+import { convertCurrency, CURRENCIES, formatCurrency, getUIStrings, LANGUAGES, type UIStrings } from '../data/localization';
 import { getPresetKeysForProfile } from '../data/countryMarketPresets';
 import {
   autoDetectLocationFromSignals,
@@ -66,10 +66,13 @@ import {
 } from '../data/siteTemplates';
 import { installSupportErrorCapture } from '../lib/supportDiagnostics';
 import {
+  BLUEPRINT_LIMITS,
   BUILTIN_RESERVED_USERNAMES,
   DEFAULT_SUBSCRIPTION_PLANS,
   DEFAULT_TICK_DEFINITIONS,
   FEATURE_CATALOG,
+  LISTING_CATEGORIES,
+  getCategoriesForVertical,
   type AdminAuditAction,
   type AdminAuditLog,
   type AdminRecord,
@@ -82,13 +85,21 @@ import {
   type Conversation,
   type CurrencyCode,
   type EscrowOrder,
+  type FeedPreviewItem,
+  type FeedProviderType,
+  type FeedSource,
   type FeatureKey,
   type FeatureToggleRule,
   type LanguageCode,
   type Listing,
+  type ListingCategory,
+  type ListingCondition,
+  type ListingMode,
   type MarketplaceReport,
+  type MarketplaceVertical,
   type NotificationItem,
   type NotificationType,
+  type ProfileClaimRequest,
   type PublicServiceRoutingConfig,
   type ReportStatus,
   type ReportTargetType,
@@ -578,6 +589,71 @@ interface BikayContextValue {
   siteTheme: SiteThemeConfig;
   saveSiteTheme: (next: SiteThemeConfig) => Promise<void>;
   resetSiteThemeToPreset: (templateId: SiteTemplateId) => Promise<void>;
+  feedSources: FeedSource[];
+  profileClaims: ProfileClaimRequest[];
+  fetchFeedPreview: (params: {
+    providerType: Exclude<FeedProviderType, 'csv_manual'>;
+    feedUrl?: string;
+    countryCode: string;
+    state?: string;
+    city?: string;
+    defaultCurrency: CurrencyCode;
+    targetVertical: MarketplaceVertical;
+    defaultCategory: ListingCategory;
+    maxItems?: number;
+  }) => Promise<{ items: FeedPreviewItem[]; sourceTitle?: string; totalFetched?: number }>;
+  createUnclaimedDirectoryProfile: (params: {
+    displayName: string;
+    storeName?: string;
+    storeTagline?: string;
+    bio?: string;
+    countryCode: string;
+    state?: string;
+    city?: string;
+    sourceLabel?: string;
+    sourceUrl?: string;
+    contactHint?: string;
+    hasStore?: boolean;
+  }) => Promise<UserPublic | null>;
+  saveFeedSource: (params: {
+    id?: string;
+    name: string;
+    providerType: FeedProviderType;
+    feedUrl: string;
+    targetVertical: MarketplaceVertical;
+    defaultCategory: ListingCategory;
+    countryCode: string;
+    state: string;
+    city: string;
+    defaultCurrency: CurrencyCode;
+    targetSellerId: string;
+    targetSellerName: string;
+    syncIntervalHours: number;
+    autoApprove: boolean;
+    active: boolean;
+  }) => Promise<string | null>;
+  deleteFeedSource: (feedId: string) => Promise<void>;
+  importFeedItemsToListings: (params: {
+    feedId?: string;
+    feedName: string;
+    items: FeedPreviewItem[];
+    targetSellerId: string;
+    targetSellerName: string;
+    targetSellerUsername?: string;
+    targetSellerVerified?: boolean;
+    autoApprove: boolean;
+  }) => Promise<{ createdCount: number; updatedCount: number; skippedCount: number }>;
+  submitProfileClaim: (params: {
+    targetProfile: UserPublic;
+    businessPhone: string;
+    websiteOrSocialProof?: string;
+    note: string;
+  }) => Promise<string | null>;
+  resolveProfileClaim: (params: {
+    claim: ProfileClaimRequest;
+    decision: 'approved' | 'rejected';
+    reviewNote?: string;
+  }) => Promise<boolean>;
   toastMessage: string | null;
   showToast: (msg: string) => void;
 }
@@ -818,6 +894,9 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [adminAllReports, setAdminAllReports] = useState<MarketplaceReport[]>([]);
   const [mySupportTickets, setMySupportTickets] = useState<SupportTicket[]>([]);
   const [adminAllSupportTickets, setAdminAllSupportTickets] = useState<SupportTicket[]>([]);
+  const [feedSources, setFeedSources] = useState<FeedSource[]>([]);
+  const [adminProfileClaims, setAdminProfileClaims] = useState<ProfileClaimRequest[]>([]);
+  const [myProfileClaims, setMyProfileClaims] = useState<ProfileClaimRequest[]>([]);
   const [reportModalTarget, setReportModalTarget] = useState<ReportModalTarget | null>(null);
   const [supportCenterState, setSupportCenterState] = useState<{
     open: boolean;
@@ -1112,7 +1191,12 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           }
         }
         const dupSnap = await getDocs(
-          query(collection(db, 'usersPublic'), where('username', '==', clean), limit(2))
+          query(
+            collection(db, 'usersPublic'),
+            where('username', '==', clean),
+            where('ratingCount', '>=', 0),
+            limit(2)
+          )
         );
         const conflict = dupSnap.docs.find((d) => !excludeUid || d.id !== excludeUid);
         if (conflict) {
@@ -1843,6 +1927,9 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setAdminAllReports([]);
         setMySupportTickets([]);
         setAdminAllSupportTickets([]);
+        setFeedSources([]);
+        setAdminProfileClaims([]);
+        setMyProfileClaims([]);
         setWallet(null);
         setWalletTransactions([]);
         setIncomingTransfers([]);
@@ -2046,17 +2133,7 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     let cancelled = false;
     const loadPublicCatalogAndConfig = async () => {
       try {
-        const [
-          reviewsSnap,
-          adsSnap,
-          featuresSnap,
-          siteThemeSnap,
-          adSpacesSnap,
-          ticksSnap,
-          plansSnap,
-          routingSnap,
-          reservedSnap,
-        ] = await Promise.all([
+        const results = await Promise.allSettled([
           getDocs(query(collection(db, 'reviews'), where('rating', '>=', 1), limit(120))),
           getDocs(query(collection(db, 'advertisements'), where('status', '==', 'active'), limit(60))),
           getDocs(query(collection(db, 'featureToggles'), where('enabled', 'in', [true, false]), limit(100))),
@@ -2068,30 +2145,56 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           getDocs(query(collection(db, 'reservedUsernames'), limit(200))),
         ]);
         if (cancelled) return;
-        setReviews(reviewsSnap.docs.map((d) => d.data() as Review));
-        setActiveDbAds(adsSnap.docs.map((d) => d.data() as Advertisement));
-        setFeatureToggleRules(featuresSnap.docs.map((d) => d.data() as FeatureToggleRule));
-        if (!siteThemeSnap.empty) {
+        const [
+          reviewsRes,
+          adsRes,
+          featuresRes,
+          siteThemeRes,
+          adSpacesRes,
+          ticksRes,
+          plansRes,
+          routingRes,
+          reservedRes,
+        ] = results;
+
+        if (reviewsRes.status === 'fulfilled') {
+          setReviews(reviewsRes.value.docs.map((d) => d.data() as Review));
+        }
+        if (adsRes.status === 'fulfilled') {
+          setActiveDbAds(adsRes.value.docs.map((d) => d.data() as Advertisement));
+        }
+        if (featuresRes.status === 'fulfilled') {
+          setFeatureToggleRules(featuresRes.value.docs.map((d) => d.data() as FeatureToggleRule));
+        }
+        if (siteThemeRes.status === 'fulfilled' && !siteThemeRes.value.empty) {
           const preferred =
-            siteThemeSnap.docs.find((d) => d.id === 'active_theme')?.data() ||
-            siteThemeSnap.docs[0].data();
+            siteThemeRes.value.docs.find((d) => d.id === 'active_theme')?.data() ||
+            siteThemeRes.value.docs[0].data();
           setSiteTheme(normalizeSiteTheme(preferred as Partial<SiteThemeConfig>));
         }
-        setActiveDbAdSpaces(adSpacesSnap.docs.map((d) => d.data() as AdSpace));
-        setActiveDbTicks(ticksSnap.docs.map((d) => d.data() as TickDefinition));
-        setActiveDbPlans(plansSnap.docs.map((d) => d.data() as SubscriptionPlan));
-        if (!routingSnap.empty) {
+        if (adSpacesRes.status === 'fulfilled') {
+          setActiveDbAdSpaces(adSpacesRes.value.docs.map((d) => d.data() as AdSpace));
+        }
+        if (ticksRes.status === 'fulfilled') {
+          setActiveDbTicks(ticksRes.value.docs.map((d) => d.data() as TickDefinition));
+        }
+        if (plansRes.status === 'fulfilled') {
+          setActiveDbPlans(plansRes.value.docs.map((d) => d.data() as SubscriptionPlan));
+        }
+        if (routingRes.status === 'fulfilled' && !routingRes.value.empty) {
           const preferred =
-            (routingSnap.docs.find((d) => d.id === 'global')?.data() ||
-              routingSnap.docs[0].data()) as PublicServiceRoutingConfig;
+            (routingRes.value.docs.find((d) => d.id === 'global')?.data() ||
+              routingRes.value.docs[0].data()) as PublicServiceRoutingConfig;
           const merged = { ...DEFAULT_PUBLIC_SERVICE_ROUTING, ...preferred };
           setPublicServiceRouting(merged);
           setActiveServiceRoutingConfig(merged);
         }
-        setReservedUsernames(reservedSnap.docs.map((d) => d.data() as ReservedUsernameRecord));
+        if (reservedRes.status === 'fulfilled') {
+          setReservedUsernames(reservedRes.value.docs.map((d) => d.data() as ReservedUsernameRecord));
+        }
       } catch (err) {
         if (!cancelled && !isFirestoreOfflineError(err)) {
-          handleListenerError(err, OperationType.LIST, 'publicConfig');
+          console.warn('Public catalog config partial load failed:', err);
         }
       }
     };
@@ -2358,12 +2461,33 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           (err) => handleListenerError(err, OperationType.LIST, 'supportTickets')
         )
       );
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'feedSources'), limit(60)),
+          (snap) => setFeedSources(snap.docs.map((d) => d.data() as FeedSource)),
+          (err) => handleListenerError(err, OperationType.LIST, 'feedSources')
+        )
+      );
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'profileClaims'), limit(150)),
+          (snap) => setAdminProfileClaims(snap.docs.map((d) => d.data() as ProfileClaimRequest)),
+          (err) => handleListenerError(err, OperationType.LIST, 'profileClaims')
+        )
+      );
     } else {
       unsubs.push(
         onSnapshot(
           query(collection(db, 'verificationRequests'), where('userId', '==', uid), limit(40)),
           (snap) => setVerificationRequests(snap.docs.map((d) => d.data() as VerificationRequest)),
           (err) => handleListenerError(err, OperationType.LIST, 'verificationRequests')
+        )
+      );
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'profileClaims'), where('claimantUid', '==', uid), limit(40)),
+          (snap) => setMyProfileClaims(snap.docs.map((d) => d.data() as ProfileClaimRequest)),
+          (err) => handleListenerError(err, OperationType.LIST, 'profileClaims')
         )
       );
     }
@@ -3164,7 +3288,9 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (!user || !user.emailVerified) return [];
       const qClean = queryText.trim().toLowerCase().replace(/^@/, '');
       try {
-        const snap = await getDocs(query(collection(db, 'usersPublic'), limit(120)));
+        const snap = await getDocs(
+          query(collection(db, 'usersPublic'), where('ratingCount', '>=', 0), limit(120))
+        );
         const members = snap.docs
           .map((d) => d.data() as UserPublic)
           .filter((m) => m.uid !== user.uid && m.walletEnabled !== false);
@@ -5293,7 +5419,12 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         onUpdate([]);
         return () => {};
       }
-      const q = query(collection(db, 'wallShares'), where('userId', '==', userId), limit(60));
+      const q = query(
+        collection(db, 'wallShares'),
+        where('userId', '==', userId),
+        where('listingPrice', '>=', 0),
+        limit(60)
+      );
       const unsub = onSnapshot(
         q,
         (snap) => {
@@ -6057,6 +6188,693 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [saveSiteTheme]
   );
 
+  const profileClaims = useMemo(
+    () => (isAdmin ? adminProfileClaims : myProfileClaims),
+    [isAdmin, adminProfileClaims, myProfileClaims]
+  );
+
+  const fetchFeedPreview = useCallback(
+    async (params: {
+      providerType: Exclude<FeedProviderType, 'csv_manual'>;
+      feedUrl?: string;
+      countryCode: string;
+      state?: string;
+      city?: string;
+      defaultCurrency: CurrencyCode;
+      targetVertical: MarketplaceVertical;
+      defaultCategory: ListingCategory;
+      maxItems?: number;
+    }): Promise<{ items: FeedPreviewItem[]; sourceTitle?: string; totalFetched?: number }> => {
+      if (!realUser || !realUser.emailVerified) {
+        throw new Error('Please sign in with a verified Admin account.');
+      }
+      if (!isSuperAdmin && !hasTeamPermission('feed_import') && !hasTeamPermission('catalog')) {
+        throw new Error('Feed Importer permission is required.');
+      }
+      const token = await realUser.getIdToken();
+      const response = await fetch('/api/admin/feeds/fetch', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(params),
+      });
+      const json = (await response.json().catch(() => ({}))) as {
+        error?: string;
+        items?: FeedPreviewItem[];
+        sourceTitle?: string;
+        totalFetched?: number;
+      };
+      if (!response.ok) {
+        throw new Error(json.error || `Feed request failed (${response.status})`);
+      }
+      return {
+        items: Array.isArray(json.items) ? json.items : [],
+        sourceTitle: json.sourceTitle,
+        totalFetched: json.totalFetched,
+      };
+    },
+    [realUser, isSuperAdmin, hasTeamPermission]
+  );
+
+  const createUnclaimedDirectoryProfile = useCallback(
+    async (params: {
+      displayName: string;
+      storeName?: string;
+      storeTagline?: string;
+      bio?: string;
+      countryCode: string;
+      state?: string;
+      city?: string;
+      sourceLabel?: string;
+      sourceUrl?: string;
+      contactHint?: string;
+      hasStore?: boolean;
+    }): Promise<UserPublic | null> => {
+      if (!realUser || !realUser.emailVerified || (!isSuperAdmin && !hasTeamPermission('feed_import'))) {
+        showToast('Feed Importer permission required to create directory profiles.');
+        return null;
+      }
+      const cleanName = params.displayName.trim().slice(0, 80);
+      if (cleanName.length < 2) {
+        showToast('Profile / business name must be at least 2 characters.');
+        return null;
+      }
+      const slug =
+        cleanName
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '_')
+          .replace(/^_+|_+$/g, '')
+          .slice(0, 36) || 'partner';
+      const dirId = `dir_${slug}_${Math.random().toString(36).slice(2, 6)}`;
+      const countryObj = getWorldCountry((params.countryCode || effectiveCountryCode).toUpperCase());
+      const stateObj =
+        countryObj.states.find((s) => s.name === params.state) || countryObj.states[0];
+      const cityObj =
+        stateObj.cities.find((c) => c.name === params.city) || stateObj.cities[0];
+
+      const hasStore = Boolean(params.hasStore ?? (params.storeName?.trim() || cleanName));
+      const cleanStoreName = hasStore ? (params.storeName?.trim() || cleanName).slice(0, 80) : '';
+      const payload: Record<string, unknown> = {
+        uid: dirId,
+        displayName: cleanName,
+        bio: (
+          params.bio?.trim() ||
+          `Directory listing imported from ${params.sourceLabel?.trim() || 'authorized partner feed'}. Business owner can claim this profile anytime.`
+        ).slice(0, 320),
+        countryCode: countryObj.code,
+        countryLocked: true,
+        state: (params.state?.trim() || stateObj.name).slice(0, 80),
+        city: (params.city?.trim() || cityObj.name).slice(0, 80),
+        preferredLanguage: language,
+        preferredCurrency: countryObj.currency,
+        hasStore,
+        storeName: cleanStoreName,
+        storeTagline: (
+          params.storeTagline?.trim() ||
+          `Official Partner Directory · Unclaimed Business Profile`
+        ).slice(0, 160),
+        storeCodEnabled: false,
+        verificationStatus: 'unverified',
+        isUnclaimedProfile: true,
+        claimStatus: 'unclaimed',
+        claimSourceLabel: (params.sourceLabel?.trim() || 'Authorized Partner Feed').slice(0, 80),
+        addedByAdminUid: realUser.uid,
+        ratingAvg: 0,
+        ratingCount: 0,
+        completedSales: 0,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (params.sourceUrl?.trim()) {
+        payload.claimSourceUrl = params.sourceUrl.trim().slice(0, 300);
+      }
+      if (params.contactHint?.trim()) {
+        payload.claimContactHint = params.contactHint.trim().slice(0, 160);
+      }
+      try {
+        await setDoc(doc(db, 'usersPublic', dirId), payload);
+        void logAdminAction({
+          action: 'feed_sync',
+          targetType: 'user',
+          targetId: dirId,
+          countryCode: countryObj.code,
+          summary: `Created unclaimed directory profile "${cleanName}" (${dirId})`,
+        });
+        showToast(`Created unclaimed directory profile "${cleanName}"`);
+        return {
+          ...(payload as unknown as UserPublic),
+          uid: dirId,
+        };
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `usersPublic/${dirId}`);
+        return null;
+      }
+    },
+    [realUser, isSuperAdmin, hasTeamPermission, effectiveCountryCode, language, logAdminAction, showToast]
+  );
+
+  const saveFeedSource = useCallback(
+    async (params: {
+      id?: string;
+      name: string;
+      providerType: FeedProviderType;
+      feedUrl: string;
+      targetVertical: MarketplaceVertical;
+      defaultCategory: ListingCategory;
+      countryCode: string;
+      state: string;
+      city: string;
+      defaultCurrency: CurrencyCode;
+      targetSellerId: string;
+      targetSellerName: string;
+      syncIntervalHours: number;
+      autoApprove: boolean;
+      active: boolean;
+    }): Promise<string | null> => {
+      if (!realUser || !realUser.emailVerified || (!isSuperAdmin && !hasTeamPermission('feed_import'))) {
+        showToast('Feed Importer permission required.');
+        return null;
+      }
+      const cleanId =
+        params.id && BLUEPRINT_LIMITS.ID_PATTERN.test(params.id)
+          ? params.id
+          : `feed_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const countryObj = getWorldCountry((params.countryCode || effectiveCountryCode).toUpperCase());
+      const stateName = (params.state?.trim() || countryObj.states[0]?.name || 'Default').slice(0, 80);
+      const cityName = (params.city?.trim() || countryObj.states[0]?.cities[0]?.name || 'Main').slice(0, 80);
+      const validCurrency = CURRENCIES.includes(params.defaultCurrency)
+        ? params.defaultCurrency
+        : countryObj.currency;
+      const validVertical: MarketplaceVertical =
+        params.targetVertical === 'real_estate' || params.targetVertical === 'auto'
+          ? params.targetVertical
+          : 'products';
+      const validCat = LISTING_CATEGORIES.includes(params.defaultCategory)
+        ? params.defaultCategory
+        : getCategoriesForVertical(validVertical)[0];
+
+      const basePayload: Record<string, unknown> = {
+        id: cleanId,
+        name: (params.name.trim() || 'Authorized Feed').slice(0, 80),
+        providerType: params.providerType,
+        feedUrl: (params.feedUrl || '').trim().slice(0, 500),
+        targetVertical: validVertical,
+        defaultCategory: validCat,
+        countryCode: countryObj.code,
+        state: stateName,
+        city: cityName,
+        defaultCurrency: validCurrency,
+        targetSellerId: params.targetSellerId.trim().slice(0, 128),
+        targetSellerName: (params.targetSellerName.trim() || 'Bikay Directory').slice(0, 80),
+        syncIntervalHours: Math.max(1, Math.min(720, Math.round(params.syncIntervalHours || 24))),
+        autoApprove: Boolean(params.autoApprove),
+        active: Boolean(params.active),
+        createdByUid: realUser.uid,
+        updatedAt: serverTimestamp(),
+      };
+
+      try {
+        const ref = doc(db, 'feedSources', cleanId);
+        const existingSnap = await getDoc(ref);
+        if (existingSnap.exists()) {
+          const existingData = existingSnap.data() as FeedSource;
+          await updateDoc(ref, {
+            ...basePayload,
+            createdByUid: existingData.createdByUid || realUser.uid,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(ref, {
+            ...basePayload,
+            createdAt: serverTimestamp(),
+          });
+        }
+        showToast(`Saved feed connector "${String(basePayload.name)}"`);
+        return cleanId;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `feedSources/${cleanId}`);
+        return null;
+      }
+    },
+    [realUser, isSuperAdmin, hasTeamPermission, effectiveCountryCode, showToast]
+  );
+
+  const deleteFeedSource = useCallback(
+    async (feedId: string) => {
+      if (!realUser || (!isSuperAdmin && !hasTeamPermission('feed_import'))) return;
+      try {
+        await deleteDoc(doc(db, 'feedSources', feedId));
+        showToast('Removed feed source');
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `feedSources/${feedId}`);
+      }
+    },
+    [realUser, isSuperAdmin, hasTeamPermission, showToast]
+  );
+
+  const importFeedItemsToListings = useCallback(
+    async (params: {
+      feedId?: string;
+      feedName: string;
+      items: FeedPreviewItem[];
+      targetSellerId: string;
+      targetSellerName: string;
+      targetSellerUsername?: string;
+      targetSellerVerified?: boolean;
+      autoApprove: boolean;
+    }): Promise<{ createdCount: number; updatedCount: number; skippedCount: number }> => {
+      if (!realUser || !realUser.emailVerified || (!isSuperAdmin && !hasTeamPermission('feed_import'))) {
+        showToast('Feed Importer permission required.');
+        return { createdCount: 0, updatedCount: 0, skippedCount: params.items.length };
+      }
+      if (!params.targetSellerId || !BLUEPRINT_LIMITS.ID_PATTERN.test(params.targetSellerId)) {
+        showToast('Select or create a valid Target Seller / Unclaimed Directory Profile.');
+        return { createdCount: 0, updatedCount: 0, skippedCount: params.items.length };
+      }
+      if (params.items.length === 0) {
+        return { createdCount: 0, updatedCount: 0, skippedCount: 0 };
+      }
+
+      const cleanFeedName = (params.feedName.trim() || 'Authorized Feed').slice(0, 80);
+      const feedSlug =
+        (params.feedId || cleanFeedName)
+          .toLowerCase()
+          .replace(/[^a-z0-9_-]+/g, '_')
+          .replace(/^_+|_+$/g, '')
+          .slice(0, 28) || 'src';
+
+      const makeDeterministicId = (extId: string, idx: number): string => {
+        const cleanExt =
+          extId
+            .trim()
+            .replace(/[^a-zA-Z0-9_-]+/g, '_')
+            .replace(/^_+|_+$/g, '') || `item_${idx}`;
+        const raw = `feed_${feedSlug}_${cleanExt}`;
+        if (raw.length <= 120) return raw;
+        let hash = 0;
+        for (let i = 0; i < raw.length; i += 1) {
+          hash = (hash * 31 + raw.charCodeAt(i)) | 0;
+        }
+        return `${raw.slice(0, 108)}_${Math.abs(hash).toString(36)}`;
+      };
+
+      const targetItems = params.items.slice(0, 150);
+      const docIds = targetItems.map((it, idx) => makeDeterministicId(it.externalId, idx));
+      const existingSnaps = await Promise.all(
+        docIds.map((id) => getDoc(doc(db, 'listings', id)).catch(() => null))
+      );
+
+      const nowMs = Date.now();
+      const expiresAtMs = nowMs + 30 * 24 * 60 * 60 * 1000;
+      let createdCount = 0;
+      let updatedCount = 0;
+      let skippedCount = 0;
+
+      const ops: {
+        ref: DocumentReference;
+        mode: 'set' | 'update';
+        payload: Record<string, unknown>;
+      }[] = [];
+
+      for (let i = 0; i < targetItems.length; i += 1) {
+        const item = targetItems[i];
+        const listingId = docIds[i];
+        const snap = existingSnaps[i];
+        const existingData = snap?.exists() ? (snap.data() as Listing) : null;
+
+        const cleanTitle = (item.title || '').trim().slice(0, 120);
+        if (cleanTitle.length < 3) {
+          skippedCount += 1;
+          continue;
+        }
+        let cleanDesc = (item.description || '').trim().slice(0, 1500);
+        if (cleanDesc.length < 10) {
+          cleanDesc = `${cleanTitle} — verified listing via ${cleanFeedName}.`.slice(0, 1500);
+        }
+
+        const countryObj = getWorldCountry((item.countryCode || effectiveCountryCode).toUpperCase());
+        const stateObj =
+          countryObj.states.find((s) => s.name === item.state) || countryObj.states[0];
+        const cityObj =
+          stateObj.cities.find((c) => c.name === item.city) || stateObj.cities[0];
+
+        const safeCategory: ListingCategory = LISTING_CATEGORIES.includes(item.category)
+          ? item.category
+          : getCategoriesForVertical(item.vertical || 'products')[0];
+        const safeCurrency: CurrencyCode = CURRENCIES.includes(item.currency)
+          ? item.currency
+          : countryObj.currency;
+        const safeCondition: ListingCondition = (
+          ['New', 'Like New', 'Good', 'Fair'].includes(item.condition) ? item.condition : 'Good'
+        ) as ListingCondition;
+        const safeMode: ListingMode =
+          item.listingMode === 'store_product' ? 'store_product' : 'classified_ad';
+        const safePrice =
+          typeof item.price === 'number' && Number.isFinite(item.price) && item.price > 0
+            ? Math.min(100000000000, Math.round(item.price * 100) / 100)
+            : 1;
+        const safeImages = (Array.isArray(item.imageUrls) ? item.imageUrls : [])
+          .filter((u) => typeof u === 'string' && /^https?:\/\//i.test(u.trim()) && u.trim().length <= 500)
+          .slice(0, 5);
+
+        const latJitter = ((i % 7) - 3) * 0.008;
+        const lngJitter = (((i * 3) % 7) - 3) * 0.008;
+        const ref = doc(db, 'listings', listingId);
+
+        if (existingData) {
+          const updatePayload: Record<string, unknown> = {
+            title: cleanTitle,
+            description: cleanDesc,
+            category: safeCategory,
+            condition: safeCondition,
+            price: safePrice,
+            currency: safeCurrency,
+            state: (item.state?.trim() || stateObj.name).slice(0, 80),
+            city: (item.city?.trim() || cityObj.name).slice(0, 80),
+            imageUrls: safeImages.length > 0 ? safeImages : existingData.imageUrls || [],
+            status: params.autoApprove ? 'active' : existingData.status,
+            lastSyncedAt: nowMs,
+            expiresAt: expiresAtMs,
+            sourceFeedName: cleanFeedName,
+            updatedAt: serverTimestamp(),
+          };
+          if (item.sourceUrl?.trim()) {
+            updatePayload.sourceUrl = item.sourceUrl.trim().slice(0, 300);
+          }
+          if (existingData.price > safePrice) {
+            updatePayload.previousPrice = existingData.price;
+          }
+          if (item.makeModel?.trim()) {
+            updatePayload.makeModel = item.makeModel.trim().slice(0, 80);
+          }
+          if (item.modelYear && item.modelYear >= 1900 && item.modelYear <= 2035) {
+            updatePayload.modelYear = item.modelYear;
+          }
+          ops.push({ ref, mode: 'update', payload: updatePayload });
+          updatedCount += 1;
+        } else {
+          const createPayload: Record<string, unknown> = {
+            id: listingId,
+            sellerId: params.targetSellerId,
+            sellerName: (params.targetSellerName.trim() || 'Bikay Directory').slice(0, 80),
+            sellerVerified: Boolean(params.targetSellerVerified),
+            vertical: item.vertical || 'products',
+            listingMode: safeMode,
+            title: cleanTitle,
+            description: cleanDesc,
+            category: safeCategory,
+            condition: safeCondition,
+            price: safePrice,
+            currency: safeCurrency,
+            countryCode: countryObj.code,
+            state: (item.state?.trim() || stateObj.name).slice(0, 80),
+            city: (item.city?.trim() || cityObj.name).slice(0, 80),
+            lat: Number((cityObj.lat + latJitter).toFixed(5)),
+            lng: Number((cityObj.lng + lngJitter).toFixed(5)),
+            imageUrls: safeImages,
+            status: params.autoApprove ? 'active' : 'pending_verification',
+            viewsCount: 0,
+            sourceFeedName: cleanFeedName,
+            externalSourceId: (item.externalId || listingId).slice(0, 128),
+            lastSyncedAt: nowMs,
+            expiresAt: expiresAtMs,
+            addedByAdminUid: realUser.uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          };
+          if (params.targetSellerUsername?.trim()) {
+            createPayload.sellerUsername = params.targetSellerUsername.trim().slice(0, 32);
+          }
+          if (params.feedId) {
+            createPayload.sourceFeedId = params.feedId.slice(0, 128);
+          }
+          if (item.sourceUrl?.trim()) {
+            createPayload.sourceUrl = item.sourceUrl.trim().slice(0, 300);
+          }
+          if (item.subcategory?.trim()) {
+            createPayload.subcategory = item.subcategory.trim().slice(0, 64);
+          }
+          if (item.listingIntent) {
+            createPayload.listingIntent = item.listingIntent;
+          }
+          if (item.makeModel?.trim()) {
+            createPayload.makeModel = item.makeModel.trim().slice(0, 80);
+          }
+          if (item.modelYear && item.modelYear >= 1900 && item.modelYear <= 2035) {
+            createPayload.modelYear = item.modelYear;
+          }
+          ops.push({ ref, mode: 'set', payload: createPayload });
+          createdCount += 1;
+        }
+      }
+
+      try {
+        const CHUNK_SIZE = 400;
+        for (let offset = 0; offset < ops.length; offset += CHUNK_SIZE) {
+          const chunk = ops.slice(offset, offset + CHUNK_SIZE);
+          const batch = writeBatch(db);
+          chunk.forEach((op) => {
+            if (op.mode === 'set') {
+              batch.set(op.ref, op.payload);
+            } else {
+              batch.update(op.ref, op.payload);
+            }
+          });
+          await batch.commit();
+        }
+
+        if (params.feedId) {
+          try {
+            await updateDoc(doc(db, 'feedSources', params.feedId), {
+              lastSyncedAt: nowMs,
+              lastImportedCount: createdCount + updatedCount,
+              lastStatusMessage: `Synced ${createdCount} new, ${updatedCount} refreshed`.slice(0, 240),
+              updatedAt: serverTimestamp(),
+            });
+          } catch {
+            // Feed might not be saved as a recurring source
+          }
+        }
+
+        void logAdminAction({
+          action: 'feed_sync',
+          targetType: 'feed',
+          targetId: params.feedId || cleanFeedName,
+          summary: `Imported "${cleanFeedName}": ${createdCount} created, ${updatedCount} updated (${skippedCount} skipped)`,
+        });
+        showToast(`Synced feed "${cleanFeedName}": ${createdCount} added, ${updatedCount} updated`);
+        return { createdCount, updatedCount, skippedCount };
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, 'listings');
+        return { createdCount: 0, updatedCount: 0, skippedCount: params.items.length };
+      }
+    },
+    [realUser, isSuperAdmin, hasTeamPermission, effectiveCountryCode, logAdminAction, showToast]
+  );
+
+  const submitProfileClaim = useCallback(
+    async (params: {
+      targetProfile: UserPublic;
+      businessPhone: string;
+      websiteOrSocialProof?: string;
+      note: string;
+    }): Promise<string | null> => {
+      if (!realUser || !realUser.emailVerified) {
+        showToast('Please sign in with a verified email account to claim this profile.');
+        return null;
+      }
+      if (!params.targetProfile.isUnclaimedProfile || params.targetProfile.claimStatus === 'claimed') {
+        showToast('This profile has already been claimed.');
+        return null;
+      }
+      if (params.targetProfile.uid === realUser.uid) {
+        showToast('You already own this profile.');
+        return null;
+      }
+      const cleanPhone = params.businessPhone.trim().slice(0, 32);
+      const cleanNote = params.note.trim().slice(0, 400);
+      if (cleanPhone.length < 4) {
+        showToast('Please enter a valid business phone or WhatsApp number.');
+        return null;
+      }
+      if (cleanNote.length < 4) {
+        showToast('Please add brief verification details (min 4 characters).');
+        return null;
+      }
+      const alreadyPending = myProfileClaims.some(
+        (c) => c.targetProfileId === params.targetProfile.uid && c.status === 'pending'
+      );
+      if (alreadyPending) {
+        showToast('Your claim request for this profile is already under admin review.');
+        return null;
+      }
+
+      const claimId = `claim_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const payload: Record<string, unknown> = {
+        id: claimId,
+        targetProfileId: params.targetProfile.uid,
+        targetProfileName: (params.targetProfile.storeName || params.targetProfile.displayName || 'Business Profile').slice(0, 80),
+        claimantUid: realUser.uid,
+        claimantName: (userPublic?.displayName || realUser.displayName || 'Bikay Member').slice(0, 80),
+        claimantEmail: (realUser.email || 'member@bikay.app').slice(0, 160),
+        businessPhone: cleanPhone,
+        note: cleanNote,
+        countryCode: (params.targetProfile.countryCode || effectiveCountryCode).toUpperCase().slice(0, 2),
+        status: 'pending',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (params.websiteOrSocialProof?.trim()) {
+        payload.websiteOrSocialProof = params.websiteOrSocialProof.trim().slice(0, 300);
+      }
+
+      try {
+        await setDoc(doc(db, 'profileClaims', claimId), payload);
+        showToast('Ownership claim submitted! Admins will verify & transfer listings.');
+        return claimId;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `profileClaims/${claimId}`);
+        return null;
+      }
+    },
+    [realUser, userPublic?.displayName, myProfileClaims, effectiveCountryCode, showToast]
+  );
+
+  const resolveProfileClaim = useCallback(
+    async (params: {
+      claim: ProfileClaimRequest;
+      decision: 'approved' | 'rejected';
+      reviewNote?: string;
+    }): Promise<boolean> => {
+      if (!realUser || !realUser.emailVerified || (!isSuperAdmin && !hasTeamPermission('feed_import'))) {
+        showToast('Feed Importer & Claims permission required.');
+        return false;
+      }
+      const { claim, decision } = params;
+      const cleanReviewNote = (
+        params.reviewNote?.trim() ||
+        (decision === 'approved'
+          ? 'Verified owner proof. Profile & listings transferred.'
+          : 'Could not verify business ownership from provided details.')
+      ).slice(0, 240);
+
+      try {
+        if (decision === 'rejected') {
+          await updateDoc(doc(db, 'profileClaims', claim.id), {
+            status: 'rejected',
+            reviewedByUid: realUser.uid,
+            reviewNote: cleanReviewNote,
+            updatedAt: serverTimestamp(),
+          });
+          await createNotification({
+            userId: claim.claimantUid,
+            type: 'verification_update',
+            title: 'Profile claim not approved',
+            body: `${claim.targetProfileName}: ${cleanReviewNote}`.slice(0, 240),
+          });
+          void logAdminAction({
+            action: 'profile_claim',
+            targetType: 'claim',
+            targetId: claim.id,
+            countryCode: claim.countryCode,
+            summary: `Rejected claim for ${claim.targetProfileName} by ${claim.claimantName}`,
+          });
+          showToast(`Rejected claim for ${claim.targetProfileName}`);
+          return true;
+        }
+
+        // Approved: fetch target listings & claimant public profile
+        const [listingsSnap, targetUserSnap, claimantUserSnap] = await Promise.all([
+          getDocs(query(collection(db, 'listings'), where('sellerId', '==', claim.targetProfileId), limit(200))),
+          getDoc(doc(db, 'usersPublic', claim.targetProfileId)),
+          getDoc(doc(db, 'usersPublic', claim.claimantUid)),
+        ]);
+
+        const targetPub = targetUserSnap.exists() ? (targetUserSnap.data() as UserPublic) : null;
+        const claimantPub = claimantUserSnap.exists() ? (claimantUserSnap.data() as UserPublic) : null;
+        const claimantName = (claimantPub?.displayName || claim.claimantName || 'Verified Owner').slice(0, 80);
+        const claimantUsername = claimantPub?.username?.trim().slice(0, 32) || '';
+        const claimantVerified = claimantPub?.verificationStatus === 'verified';
+
+        // Transfer all listings in batches (preserving isUnclaimedProfile == true during transfer)
+        const listingDocs = listingsSnap.docs;
+        const CHUNK_SIZE = 400;
+        for (let offset = 0; offset < listingDocs.length; offset += CHUNK_SIZE) {
+          const chunk = listingDocs.slice(offset, offset + CHUNK_SIZE);
+          const batch = writeBatch(db);
+          chunk.forEach((d) => {
+            const patch: Record<string, unknown> = {
+              sellerId: claim.claimantUid,
+              sellerName: claimantName,
+              sellerVerified: claimantVerified,
+              updatedAt: serverTimestamp(),
+            };
+            if (claimantUsername) {
+              patch.sellerUsername = claimantUsername;
+            }
+            batch.update(d.ref, patch);
+          });
+          await batch.commit();
+        }
+
+        // Mark directory stub claimed & update claim record
+        const metaBatch = writeBatch(db);
+        if (targetUserSnap.exists()) {
+          metaBatch.update(doc(db, 'usersPublic', claim.targetProfileId), {
+            claimStatus: 'claimed',
+            claimedByUid: claim.claimantUid,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        metaBatch.update(doc(db, 'profileClaims', claim.id), {
+          status: 'approved',
+          reviewedByUid: realUser.uid,
+          reviewNote: cleanReviewNote,
+          transferredListingCount: listingDocs.length,
+          updatedAt: serverTimestamp(),
+        });
+        await metaBatch.commit();
+
+        // Optionally copy store identity to claimant if they didn't have a store configured yet
+        if (claimantUserSnap.exists() && targetPub?.hasStore && targetPub?.storeName && !claimantPub?.hasStore) {
+          try {
+            await updateDoc(doc(db, 'usersPublic', claim.claimantUid), {
+              hasStore: true,
+              storeName: targetPub.storeName.slice(0, 80),
+              storeTagline: (targetPub.storeTagline || 'Official Storefront on Bikay').slice(0, 160),
+              updatedAt: serverTimestamp(),
+            });
+          } catch {
+            // Non-blocking if claimant is an admin doc
+          }
+        }
+
+        await createNotification({
+          userId: claim.claimantUid,
+          type: 'verification_update',
+          title: 'Profile & listings claimed!',
+          body: `Your ownership claim for "${claim.targetProfileName}" was approved (${listingDocs.length} listing(s) transferred).`.slice(0, 240),
+        });
+
+        void logAdminAction({
+          action: 'profile_claim',
+          targetType: 'claim',
+          targetId: claim.id,
+          countryCode: claim.countryCode,
+          summary: `Approved claim for ${claim.targetProfileName} -> transferred ${listingDocs.length} listing(s) to ${claimantName}`,
+        });
+        showToast(`Approved claim & transferred ${listingDocs.length} listing(s) to ${claimantName}`);
+        return true;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `profileClaims/${claim.id}`);
+        return false;
+      }
+    },
+    [realUser, isSuperAdmin, hasTeamPermission, createNotification, logAdminAction, showToast]
+  );
+
   const value: BikayContextValue = {
     authReady,
     user,
@@ -6264,6 +7082,15 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     siteTheme,
     saveSiteTheme,
     resetSiteThemeToPreset,
+    feedSources,
+    profileClaims,
+    fetchFeedPreview,
+    createUnclaimedDirectoryProfile,
+    saveFeedSource,
+    deleteFeedSource,
+    importFeedItemsToListings,
+    submitProfileClaim,
+    resolveProfileClaim,
     toastMessage,
     showToast,
   };

@@ -16,6 +16,7 @@ import {
   ShoppingBag,
   SlidersHorizontal,
   Sparkles,
+  Store,
   Sun,
   UserPlus,
   Users,
@@ -23,7 +24,7 @@ import {
   Wifi,
   X,
 } from 'lucide-react';
-import { BIKAY_LOGO_PATH } from '../data/catalogSeed';
+import { BIKAY_MARK_PATH } from '../data/catalogSeed';
 import { getCountryMarketToolkit } from '../data/countryMarketPresets';
 import { CURRENCIES, formatCurrency, formatCurrencyOptionLabel, LANGUAGES } from '../data/localization';
 import { useBikay, type PinnedLocationFilter } from '../context/BikayContext';
@@ -174,6 +175,11 @@ export const SlideMenuDrawer: React.FC<SlideMenuDrawerProps> = ({
       slot: 'explore',
     },
     {
+      id: 'shops',
+      label: 'Shops & COD Stores',
+      keywords: 'shops storefront store cod retail buy bag delivery',
+    },
+    {
       id: 'messages',
       label: t.navMessages,
       keywords: 'chat inbox offers buyer seller',
@@ -252,10 +258,10 @@ export const SlideMenuDrawer: React.FC<SlideMenuDrawerProps> = ({
         <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-4 py-3.5 pt-safe">
           <div className="flex items-center gap-2.5 min-w-0">
             <img
-              src={BIKAY_LOGO_PATH}
+              src={BIKAY_MARK_PATH}
               alt={`${siteTheme.brandName || 'Bikay'} logo`}
               referrerPolicy="no-referrer"
-              className="h-8 w-8 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+              className="h-9 w-9 rounded-xl bg-white p-0.5 object-contain border border-slate-200 dark:border-slate-700 shrink-0"
             />
             <div className="min-w-0">
               <p className="font-display text-base font-bold bk-primary-text truncate">
@@ -503,6 +509,8 @@ export const SlideMenuDrawer: React.FC<SlideMenuDrawerProps> = ({
                     <span className="flex items-center gap-3 min-w-0">
                       {item.slot ? (
                         <ThemeIcon slot={item.slot} className="h-4 w-4 shrink-0" />
+                      ) : item.id === 'shops' ? (
+                        <Store className="h-4 w-4 shrink-0" />
                       ) : item.id === 'team' ? (
                         <Users className="h-4 w-4 shrink-0" />
                       ) : (

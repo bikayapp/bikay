@@ -143,6 +143,7 @@ service cloud.firestore {
           'localDeliveryFee', 'nationalDeliveryFee', 'avgResponseMinutes', 'freeFirstBoostUsed',
           'verificationStatus', 'subscriptionTier', 'grantedTicks', 'teamRoleTitle',
           'phoneVerified', 'customMaxAdPosts', 'customMaxStoreProducts', 'walletEnabled',
+          'isUnclaimedProfile', 'claimStatus', 'claimedByUid', 'claimSourceLabel', 'claimSourceUrl', 'claimContactHint', 'addedByAdminUid',
           'ratingAvg', 'ratingCount', 'completedSales',
           'createdAt', 'updatedAt'
         ]) &&
@@ -189,6 +190,13 @@ service cloud.firestore {
         (!('customMaxAdPosts' in data) || (data.customMaxAdPosts is number && data.customMaxAdPosts >= -1 && data.customMaxAdPosts <= 100000)) &&
         (!('customMaxStoreProducts' in data) || (data.customMaxStoreProducts is number && data.customMaxStoreProducts >= -1 && data.customMaxStoreProducts <= 1000000)) &&
         (!('walletEnabled' in data) || data.walletEnabled is bool) &&
+        (!('isUnclaimedProfile' in data) || data.isUnclaimedProfile is bool) &&
+        (!('claimStatus' in data) || data.claimStatus in ['unclaimed', 'claim_pending', 'claimed']) &&
+        (!('claimedByUid' in data) || (data.claimedByUid is string && data.claimedByUid.size() <= 128)) &&
+        (!('claimSourceLabel' in data) || (data.claimSourceLabel is string && data.claimSourceLabel.size() <= 80)) &&
+        (!('claimSourceUrl' in data) || (data.claimSourceUrl is string && data.claimSourceUrl.size() <= 300)) &&
+        (!('claimContactHint' in data) || (data.claimContactHint is string && data.claimContactHint.size() <= 160)) &&
+        (!('addedByAdminUid' in data) || (data.addedByAdminUid is string && data.addedByAdminUid.size() <= 128)) &&
         data.ratingAvg is number && data.ratingAvg >= 0 && data.ratingAvg <= 5 &&
         data.ratingCount is number && data.ratingCount >= 0 &&
         data.completedSales is number && data.completedSales >= 0 &&
@@ -256,7 +264,9 @@ service cloud.firestore {
           'countryCode', 'state', 'city', 'village', 'lat', 'lng', 'imageUrls', 'videoUrl',
           'status', 'moderationNote', 'aiQualitySummary', 'seoKeywords',
           'listingIntent', 'bedrooms', 'areaSqFt', 'makeModel', 'modelYear',
-          'mileageKm', 'fuelType', 'viewsCount', 'createdAt', 'updatedAt'
+          'mileageKm', 'fuelType', 'viewsCount',
+          'sourceFeedId', 'sourceFeedName', 'externalSourceId', 'sourceUrl', 'lastSyncedAt', 'expiresAt', 'addedByAdminUid',
+          'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
         isValidId(data.sellerId) &&
@@ -301,6 +311,13 @@ service cloud.firestore {
         (!('mileageKm' in data) || (data.mileageKm is number && data.mileageKm >= 0 && data.mileageKm <= 5000000)) &&
         (!('fuelType' in data) || data.fuelType in ['Petrol', 'Diesel', 'Electric', 'Hybrid']) &&
         data.viewsCount is number && data.viewsCount >= 0 &&
+        (!('sourceFeedId' in data) || (data.sourceFeedId is string && data.sourceFeedId.size() <= 128)) &&
+        (!('sourceFeedName' in data) || (data.sourceFeedName is string && data.sourceFeedName.size() <= 80)) &&
+        (!('externalSourceId' in data) || (data.externalSourceId is string && data.externalSourceId.size() <= 128)) &&
+        (!('sourceUrl' in data) || (data.sourceUrl is string && data.sourceUrl.size() <= 300)) &&
+        (!('lastSyncedAt' in data) || (data.lastSyncedAt is number && data.lastSyncedAt >= 0 && data.lastSyncedAt <= 4102444800000)) &&
+        (!('expiresAt' in data) || (data.expiresAt is number && data.expiresAt >= 0 && data.expiresAt <= 4102444800000)) &&
+        (!('addedByAdminUid' in data) || (data.addedByAdminUid is string && data.addedByAdminUid.size() <= 128)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -1077,16 +1094,80 @@ service cloud.firestore {
           'ad_moderation', 'moderate_ad', 'kyc_decision', 'order_dispute', 'resolve_dispute',
           'wallet_control', 'wallet_adjust', 'feature_toggle', 'team_role_change',
           'admin_role', 'broadcast_notice', 'team_notice', 'support_reply',
-          'report_decision', 'admin_setting'
+          'report_decision', 'admin_setting', 'feed_sync', 'profile_claim'
         ] &&
         data.targetType in [
           'user', 'listing', 'ad', 'order', 'username', 'team',
-          'admin', 'setting', 'broadcast', 'ticket', 'report', 'system', 'wallet'
+          'admin', 'setting', 'broadcast', 'ticket', 'report', 'system', 'wallet', 'feed', 'claim'
         ] &&
         data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
         (!('countryCode' in data) || (data.countryCode is string && data.countryCode.size() <= 10)) &&
         data.summary is string && data.summary.size() >= 2 && data.summary.size() <= 240 &&
         data.createdAt is timestamp;
+    }
+
+    function isValidFeedSource(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'providerType', 'feedUrl', 'targetVertical', 'defaultCategory',
+          'countryCode', 'state', 'city', 'defaultCurrency', 'targetSellerId', 'targetSellerName',
+          'syncIntervalHours', 'autoApprove', 'active', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'providerType', 'feedUrl', 'targetVertical', 'defaultCategory',
+          'countryCode', 'state', 'city', 'defaultCurrency', 'targetSellerId', 'targetSellerName',
+          'syncIntervalHours', 'autoApprove', 'active',
+          'lastSyncedAt', 'lastImportedCount', 'lastStatusMessage',
+          'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.providerType in ['remotive_jobs', 'arbeitnow_jobs', 'shopify_json', 'rss_atom_xml', 'json_feed', 'csv_manual'] &&
+        data.feedUrl is string && data.feedUrl.size() <= 500 &&
+        data.targetVertical in ['products', 'real_estate', 'auto'] &&
+        isValidListingCategory(data.defaultCategory) &&
+        data.countryCode is string && data.countryCode.size() == 2 && data.countryCode.matches('^[A-Z]{2}$') &&
+        data.state is string && data.state.size() >= 1 && data.state.size() <= 80 &&
+        data.city is string && data.city.size() >= 1 && data.city.size() <= 80 &&
+        isSupportedCurrency(data.defaultCurrency) &&
+        isValidId(data.targetSellerId) &&
+        data.targetSellerName is string && data.targetSellerName.size() >= 1 && data.targetSellerName.size() <= 80 &&
+        data.syncIntervalHours is number && data.syncIntervalHours >= 1 && data.syncIntervalHours <= 720 &&
+        data.autoApprove is bool &&
+        data.active is bool &&
+        (!('lastSyncedAt' in data) || (data.lastSyncedAt is number && data.lastSyncedAt >= 0)) &&
+        (!('lastImportedCount' in data) || (data.lastImportedCount is number && data.lastImportedCount >= 0)) &&
+        (!('lastStatusMessage' in data) || (data.lastStatusMessage is string && data.lastStatusMessage.size() <= 240)) &&
+        isValidId(data.createdByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProfileClaim(data) {
+      return data.keys().hasAll([
+          'id', 'targetProfileId', 'targetProfileName', 'claimantUid', 'claimantName',
+          'claimantEmail', 'businessPhone', 'note', 'countryCode', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'targetProfileId', 'targetProfileName', 'claimantUid', 'claimantName',
+          'claimantEmail', 'businessPhone', 'websiteOrSocialProof', 'note', 'countryCode',
+          'status', 'reviewedByUid', 'reviewNote', 'transferredListingCount', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.targetProfileId) &&
+        data.targetProfileName is string && data.targetProfileName.size() >= 1 && data.targetProfileName.size() <= 80 &&
+        isValidId(data.claimantUid) &&
+        data.claimantName is string && data.claimantName.size() >= 1 && data.claimantName.size() <= 80 &&
+        data.claimantEmail is string && data.claimantEmail.size() >= 3 && data.claimantEmail.size() <= 160 &&
+        data.businessPhone is string && data.businessPhone.size() >= 4 && data.businessPhone.size() <= 32 &&
+        (!('websiteOrSocialProof' in data) || (data.websiteOrSocialProof is string && data.websiteOrSocialProof.size() <= 300)) &&
+        data.note is string && data.note.size() >= 4 && data.note.size() <= 400 &&
+        data.countryCode is string && data.countryCode.size() == 2 && data.countryCode.matches('^[A-Z]{2}$') &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        (!('reviewedByUid' in data) || (data.reviewedByUid is string && data.reviewedByUid.size() <= 128)) &&
+        (!('reviewNote' in data) || (data.reviewNote is string && data.reviewNote.size() <= 240)) &&
+        (!('transferredListingCount' in data) || (data.transferredListingCount is number && data.transferredListingCount >= 0)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
     }
 
     // =========================================================================
@@ -1100,6 +1181,18 @@ service cloud.firestore {
           isSuperAdmin() &&
           isValidId(userId) &&
           isValidUserPublic(incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time
+        ) || (
+          isAdmin() &&
+          isValidId(userId) &&
+          isValidUserPublic(incoming()) &&
+          incoming().uid == userId &&
+          incoming().isUnclaimedProfile == true &&
+          incoming().claimStatus == 'unclaimed' &&
+          incoming().ratingAvg == 0 &&
+          incoming().ratingCount == 0 &&
+          incoming().completedSales == 0 &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time
         ) || (
@@ -1118,6 +1211,7 @@ service cloud.firestore {
           !('teamRoleTitle' in incoming()) &&
           !('customMaxAdPosts' in incoming()) &&
           !('customMaxStoreProducts' in incoming()) &&
+          !('isUnclaimedProfile' in incoming()) &&
           (!('walletEnabled' in incoming()) || incoming().walletEnabled == true) &&
           (!('freeFirstBoostUsed' in incoming()) || incoming().freeFirstBoostUsed == false) &&
           incoming().ratingAvg == 0 &&
@@ -1137,9 +1231,18 @@ service cloud.firestore {
             isAdmin() &&
             (!exists(/databases/$(database)/documents/admins/$(userId)) ||
               get(/databases/$(database)/documents/admins/$(userId)).data.role != 'admin') &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'verificationStatus', 'grantedTicks', 'subscriptionTier', 'updatedAt'
-            ])
+            (
+              (
+                ('isUnclaimedProfile' in existing()) &&
+                existing().isUnclaimedProfile == true &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'claimStatus', 'claimedByUid', 'displayName', 'storeName', 'storeTagline', 'bio', 'about', 'updatedAt'
+                ])
+              ) ||
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'verificationStatus', 'grantedTicks', 'subscriptionTier', 'hasStore', 'storeName', 'storeTagline', 'updatedAt'
+              ])
+            )
           ) ||
           (
             isOwner(userId) &&
@@ -1241,7 +1344,14 @@ service cloud.firestore {
         isValidId(listingId) &&
         isValidListing(incoming()) &&
         incoming().id == existing().id &&
-        incoming().sellerId == existing().sellerId &&
+        (
+          incoming().sellerId == existing().sellerId ||
+          (
+            isAdmin() &&
+            exists(/databases/$(database)/documents/usersPublic/$(existing().sellerId)) &&
+            get(/databases/$(database)/documents/usersPublic/$(existing().sellerId)).data.isUnclaimedProfile == true
+          )
+        ) &&
         incoming().countryCode == existing().countryCode &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
@@ -1967,7 +2077,9 @@ service cloud.firestore {
 
     match /wallShares/{shareId} {
       allow get: if isValidId(shareId);
-      allow list: if isAdmin() || resource.data.listingPrice >= 0;
+      allow list: if isAdmin() ||
+        resource.data.listingPrice >= 0 ||
+        (isSignedIn() && resource.data.userId == request.auth.uid);
       allow create: if isVerifiedAuth() &&
         isValidId(shareId) &&
         isValidWallShare(incoming()) &&
@@ -1994,6 +2106,56 @@ service cloud.firestore {
         isAdmin() ||
         (isVerifiedAuth() && existing().userId == request.auth.uid)
       );
+    }
+
+    match /feedSources/{feedId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() &&
+        isValidId(feedId) &&
+        isValidFeedSource(incoming()) &&
+        incoming().id == feedId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(feedId) &&
+        isValidFeedSource(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(feedId);
+    }
+
+    match /profileClaims/{claimId} {
+      allow get: if isValidId(claimId) && isSignedIn() && (
+        isAdmin() ||
+        existing().claimantUid == request.auth.uid
+      );
+      allow list: if isAdmin() || (
+        isSignedIn() && resource.data.claimantUid == request.auth.uid
+      );
+      allow create: if isVerifiedAuth() &&
+        isValidId(claimId) &&
+        isValidProfileClaim(incoming()) &&
+        incoming().id == claimId &&
+        incoming().claimantUid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        !('reviewedByUid' in incoming()) &&
+        !('reviewNote' in incoming()) &&
+        !('transferredListingCount' in incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/usersPublic/$(incoming().targetProfileId)) &&
+        get(/databases/$(database)/documents/usersPublic/$(incoming().targetProfileId)).data.isUnclaimedProfile == true &&
+        get(/databases/$(database)/documents/usersPublic/$(incoming().targetProfileId)).data.claimStatus != 'claimed';
+      allow update: if isAdmin() &&
+        isValidId(claimId) &&
+        isValidProfileClaim(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().targetProfileId == existing().targetProfileId &&
+        incoming().claimantUid == existing().claimantUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isSuperAdmin() && isValidId(claimId);
     }
   }
 }

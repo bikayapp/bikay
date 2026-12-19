@@ -3,7 +3,9 @@ import {
   ArrowLeft,
   Award,
   Bookmark,
+  Building2,
   Calendar,
+  CheckCircle2,
   Clock,
   Copy,
   Edit3,
@@ -156,10 +158,14 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
     isFeatureEnabled,
     dataSaverMode,
     language,
+    cartItems,
     cartCount,
     addToCart,
     setShowCartDrawer,
     openReportModal,
+    openAuthModal,
+    profileClaims,
+    submitProfileClaim,
     showToast,
   } = useBikay();
 
@@ -181,6 +187,22 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
   const [reshareModalListing, setReshareModalListing] = useState<Listing | null>(null);
   const [reshareNote, setReshareNote] = useState('');
   const [reshareSaving, setReshareSaving] = useState(false);
+  const [showClaimForm, setShowClaimForm] = useState(false);
+  const [claimPhone, setClaimPhone] = useState('');
+  const [claimProofUrl, setClaimProofUrl] = useState('');
+  const [claimNote, setClaimNote] = useState('');
+  const [submittingClaim, setSubmittingClaim] = useState(false);
+  const [shopCategoryFilter, setShopCategoryFilter] = useState<string>('All');
+  const [shopSortBy, setShopSortBy] = useState<'featured' | 'price_asc' | 'price_desc'>('featured');
+  const [selectedVariantByAd, setSelectedVariantByAd] = useState<Record<string, string>>({});
+
+  const existingClaimForProfile = useMemo(
+    () =>
+      profileClaims.find(
+        (c) => c.targetProfileId === userId && user && c.claimantUid === user.uid
+      ),
+    [profileClaims, userId, user]
+  );
 
   const isOwnProfile = Boolean(user && user.uid === userId);
   const isFollowed = followedSellerIds.includes(userId);
@@ -191,6 +213,9 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
     setShowFullAbout(false);
     setShowDataSaverVideo(false);
     setSectionSearch('');
+    setShopCategoryFilter('All');
+    setShopSortBy('featured');
+    setSelectedVariantByAd({});
 
     void getPublicProfile(userId, fallback).then((resolved) => {
       if (active) {
@@ -279,11 +304,38 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
     [postedAds, verticalFilter, sectionSearch]
   );
 
-  const filteredShopProducts = useMemo(
-    () => filterListingSlice(shopProducts),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [shopProducts, verticalFilter, sectionSearch]
+  const shopCategories = useMemo(
+    () => Array.from(new Set(shopProducts.map((p) => p.category))).sort(),
+    [shopProducts]
   );
+
+  const filteredShopProducts = useMemo(() => {
+    const base = filterListingSlice(shopProducts).filter(
+      (item) => shopCategoryFilter === 'All' || item.category === shopCategoryFilter
+    );
+    if (shopSortBy === 'price_asc') {
+      return [...base].sort((a, b) => a.price - b.price);
+    }
+    if (shopSortBy === 'price_desc') {
+      return [...base].sort((a, b) => b.price - a.price);
+    }
+    return base;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shopProducts, verticalFilter, sectionSearch, shopCategoryFilter, shopSortBy]);
+
+  const shopCartItems = useMemo(
+    () => cartItems.filter((c) => c.sellerId === userId),
+    [cartItems, userId]
+  );
+  const shopCartQty = useMemo(
+    () => shopCartItems.reduce((sum, c) => sum + c.qty, 0),
+    [shopCartItems]
+  );
+  const shopCartSubtotal = useMemo(
+    () => shopCartItems.reduce((sum, c) => sum + c.price * c.qty, 0),
+    [shopCartItems]
+  );
+  const shopCartCurrency = shopCartItems[0]?.currency || 'USD';
 
   const filteredWallShares = useMemo(() => {
     const q = sectionSearch.trim().toLowerCase();
@@ -352,7 +404,8 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
   const aboutWordCount = useMemo(() => countWords(profile?.about), [profile?.about]);
 
   const storefrontShareUrl = useMemo(() => {
-    return `${window.location.origin}/?${
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    return `${origin}/?${
       profile?.username
         ? `store=${encodeURIComponent(profile.username)}`
         : `seller=${encodeURIComponent(userId)}`
@@ -485,7 +538,22 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
       !isOwnProfile &&
       ad.listingMode === 'store_product' &&
       ad.status === 'active' &&
-      Boolean(ad.codAvailable);
+      ad.stockQty !== 0;
+    const activeVariant =
+      ad.variants && ad.variants.length > 0
+        ? selectedVariantByAd[ad.id] || ad.variants[0]
+        : undefined;
+    const adBagQty = cartItems
+      .filter(
+        (c) =>
+          c.listingId === ad.id &&
+          (!activeVariant || (c.variant || undefined) === activeVariant)
+      )
+      .reduce((sum, c) => sum + c.qty, 0);
+    const priceDropPct =
+      ad.previousPrice && ad.previousPrice > ad.price
+        ? Math.max(1, Math.round(((ad.previousPrice - ad.price) / ad.previousPrice) * 100))
+        : 0;
     const isFav = favoriteListingIds.includes(ad.id);
     const isSaved = savedListingIds.includes(ad.id);
     const isReshared = myWallShares.some((s) => s.listingId === ad.id);
@@ -495,35 +563,72 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
         key={ad.id}
         className="bk-listing-card flex flex-col justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bk-surface p-3.5 shadow-sm"
       >
-        <div className="flex items-start gap-3">
-          <button
-            type="button"
-            onClick={() => onSelectListing(ad)}
-            className="flex min-w-0 flex-1 items-start gap-3 text-left cursor-pointer"
-          >
-            <div className="h-20 w-20 shrink-0 overflow-hidden rounded-xl bg-slate-100 dark:bg-slate-900">
-              <ListingVisual
-                imageUrls={ad.imageUrls}
-                title={ad.title}
-                category={ad.category}
-                dataSaver={dataSaverMode}
-              />
+        <div className="space-y-2.5">
+          <div className="flex items-start gap-3">
+            <button
+              type="button"
+              onClick={() => onSelectListing(ad)}
+              className="flex min-w-0 flex-1 items-start gap-3 text-left cursor-pointer"
+            >
+              <div className="h-20 w-20 shrink-0 overflow-hidden rounded-xl bg-slate-100 dark:bg-slate-900">
+                <ListingVisual
+                  imageUrls={ad.imageUrls}
+                  title={ad.title}
+                  category={ad.category}
+                  dataSaver={dataSaverMode}
+                />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                  {ad.listingMode === 'store_product'
+                    ? `Shop Product${ad.codAvailable ? ' · COD' : ''}`
+                    : 'Posted Ad'}{' '}
+                  · {ad.category}
+                  {ad.listingMode === 'store_product' &&
+                  typeof ad.stockQty === 'number' &&
+                  ad.stockQty > 0 &&
+                  ad.stockQty <= 5
+                    ? ` · ${ad.stockQty} left`
+                    : ` · ${ad.city}`}
+                </p>
+                <p className="mt-0.5 line-clamp-2 text-sm font-semibold text-slate-900 dark:text-white">
+                  {ad.title}
+                </p>
+                <p className="mt-1 font-mono-tabular text-sm font-bold bk-primary-text">
+                  {formatCurrency(ad.price, ad.currency, currency)}
+                  {priceDropPct > 0 && (
+                    <span className="ms-1.5 text-[11px] font-semibold bk-accent-text">
+                      -{priceDropPct}%
+                    </span>
+                  )}
+                </p>
+              </div>
+            </button>
+          </div>
+
+          {ad.listingMode === 'store_product' && ad.variants && ad.variants.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {ad.variants.slice(0, 4).map((variant) => {
+                const selected = activeVariant === variant;
+                return (
+                  <button
+                    key={variant}
+                    type="button"
+                    onClick={() =>
+                      setSelectedVariantByAd((prev) => ({ ...prev, [ad.id]: variant }))
+                    }
+                    className={`bk-control border px-2 py-1 text-[11px] font-semibold cursor-pointer transition-colors ${
+                      selected
+                        ? 'bk-btn-primary border-transparent'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 bk-hover-primary'
+                    }`}
+                  >
+                    {variant}
+                  </button>
+                );
+              })}
             </div>
-            <div className="min-w-0 flex-1">
-              <p className="truncate font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
-                {ad.listingMode === 'store_product'
-                  ? `Shop Product${ad.codAvailable ? ' · COD' : ''}`
-                  : 'Posted Ad'}{' '}
-                · {ad.category} · {ad.city}
-              </p>
-              <p className="mt-0.5 line-clamp-2 text-sm font-semibold text-slate-900 dark:text-white">
-                {ad.title}
-              </p>
-              <p className="mt-1 font-mono-tabular text-sm font-bold bk-primary-text">
-                {formatCurrency(ad.price, ad.currency, currency)}
-              </p>
-            </div>
-          </button>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 dark:border-slate-800 pt-2.5">
@@ -570,18 +675,20 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
               }`}
             >
               <Repeat2 className="h-3.5 w-3.5" />
-              <span>{isReshared ? 'On Wall' : 'Share to Wall'}</span>
+              <span>{isReshared ? 'On Wall' : 'Share'}</span>
             </button>
           </div>
 
           {canQuickCart && (
             <button
               type="button"
-              onClick={() => addToCart(ad, undefined, 1)}
-              className="bk-btn-accent inline-flex items-center gap-1 px-3 py-1.5 text-[11px] font-semibold cursor-pointer min-h-[34px]"
+              onClick={() => addToCart(ad, activeVariant, 1)}
+              className={`inline-flex items-center gap-1 px-3 py-1.5 text-[11px] font-semibold cursor-pointer min-h-[34px] whitespace-nowrap ${
+                adBagQty > 0 ? 'bk-control bk-primary-soft border' : 'bk-btn-accent'
+              }`}
             >
               <ShoppingCart className="h-3.5 w-3.5" />
-              <span>Add to Cart</span>
+              <span>{adBagQty > 0 ? `In Bag (${adBagQty}) · +1` : 'Add to Bag'}</span>
             </button>
           )}
         </div>
@@ -857,6 +964,162 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
                   )}
                 </div>
 
+                {/* Unclaimed Directory Profile Claim Banner & Form */}
+                {profile?.isUnclaimedProfile && profile.claimStatus !== 'claimed' && (
+                  <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/20 p-4 space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Building2 className="h-4 w-4 text-amber-700 dark:text-amber-300 shrink-0" />
+                          <span className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white">
+                            Unclaimed Directory Profile · {profile.claimSourceLabel || 'Authorized Partner Feed'}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-600 dark:text-slate-300">
+                          Are you the authorized owner of {profile.storeName || displayName}? Claim this profile to take full control of all{' '}
+                          <strong className="font-mono-tabular">{allMemberListings.length}</strong> active listing(s) and storefront messaging.
+                        </p>
+                        {profile.claimContactHint && (
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Business reference: {profile.claimContactHint}
+                          </p>
+                        )}
+                        {profile.claimSourceUrl && /^https?:\/\//i.test(profile.claimSourceUrl) && (
+                          <a
+                            href={profile.claimSourceUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold bk-primary-text hover:underline"
+                          >
+                            <span>Official Source Link</span>
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                        )}
+                      </div>
+
+                      {existingClaimForProfile?.status === 'pending' ? (
+                        <span className="inline-flex items-center gap-1.5 rounded-lg bg-amber-100 dark:bg-amber-900/40 px-3 py-2 text-xs font-semibold text-amber-800 dark:text-amber-200 whitespace-nowrap shrink-0">
+                          <Clock className="h-3.5 w-3.5" />
+                          Claim Under Review
+                        </span>
+                      ) : existingClaimForProfile?.status === 'rejected' ? (
+                        <button
+                          type="button"
+                          onClick={() => setShowClaimForm((prev) => !prev)}
+                          className="bk-btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          <ShieldCheck className="h-3.5 w-3.5" />
+                          Re-submit Ownership Claim
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!user || !user.emailVerified) {
+                              showToast('Sign in with a verified email account to claim this business profile.');
+                              openAuthModal('login');
+                              return;
+                            }
+                            setShowClaimForm((prev) => !prev);
+                          }}
+                          className="bk-btn-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[40px]"
+                        >
+                          <ShieldCheck className="h-3.5 w-3.5" />
+                          {showClaimForm ? 'Hide Claim Form' : 'Claim Profile & Ads'}
+                        </button>
+                      )}
+                    </div>
+
+                    {showClaimForm && existingClaimForProfile?.status !== 'pending' && (
+                      <form
+                        onSubmit={async (e) => {
+                          e.preventDefault();
+                          if (!profile) return;
+                          setSubmittingClaim(true);
+                          const claimId = await submitProfileClaim({
+                            targetProfile: profile,
+                            businessPhone: claimPhone,
+                            websiteOrSocialProof: claimProofUrl,
+                            note: claimNote,
+                          });
+                          setSubmittingClaim(false);
+                          if (claimId) {
+                            setShowClaimForm(false);
+                            setClaimPhone('');
+                            setClaimProofUrl('');
+                            setClaimNote('');
+                          }
+                        }}
+                        className="border-t border-amber-200 dark:border-amber-900/50 pt-3 space-y-2.5"
+                      >
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <input
+                            type="tel"
+                            required
+                            value={claimPhone}
+                            onChange={(e) => setClaimPhone(e.target.value)}
+                            placeholder="Official Business Phone or WhatsApp *"
+                            className="bk-input rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
+                          />
+                          <input
+                            type="text"
+                            value={claimProofUrl}
+                            onChange={(e) => setClaimProofUrl(e.target.value)}
+                            placeholder="Official Website, Instagram, or Store URL (optional)"
+                            className="bk-input rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
+                          />
+                        </div>
+                        <textarea
+                          required
+                          rows={2}
+                          value={claimNote}
+                          onChange={(e) => setClaimNote(e.target.value)}
+                          placeholder="Tell our admin team how to verify you own this business (e.g. matching official domain email, business card, or store ID)..."
+                          className="bk-input w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
+                        />
+                        <div className="flex justify-end">
+                          <button
+                            type="submit"
+                            disabled={submittingClaim}
+                            className="bk-btn-accent inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                          >
+                            {submittingClaim ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                            )}
+                            Submit Ownership Claim
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                )}
+
+                {profile?.isUnclaimedProfile && profile.claimStatus === 'claimed' && (
+                  <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/20 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-800 dark:text-emerald-200">
+                      <CheckCircle2 className="h-4 w-4" />
+                      Directory listings transferred to the verified business owner.
+                    </span>
+                    {profile.claimedByUid && onViewProfile && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onViewProfile({
+                            userId: profile.claimedByUid!,
+                            displayName: profile.storeName || displayName,
+                            countryCode: profile.countryCode,
+                          })
+                        }
+                        className="font-semibold bk-primary-text hover:underline cursor-pointer"
+                      >
+                        Open Verified Owner Profile →
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 {/* Short Bio & Intro Video */}
                 {(profile?.bio || profile?.profileVideoUrl) && (
                   <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
@@ -1000,38 +1263,99 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
                 })}
               </div>
 
+              {(activeSection === 'store' || activeSection === 'shop_products') && shopCartQty > 0 && (
+                <div className="bk-inset flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 dark:border-slate-800 pt-3">
+                  <div className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200">
+                    <ShoppingBag className="h-4 w-4 bk-accent-text shrink-0" />
+                    <span>
+                      <strong className="font-mono-tabular">{shopCartQty}</strong> item
+                      {shopCartQty === 1 ? '' : 's'} in bag from{' '}
+                      <strong>{profile?.storeName || displayName}</strong> ·{' '}
+                      <strong className="font-mono-tabular bk-primary-text">
+                        {formatCurrency(shopCartSubtotal, shopCartCurrency, currency)}
+                      </strong>
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowCartDrawer(true)}
+                    className="bk-btn-accent px-3.5 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    Open Bag &amp; Checkout →
+                  </button>
+                </div>
+              )}
+
               {(activeSection === 'posted_ads' ||
                 activeSection === 'shop_products' ||
                 activeSection === 'wall_reshares') && (
-                <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 border-t border-slate-100 dark:border-slate-800 pt-3">
-                  <div className="relative flex-1">
-                    <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
-                    <input
-                      type="search"
-                      value={sectionSearch}
-                      onChange={(e) => setSectionSearch(e.target.value)}
-                      placeholder={`Search ${displayName}'s ${
-                        activeSection === 'posted_ads'
-                          ? 'posted ads'
-                          : activeSection === 'shop_products'
-                          ? 'shop products'
-                          : 'wall reshares'
-                      }...`}
-                      className="bk-control w-full border border-slate-300 dark:border-slate-700 bk-inset pl-9 pr-3 py-2 text-xs sm:text-sm min-h-[42px]"
-                    />
+                <div className="space-y-2.5 border-t border-slate-100 dark:border-slate-800 pt-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+                    <div className="relative flex-1">
+                      <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
+                      <input
+                        type="search"
+                        value={sectionSearch}
+                        onChange={(e) => setSectionSearch(e.target.value)}
+                        placeholder={`Search ${displayName}'s ${
+                          activeSection === 'posted_ads'
+                            ? 'posted ads'
+                            : activeSection === 'shop_products'
+                            ? 'shop products'
+                            : 'wall reshares'
+                        }...`}
+                        className="bk-control w-full border border-slate-300 dark:border-slate-700 bk-inset pl-9 pr-3 py-2 text-xs sm:text-sm min-h-[42px]"
+                      />
+                    </div>
+                    {(activeSection === 'posted_ads' || activeSection === 'shop_products') && (
+                      <select
+                        value={verticalFilter}
+                        onChange={(e) => setVerticalFilter(e.target.value as MarketplaceVertical | 'all')}
+                        aria-label="Filter by marketplace category hub"
+                        className="bk-control border border-slate-300 dark:border-slate-700 bk-inset px-3 py-2 text-xs font-medium cursor-pointer min-h-[42px]"
+                      >
+                        <option value="all">All Categories</option>
+                        <option value="products">Products &amp; Goods</option>
+                        {realEstateEnabled && <option value="real_estate">Real Estate</option>}
+                        {autoEnabled && <option value="auto">Auto &amp; Vehicles</option>}
+                      </select>
+                    )}
+                    {activeSection === 'shop_products' && (
+                      <select
+                        value={shopSortBy}
+                        onChange={(e) =>
+                          setShopSortBy(e.target.value as 'featured' | 'price_asc' | 'price_desc')
+                        }
+                        aria-label="Sort shop products"
+                        className="bk-control border border-slate-300 dark:border-slate-700 bk-inset px-3 py-2 text-xs font-medium cursor-pointer min-h-[42px]"
+                      >
+                        <option value="featured">Featured First</option>
+                        <option value="price_asc">Price: Low to High</option>
+                        <option value="price_desc">Price: High to Low</option>
+                      </select>
+                    )}
                   </div>
-                  {(activeSection === 'posted_ads' || activeSection === 'shop_products') && (
-                    <select
-                      value={verticalFilter}
-                      onChange={(e) => setVerticalFilter(e.target.value as MarketplaceVertical | 'all')}
-                      aria-label="Filter by marketplace category hub"
-                      className="bk-control border border-slate-300 dark:border-slate-700 bk-inset px-3 py-2 text-xs font-medium cursor-pointer min-h-[42px]"
-                    >
-                      <option value="all">All Categories</option>
-                      <option value="products">Products &amp; Goods</option>
-                      {realEstateEnabled && <option value="real_estate">Real Estate</option>}
-                      {autoEnabled && <option value="auto">Auto &amp; Vehicles</option>}
-                    </select>
+
+                  {activeSection === 'shop_products' && shopCategories.length > 1 && (
+                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                      {['All', ...shopCategories].map((cat) => {
+                        const activeCat = shopCategoryFilter === cat;
+                        return (
+                          <button
+                            key={cat}
+                            type="button"
+                            onClick={() => setShopCategoryFilter(cat)}
+                            className={`bk-control border px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                              activeCat
+                                ? 'bk-btn-primary border-transparent'
+                                : 'bk-inset border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 bk-hover-primary'
+                            }`}
+                          >
+                            {cat}
+                          </button>
+                        );
+                      })}
+                    </div>
                   )}
                 </div>
               )}
@@ -1062,79 +1386,103 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
             {activeSection === 'store' && (
               <section aria-label="Store" className="space-y-4">
                 {profile?.hasStore && profile.storeName ? (
-                  <div className="bk-surface border border-slate-200 dark:border-slate-800 p-6 space-y-5">
-                    <div className="flex flex-wrap items-start justify-between gap-4">
-                      <div className="space-y-1.5">
-                        <div className="inline-flex items-center gap-2 text-lg sm:text-xl font-display font-bold bk-primary-text">
-                          <Store className="h-5 w-5 bk-accent-text" />
-                          <span>{profile.storeName}</span>
+                  <div className="space-y-4">
+                    <div className="bk-surface border border-slate-200 dark:border-slate-800 p-6 space-y-5">
+                      <div className="flex flex-wrap items-start justify-between gap-4">
+                        <div className="space-y-1.5">
+                          <div className="inline-flex items-center gap-2 text-lg sm:text-xl font-display font-bold bk-primary-text">
+                            <Store className="h-5 w-5 bk-accent-text" />
+                            <span>{profile.storeName}</span>
+                          </div>
+                          {profile.storeTagline && (
+                            <p className="text-sm text-slate-600 dark:text-slate-300">
+                              {profile.storeTagline}
+                            </p>
+                          )}
                         </div>
-                        {profile.storeTagline && (
-                          <p className="text-sm text-slate-600 dark:text-slate-300">
-                            {profile.storeTagline}
-                          </p>
-                        )}
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setActiveSection('shop_products')}
+                            className="bk-btn-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold cursor-pointer min-h-[40px]"
+                          >
+                            <ShoppingBag className="h-4 w-4" />
+                            <span>Browse {shopProducts.length} Shop Products</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setShowQrModal(true)}
+                            className="bk-control inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-h-[40px]"
+                          >
+                            <QrCode className="h-4 w-4 bk-accent-text" />
+                            <span>Store QR Code</span>
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setActiveSection('shop_products')}
-                          className="bk-btn-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold cursor-pointer min-h-[40px]"
-                        >
-                          <ShoppingBag className="h-4 w-4" />
-                          <span>Browse {shopProducts.length} Shop Products</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setShowQrModal(true)}
-                          className="bk-control inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-h-[40px]"
-                        >
-                          <QrCode className="h-4 w-4 bk-accent-text" />
-                          <span>Store QR Code</span>
-                        </button>
+
+                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 border-t border-slate-100 dark:border-slate-800 pt-4">
+                        <div className="bk-inset rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-1">
+                          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                            Payment &amp; Fulfillment
+                          </p>
+                          <p className="inline-flex items-center gap-1.5 text-sm font-bold bk-primary-text">
+                            <Truck className="h-4 w-4 bk-accent-text" />
+                            {profile.storeCodEnabled ? 'Cash on Delivery (COD) Active' : 'Escrow & Local Pickup'}
+                          </p>
+                        </div>
+                        <div className="bk-inset rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-1">
+                          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                            Local City Delivery
+                          </p>
+                          <p className="font-mono-tabular text-sm font-bold text-slate-900 dark:text-white">
+                            {typeof profile.localDeliveryFee === 'number' && profile.localDeliveryFee > 0
+                              ? formatCurrency(
+                                  profile.localDeliveryFee,
+                                  profile.preferredCurrency || countryInfo.currency,
+                                  currency
+                                )
+                              : 'Free / Agreed with seller'}
+                          </p>
+                        </div>
+                        <div className="bk-inset rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-1">
+                          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                            Nationwide Shipping
+                          </p>
+                          <p className="font-mono-tabular text-sm font-bold text-slate-900 dark:text-white">
+                            {typeof profile.nationalDeliveryFee === 'number' &&
+                            profile.nationalDeliveryFee > 0
+                              ? formatCurrency(
+                                  profile.nationalDeliveryFee,
+                                  profile.preferredCurrency || countryInfo.currency,
+                                  currency
+                                )
+                              : 'Calculated at checkout'}
+                          </p>
+                        </div>
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 border-t border-slate-100 dark:border-slate-800 pt-4">
-                      <div className="bk-inset rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-1">
-                        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-                          Payment &amp; Fulfillment
-                        </p>
-                        <p className="inline-flex items-center gap-1.5 text-sm font-bold bk-primary-text">
-                          <Truck className="h-4 w-4 bk-accent-text" />
-                          {profile.storeCodEnabled ? 'Cash on Delivery (COD) Active' : 'Escrow & Local Pickup'}
-                        </p>
+                    {shopProducts.length > 0 && (
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="font-display text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                            Featured Storefront Catalog
+                          </h3>
+                          {shopProducts.length > 6 && (
+                            <button
+                              type="button"
+                              onClick={() => setActiveSection('shop_products')}
+                              className="text-xs font-semibold bk-primary-text hover:underline cursor-pointer whitespace-nowrap"
+                            >
+                              View All {shopProducts.length} Products →
+                            </button>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+                          {shopProducts.slice(0, 6).map(renderListingCard)}
+                        </div>
                       </div>
-                      <div className="bk-inset rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-1">
-                        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-                          Local City Delivery
-                        </p>
-                        <p className="font-mono-tabular text-sm font-bold text-slate-900 dark:text-white">
-                          {typeof profile.localDeliveryFee === 'number' && profile.localDeliveryFee > 0
-                            ? formatCurrency(
-                                profile.localDeliveryFee,
-                                profile.preferredCurrency || countryInfo.currency,
-                                currency
-                              )
-                            : 'Free / Agreed with seller'}
-                        </p>
-                      </div>
-                      <div className="bk-inset rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-1">
-                        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-                          Nationwide Shipping
-                        </p>
-                        <p className="font-mono-tabular text-sm font-bold text-slate-900 dark:text-white">
-                          {typeof profile.nationalDeliveryFee === 'number' &&
-                          profile.nationalDeliveryFee > 0
-                            ? formatCurrency(
-                                profile.nationalDeliveryFee,
-                                profile.preferredCurrency || countryInfo.currency,
-                                currency
-                              )
-                            : 'Calculated at checkout'}
-                        </p>
-                      </div>
-                    </div>
+                    )}
                   </div>
                 ) : (
                   <div className="bk-surface border border-dashed border-slate-300 dark:border-slate-700 p-10 text-center space-y-2.5">

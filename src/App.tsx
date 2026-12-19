@@ -40,6 +40,8 @@ const loadReportTargetModal = () =>
   import('./components/ReportTargetModal').then((m) => ({ default: m.ReportTargetModal }));
 const loadSellListingModal = () =>
   import('./components/SellListingModal').then((m) => ({ default: m.SellListingModal }));
+const loadShopsDirectoryView = () =>
+  import('./components/ShopsDirectoryView').then((m) => ({ default: m.ShopsDirectoryView }));
 const loadSlideMenuDrawer = () =>
   import('./components/SlideMenuDrawer').then((m) => ({ default: m.SlideMenuDrawer }));
 const loadSupportCenterModal = () =>
@@ -61,6 +63,7 @@ const PublicUserProfileModal = lazy(loadPublicUserProfileModal);
 const RegistrationLocationModal = lazy(loadRegistrationLocationModal);
 const ReportTargetModal = lazy(loadReportTargetModal);
 const SellListingModal = lazy(loadSellListingModal);
+const ShopsDirectoryView = lazy(loadShopsDirectoryView);
 const SlideMenuDrawer = lazy(loadSlideMenuDrawer);
 const SupportCenterModal = lazy(loadSupportCenterModal);
 const WalletModal = lazy(loadWalletModal);
@@ -165,7 +168,15 @@ const BikayShell: React.FC = () => {
   const supportEnabled = isFeatureEnabled('support_help_center');
   const selfServeAdsEnabled = isFeatureEnabled('self_serve_ad_campaigns');
 
-  const [viewHistory, setViewHistory] = useState<AppView[]>(['explore']);
+  const [viewHistory, setViewHistory] = useState<AppView[]>(() => {
+    try {
+      const viewParam = new URLSearchParams(window.location.search).get('view');
+      if (viewParam === 'shops') return ['explore', 'shops'];
+    } catch {
+      // ignore
+    }
+    return ['explore'];
+  });
   const activeView = viewHistory[viewHistory.length - 1];
   const [activeVertical, setActiveVertical] = useState<MarketplaceVertical>(() => {
     try {
@@ -795,9 +806,21 @@ const BikayShell: React.FC = () => {
                 onOpenSlideMenu={openSlideMenu}
                 onSelectListing={openListingDetail}
                 onOpenSell={(mode, vert) => openSellModal(mode, vert ?? activeVertical)}
+                onOpenShops={() => navigateTo('shops')}
                 onViewProfile={openPublicProfile}
                 onOpenCreateAd={(listing) => openCreateAdModal(listing)}
               />
+            )}
+
+            {activeView === 'shops' && (
+              <Suspense fallback={<ViewSkeletonFallback />}>
+                <ShopsDirectoryView
+                  onSelectListing={openListingDetail}
+                  onViewProfile={openPublicProfile}
+                  onOpenSellStoreProduct={() => openSellModal('store_product', 'products')}
+                  onNavigateExplore={() => navigateTo('explore')}
+                />
+              </Suspense>
             )}
 
             {activeView === 'messages' && (
@@ -987,7 +1010,20 @@ const BikayShell: React.FC = () => {
 
       {showCartDrawer && (
         <Suspense fallback={null}>
-          <CartDrawer />
+          <CartDrawer
+            onOpenShops={() => {
+              setShowCartDrawer(false);
+              navigateTo('shops');
+            }}
+            onOpenOrders={() => {
+              setShowCartDrawer(false);
+              openActivityAt('orders');
+            }}
+            onViewProfile={(target) => {
+              setShowCartDrawer(false);
+              openPublicProfile(target);
+            }}
+          />
         </Suspense>
       )}
 

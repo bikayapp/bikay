@@ -18,6 +18,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  Rss,
   Search,
   ShieldAlert,
   ShieldCheck,
@@ -46,6 +47,7 @@ import {
   type UserPublic,
   type VerificationRequest,
 } from '../types/marketplace';
+import { AdminFeedSyndicationTab } from './AdminFeedSyndicationTab';
 import { AdminSupportReportsTab } from './AdminSupportReportsTab';
 import { VerificationTicksBadge } from './VerificationTicksBadge';
 
@@ -56,6 +58,7 @@ type TeamTab =
   | 'kyc'
   | 'ads'
   | 'catalog'
+  | 'feeds'
   | 'disputes'
   | 'notices';
 
@@ -123,6 +126,7 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
     currency,
     createNotification,
     seedCatalogToFirestore,
+    profileClaims,
     showToast,
   } = useBikay();
 
@@ -862,6 +866,13 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
       icon: Package,
       badge: scopedCatalog.length,
       perm: 'catalog',
+    },
+    {
+      id: 'feeds',
+      label: 'Feed Importer & Claims',
+      icon: Rss,
+      badge: profileClaims.filter((c) => c.status === 'pending').length || undefined,
+      perm: 'feed_import',
     },
     {
       id: 'disputes',
@@ -1986,6 +1997,13 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
                   );
                 })}
               </div>
+            </section>
+          )}
+
+          {/* TAB: FEED IMPORTER & CLAIMS */}
+          {activeTab === 'feeds' && hasTeamPermission('feed_import') && (
+            <section>
+              <AdminFeedSyndicationTab onViewProfile={onViewProfile} />
             </section>
           )}
 

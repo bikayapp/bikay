@@ -40,6 +40,7 @@ import {
   Power,
   RefreshCw,
   RotateCcw,
+  Rss,
   Search,
   Server,
   Settings,
@@ -112,6 +113,7 @@ import {
   type VerificationStatus,
 } from '../types/marketplace';
 import { AdminCountryControlsTab } from './AdminCountryControlsTab';
+import { AdminFeedSyndicationTab } from './AdminFeedSyndicationTab';
 import { AdminServiceProvidersTab } from './AdminServiceProvidersTab';
 import { AdminSupportReportsTab } from './AdminSupportReportsTab';
 import { AdminTeamManagementTab } from './AdminTeamManagementTab';
@@ -125,6 +127,7 @@ type AdminTab =
   | 'moderation'
   | 'support'
   | 'catalog'
+  | 'feeds'
   | 'ads'
   | 'users'
   | 'country_controls'
@@ -243,6 +246,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     seedDefaultTicksToFirestore,
     seedDefaultPlansToFirestore,
     refreshAdMetrics,
+    profileClaims,
     showToast,
   } = useBikay();
 
@@ -2268,6 +2272,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     },
     { id: 'catalog', label: 'Catalog Manager', group: 'growth', icon: Package, badge: adminAllListings.length },
     {
+      id: 'feeds',
+      label: 'Feed Importer & Claims',
+      group: 'growth',
+      icon: Rss,
+      badge: profileClaims.filter((c) => c.status === 'pending').length || undefined,
+    },
+    {
       id: 'ads',
       label: 'Ads & Campaigns',
       group: 'growth',
@@ -2327,7 +2338,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const q = adminQuickJump.trim().toLowerCase();
     if (!q) return tabs;
     return tabs.filter((t) => t.label.toLowerCase().includes(q) || t.id.toLowerCase().includes(q));
-  }, [adminQuickJump, pendingModerationListings.length, openSupportAndReportsCount, openDisputesCount, adminAllOrders.length, adminAllListings.length, pendingAds.length, adminAllAds.length, pendingUsers.length, featureToggleRules.length, adminRecords]);
+  }, [adminQuickJump, pendingModerationListings.length, openSupportAndReportsCount, openDisputesCount, adminAllOrders.length, adminAllListings.length, profileClaims, pendingAds.length, adminAllAds.length, pendingUsers.length, featureToggleRules.length, adminRecords]);
 
   const totalVerticalCount = Math.max(
     1,
@@ -2341,6 +2352,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     support: 'tickets help abuse reports spam bugs contact messages',
     orders: 'escrow payouts cod disputes refunds orders verification code',
     catalog: 'products real estate auto cars property items inventory search',
+    feeds: 'import feed rss xml json shopify csv bulk directory unclaimed claim profile transfer',
     ads: 'sponsored banners interstitial ad spaces promote boost ctr',
     users: 'members kyc ticks verification badges wallet balance adjust login account switch impersonate register id reserve username handle',
     country_controls: 'switches toggles features country global pause enable wallet cod maps ai',
@@ -7023,6 +7035,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               );
             })()}
           </div>
+        </section>
+      )}
+
+      {/* TAB: FEED IMPORTER & PROFILE CLAIMS */}
+      {activeTab === 'feeds' && (
+        <section>
+          <AdminFeedSyndicationTab onViewProfile={onViewProfile} />
         </section>
       )}
 

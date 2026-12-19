@@ -27,8 +27,10 @@ import {
   Search,
   Share2,
   ShieldCheck,
+  ShoppingBag,
   Smartphone,
   Sparkles,
+  Store,
   Sun,
   Tag,
   User,
@@ -52,7 +54,7 @@ import {
   getCountryRealEstateQuickFilters,
   getTopBrandsForCountryVertical,
 } from '../data/countryMarketPresets';
-import { BIKAY_LOGO_PATH } from '../data/catalogSeed';
+import { BIKAY_MARK_PATH } from '../data/catalogSeed';
 import {
   calculateDistanceKm,
   convertCurrency,
@@ -128,6 +130,7 @@ interface MarketplaceExploreProps {
   onOpenSlideMenu: () => void;
   onSelectListing: (listing: Listing) => void;
   onOpenSell: (mode?: ListingMode, vertical?: MarketplaceVertical) => void;
+  onOpenShops?: () => void;
   onViewProfile?: (target: ProfileTargetHint) => void;
   onOpenCreateAd?: (listing?: Listing) => void;
 }
@@ -197,6 +200,7 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
   onClearAppliedSearch,
   onSelectListing,
   onOpenSell,
+  onOpenShops,
   onViewProfile,
   onOpenCreateAd,
 }) => {
@@ -248,6 +252,8 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
     openSupportCenter,
     dataSaverMode,
     siteTheme,
+    cartItems,
+    addToCart,
     t,
     showToast,
     isFeatureEnabled,
@@ -291,7 +297,7 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
   const [viewMode, setViewMode] = useState<'grid' | 'map'>('grid');
   const [locatingGps, setLocatingGps] = useState(false);
 
-  const budgetBounds = BUDGET_CAP_USD[activeVertical];
+  const budgetBounds = BUDGET_CAP_USD[activeVertical] || BUDGET_CAP_USD.products;
   const [maxBudgetUsd, setMaxBudgetUsd] = useState<number>(budgetBounds.max);
   const [showFiltersDrawer, setShowFiltersDrawer] = useState(false);
   const [showLocationPicker, setShowLocationPicker] = useState<boolean>(false);
@@ -460,7 +466,7 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
 
   // Reset vertical-specific filters when switching between Products, Real Estate, and Auto
   useEffect(() => {
-    setMaxBudgetUsd(BUDGET_CAP_USD[activeVertical].max);
+    setMaxBudgetUsd((BUDGET_CAP_USD[activeVertical] || BUDGET_CAP_USD.products).max);
     setPropertyIntentFilter('All');
     setFuelFilter('All');
     const queuedCategory = pendingCategoryRef.current;
@@ -1361,10 +1367,10 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                 <div className="flex flex-col sm:flex-row items-center gap-1.5 sm:gap-3 min-w-0">
                   {tab.id === 'products' ? (
                     <img
-                      src={BIKAY_LOGO_PATH}
+                      src={BIKAY_MARK_PATH}
                       alt={tab.shortName}
                       referrerPolicy="no-referrer"
-                      className="h-9 w-9 sm:h-10 sm:w-10 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                      className="h-9 w-9 sm:h-10 sm:w-10 rounded-xl bg-white p-0.5 object-contain border border-slate-200 dark:border-slate-700 shrink-0"
                     />
                   ) : (
                     <span
@@ -1470,6 +1476,16 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
             <LayoutGrid className="h-3.5 w-3.5 shrink-0" />
             <span>{t.allCategories}</span>
           </button>
+          {onOpenShops && (
+            <button
+              type="button"
+              onClick={onOpenShops}
+              className="bk-control inline-flex items-center gap-2 border px-3 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[40px] transition-colors bk-surface border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 bk-hover-primary"
+            >
+              <Store className="h-3.5 w-3.5 shrink-0 bk-primary-text" />
+              <span>COD Shops</span>
+            </button>
+          )}
         </div>
 
         {/* Property Buy / Rent Instant Segmented Switch */}
@@ -3465,17 +3481,50 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                   </button>
                 );
               })}
-            </div>
-
-            {(activeFiltersCount > 0 || selectedCategory !== 'All' || queryText) && (
               <button
                 type="button"
-                onClick={handleResetFilters}
-                className="text-xs font-semibold bk-accent-text hover:underline cursor-pointer shrink-0 pb-2"
+                onClick={() =>
+                  setListingModeFilter((prev) =>
+                    prev === 'store_product' ? 'all' : 'store_product'
+                  )
+                }
+                className={`relative pb-2.5 inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  listingModeFilter === 'store_product'
+                    ? 'bk-primary-text'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
               >
-                Clear All
+                <Store className="h-3.5 w-3.5 shrink-0" />
+                <span>COD Shops</span>
+                {listingModeFilter === 'store_product' && (
+                  <span
+                    className="absolute inset-x-0 bottom-0 h-0.5 rounded-full"
+                    style={{ backgroundColor: 'var(--bk-primary)' }}
+                  />
+                )}
               </button>
-            )}
+            </div>
+
+            <div className="flex items-center gap-3 shrink-0 pb-2">
+              {onOpenShops && listingModeFilter === 'store_product' && (
+                <button
+                  type="button"
+                  onClick={onOpenShops}
+                  className="text-xs font-semibold bk-primary-text hover:underline cursor-pointer whitespace-nowrap"
+                >
+                  All Storefronts →
+                </button>
+              )}
+              {(activeFiltersCount > 0 || selectedCategory !== 'All' || queryText) && (
+                <button
+                  type="button"
+                  onClick={handleResetFilters}
+                  className="text-xs font-semibold bk-accent-text hover:underline cursor-pointer whitespace-nowrap"
+                >
+                  Clear All
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
@@ -3559,6 +3608,14 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                 if (item.listingMode === 'store_product' && item.codAvailable) {
                   metaParts.push('COD Store');
                 }
+                if (
+                  item.listingMode === 'store_product' &&
+                  typeof item.stockQty === 'number' &&
+                  item.stockQty > 0 &&
+                  item.stockQty <= 5
+                ) {
+                  metaParts.push(`${item.stockQty} left`);
+                }
                 metaParts.push(item.subcategory || item.category);
                 metaParts.push(
                   distanceKm < 1
@@ -3566,6 +3623,12 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                     : formatDistanceForCountry(distanceKm, item.countryCode, getStoredUnitSystem())
                 );
               }
+              const bagQty =
+                item.listingMode === 'store_product'
+                  ? cartItems
+                      .filter((c) => c.listingId === item.id)
+                      .reduce((sum, c) => sum + c.qty, 0)
+                  : 0;
 
               return (
                 <article
@@ -3630,6 +3693,31 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                         {metaParts.slice(0, 2).join(' · ')}
                       </p>
                     </div>
+
+                    {item.listingMode === 'store_product' && (
+                      <button
+                        type="button"
+                        disabled={item.stockQty === 0}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          addToCart(item, item.variants?.[0], 1);
+                        }}
+                        className={`mt-2.5 bk-control inline-flex w-full items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                          bagQty > 0
+                            ? 'bk-primary-soft border'
+                            : 'bk-inset border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 bk-hover-primary'
+                        }`}
+                      >
+                        <ShoppingBag className="h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          {item.stockQty === 0
+                            ? 'Out of Stock'
+                            : bagQty > 0
+                            ? `In Bag (${bagQty}) · +1`
+                            : 'Add to Bag'}
+                        </span>
+                      </button>
+                    )}
 
                     <div className="mt-2.5 flex items-center justify-between gap-1 border-t border-slate-100 dark:border-slate-800 pt-2">
                       <p className="truncate text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">

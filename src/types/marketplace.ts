@@ -341,6 +341,13 @@ export interface UserPublic {
   customMaxAdPosts?: number;
   customMaxStoreProducts?: number;
   walletEnabled?: boolean;
+  isUnclaimedProfile?: boolean;
+  claimStatus?: 'unclaimed' | 'claim_pending' | 'claimed';
+  claimedByUid?: string;
+  claimSourceLabel?: string;
+  claimSourceUrl?: string;
+  claimContactHint?: string;
+  addedByAdminUid?: string;
   ratingAvg: number;
   ratingCount: number;
   completedSales: number;
@@ -379,7 +386,8 @@ export type AdminTeamPermission =
   | 'ads'
   | 'users_kyc'
   | 'orders_disputes'
-  | 'broadcast';
+  | 'broadcast'
+  | 'feed_import';
 
 export const ADMIN_TEAM_DEPARTMENTS: {
   id: AdminTeamDepartment;
@@ -402,8 +410,8 @@ export const ADMIN_TEAM_DEPARTMENTS: {
   {
     id: 'catalog_ops',
     label: 'Catalog & Quality Ops',
-    description: 'Curate live marketplace inventory, verify listings and manage sample catalogs.',
-    defaultPermissions: ['catalog', 'moderation'],
+    description: 'Curate live marketplace inventory, import partner feeds, verify listings & review claims.',
+    defaultPermissions: ['catalog', 'moderation', 'feed_import'],
   },
   {
     id: 'ads_revenue',
@@ -414,14 +422,14 @@ export const ADMIN_TEAM_DEPARTMENTS: {
   {
     id: 'regional_ops',
     label: 'Regional Country Ops Lead',
-    description: 'Full day-to-day operations across assigned country markets including disputes.',
-    defaultPermissions: ['moderation', 'support', 'catalog', 'ads', 'users_kyc', 'orders_disputes', 'broadcast'],
+    description: 'Full day-to-day operations across assigned country markets including feed syncs & claims.',
+    defaultPermissions: ['moderation', 'support', 'catalog', 'ads', 'users_kyc', 'orders_disputes', 'broadcast', 'feed_import'],
   },
   {
     id: 'super_admin',
     label: 'Executive Super Admin',
     description: 'Full platform governance: templates, cloud storage, country toggles & team access.',
-    defaultPermissions: ['moderation', 'support', 'catalog', 'ads', 'users_kyc', 'orders_disputes', 'broadcast'],
+    defaultPermissions: ['moderation', 'support', 'catalog', 'ads', 'users_kyc', 'orders_disputes', 'broadcast', 'feed_import'],
   },
 ];
 
@@ -464,6 +472,11 @@ export const ADMIN_TEAM_PERMISSIONS: {
     id: 'broadcast',
     label: 'Team Alerts & Broadcasts',
     description: 'Send marketplace announcements and member notifications.',
+  },
+  {
+    id: 'feed_import',
+    label: 'Feed Importer & Claims',
+    description: 'Sync authorized partner feeds, upload CSV catalogs, create unclaimed stores & approve claims.',
   },
 ];
 
@@ -526,6 +539,13 @@ export interface Listing {
   mileageKm?: number;
   fuelType?: 'Petrol' | 'Diesel' | 'Electric' | 'Hybrid';
   viewsCount: number;
+  sourceFeedId?: string;
+  sourceFeedName?: string;
+  externalSourceId?: string;
+  sourceUrl?: string;
+  lastSyncedAt?: number;
+  expiresAt?: number;
+  addedByAdminUid?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
   isCatalogSample?: boolean;
@@ -1826,7 +1846,9 @@ export type AdminAuditAction =
   | 'team_notice'
   | 'support_reply'
   | 'report_decision'
-  | 'admin_setting';
+  | 'admin_setting'
+  | 'feed_sync'
+  | 'profile_claim';
 
 export interface AdminAuditLog {
   id: string;
@@ -1847,9 +1869,84 @@ export interface AdminAuditLog {
     | 'ticket'
     | 'report'
     | 'system'
-    | 'wallet';
+    | 'wallet'
+    | 'feed'
+    | 'claim';
   targetId: string;
   countryCode?: string;
   summary: string;
   createdAt?: unknown;
+}
+
+export type FeedProviderType =
+  | 'remotive_jobs'
+  | 'arbeitnow_jobs'
+  | 'shopify_json'
+  | 'rss_atom_xml'
+  | 'json_feed'
+  | 'csv_manual';
+
+export interface FeedSource {
+  id: string;
+  name: string;
+  providerType: FeedProviderType;
+  feedUrl: string;
+  targetVertical: MarketplaceVertical;
+  defaultCategory: ListingCategory;
+  countryCode: string;
+  state: string;
+  city: string;
+  defaultCurrency: CurrencyCode;
+  targetSellerId: string;
+  targetSellerName: string;
+  syncIntervalHours: number;
+  autoApprove: boolean;
+  active: boolean;
+  lastSyncedAt?: number;
+  lastImportedCount?: number;
+  lastStatusMessage?: string;
+  createdByUid: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface FeedPreviewItem {
+  externalId: string;
+  title: string;
+  description: string;
+  price: number;
+  currency: CurrencyCode;
+  category: ListingCategory;
+  subcategory?: string;
+  vertical: MarketplaceVertical;
+  listingMode: ListingMode;
+  condition: ListingCondition;
+  countryCode: string;
+  state: string;
+  city: string;
+  imageUrls: string[];
+  sourceUrl?: string;
+  sellerNameHint?: string;
+  makeModel?: string;
+  modelYear?: number;
+  listingIntent?: 'For Sale' | 'For Rent';
+}
+
+export interface ProfileClaimRequest {
+  id: string;
+  targetProfileId: string;
+  targetProfileName: string;
+  claimantUid: string;
+  claimantName: string;
+  claimantEmail: string;
+  businessPhone: string;
+  websiteOrSocialProof?: string;
+  note: string;
+  countryCode: string;
+  status: 'pending' | 'approved' | 'rejected';
+  reviewedByUid?: string;
+  reviewNote?: string;
+  transferredListingCount?: number;
+  createdAt?: unknown;
+  updatedAt?: unknown;
 }

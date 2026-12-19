@@ -2,7 +2,8 @@ import { getWorldCountry } from './worldLocations';
 import type { AdSpace, Advertisement, CurrencyCode, Listing } from '../types/marketplace';
 
 export const HERO_IMAGE_PATH = '/src/assets/images/hero_bikay_marketplace_1796405761316.jpg';
-export const BIKAY_LOGO_PATH = '/assets/aistudio/1796402081450_01b4cfd3.jpg';
+export const BIKAY_LOGO_PATH = '/bikay-logo.png';
+export const BIKAY_MARK_PATH = '/bikay-mark.png';
 
 export const PRESET_LISTING_IMAGES: { label: string; url: string }[] = [
   {

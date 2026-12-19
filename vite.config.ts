@@ -19,6 +19,8 @@ export default defineConfig(() => {
           'pwa-192x192.png',
           'pwa-512x512.png',
           'pwa-maskable-512x512.png',
+          'bikay-logo.png',
+          'bikay-mark.png',
         ],
         manifest: {
           id: '/',
@@ -27,7 +29,7 @@ export default defineConfig(() => {
           description:
             'Buy and sell verified used items locally with real-time chat, geolocation search, and escrow protection.',
           theme_color: '#0D4A47',
-          background_color: '#F8F9F8',
+          background_color: '#FFFFFF',
           display: 'standalone',
           display_override: ['window-controls-overlay', 'standalone', 'minimal-ui'],
           orientation: 'any',
@@ -56,8 +58,10 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          skipWaiting: true,
+          clientsClaim: true,
           cleanupOutdatedCaches: true,
-          navigateFallbackDenylist: [/^\/api\//],
+          navigateFallbackDenylist: [/^\/api\//, /^\/uploads\//, /\/[^/?]+\.[^/]+$/],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,woff,woff2}'],
           runtimeCaching: [
@@ -145,12 +149,16 @@ export default defineConfig(() => {
         },
       },
     },
-    server: {
-      // HMR is disabled in AI Studio via DISABLE_HMR env var.
-      // Do not modify—file watching is disabled to prevent flickering during agent edits.
-      hmr: process.env.DISABLE_HMR !== 'true',
-      // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
-      watch: process.env.DISABLE_HMR === 'true' ? null : {},
-    },
+    server: (() => {
+      const hmrDisabled =
+        process.env.DISABLE_HMR === 'true' ||
+        Boolean(process.env.APP_URL) ||
+        Boolean(process.env.K_SERVICE);
+      return {
+        // HMR is disabled when DISABLE_HMR=true or running behind Cloud Run/AI Studio proxies.
+        hmr: !hmrDisabled,
+        watch: hmrDisabled ? null : {},
+      };
+    })(),
   };
 });

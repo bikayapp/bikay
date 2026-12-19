@@ -13,7 +13,7 @@ import { calculateDistanceKm, formatCurrency } from '../data/localization';
 import { useBikay } from '../context/BikayContext';
 import type { Listing } from '../types/marketplace';
 
-const MAPS_API_KEY = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined) || '';
+const MAPS_API_KEY = (import.meta.env?.VITE_GOOGLE_MAPS_API_KEY as string | undefined) || '';
 
 function useMapsQuotaBroken(): boolean {
   const [broken, setBroken] = useState(false);

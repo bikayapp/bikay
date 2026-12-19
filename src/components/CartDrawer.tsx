@@ -23,6 +23,21 @@ import { recordSupportBreadcrumb } from '../lib/supportDiagnostics';
 import { useBikay } from '../context/BikayContext';
 import type { CartItem, PaymentMethod, UserPublic } from '../types/marketplace';
 
+interface CartDrawerProps {
+  onOpenShops?: () => void;
+  onOpenOrders?: () => void;
+  onViewProfile?: (target: { userId: string; displayName?: string; countryCode?: string }) => void;
+}
+
+interface PlacedOrderNotice {
+  orderId: string;
+  storeTitle: string;
+  totalAmount: number;
+  currency: CartItem['currency'];
+  verificationCode: string;
+  paymentMethod: PaymentMethod;
+}
+
 interface SellerGroup {
   sellerId: string;
   storeTitle: string;
@@ -33,7 +48,11 @@ interface SellerGroup {
   codEligible: boolean;
 }
 
-export const CartDrawer: React.FC = () => {
+export const CartDrawer: React.FC<CartDrawerProps> = ({
+  onOpenShops,
+  onOpenOrders,
+  onViewProfile,
+}) => {
   const {
     user,
     userPublic,
@@ -64,6 +83,9 @@ export const CartDrawer: React.FC = () => {
   const codEnabled = isFeatureEnabled('storefront_cod');
   const supportEnabled = isFeatureEnabled('support_help_center');
 
+  const [receiverName, setReceiverName] = useState(
+    userPublic?.displayName || user?.displayName || ''
+  );
   const [deliveryAddress, setDeliveryAddress] = useState(
     userPrivate?.address ||
       `${userPublic?.village ? `${userPublic.village}, ` : ''}${userPublic?.city || ''}, ${userPublic?.state || ''}`
@@ -71,11 +93,13 @@ export const CartDrawer: React.FC = () => {
         .trim()
   );
   const [contactPhone, setContactPhone] = useState(userPrivate?.phone || '');
+  const [deliveryNote, setDeliveryNote] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(() =>
     codEnabled ? 'cod_verified' : 'card_escrow'
   );
   const [checkingOutSellerId, setCheckingOutSellerId] = useState<string | null>(null);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [placedOrders, setPlacedOrders] = useState<PlacedOrderNotice[]>([]);
   const [sellerProfiles, setSellerProfiles] = useState<Record<string, UserPublic>>({});
   const [deliveryTierBySeller, setDeliveryTierBySeller] = useState<
     Record<string, 'local' | 'national'>
@@ -88,13 +112,16 @@ export const CartDrawer: React.FC = () => {
   }, [codEnabled, paymentMethod]);
 
   useEffect(() => {
+    if (!receiverName && (userPublic?.displayName || user?.displayName)) {
+      setReceiverName(userPublic?.displayName || user?.displayName || '');
+    }
     if (!deliveryAddress && userPrivate?.address) {
       setDeliveryAddress(userPrivate.address);
     }
     if (!contactPhone && userPrivate?.phone) {
       setContactPhone(userPrivate.phone);
     }
-  }, [userPrivate?.address, userPrivate?.phone, deliveryAddress, contactPhone]);
+  }, [userPublic?.displayName, user?.displayName, userPrivate?.address, userPrivate?.phone, receiverName, deliveryAddress, contactPhone]);
 
   const sellerGroups = useMemo<SellerGroup[]>(() => {
     const map = new Map<string, SellerGroup>();
@@ -153,8 +180,10 @@ export const CartDrawer: React.FC = () => {
       showToast('You cannot order items from your own storefront.');
       return;
     }
-    const cleanAddress = deliveryAddress.trim().slice(0, 240);
+    const cleanReceiver = receiverName.trim().slice(0, 60);
+    const cleanAddress = deliveryAddress.trim().slice(0, 140);
     const cleanPhone = contactPhone.trim().slice(0, 32);
+    const cleanNote = deliveryNote.trim().slice(0, 60);
     if (cleanAddress.length < 5) {
       showToast('Enter a complete delivery address (at least 5 characters).');
       return;
@@ -248,7 +277,15 @@ export const CartDrawer: React.FC = () => {
         escrowStatus: 'held_in_escrow',
         verificationCode: intentData.verificationCode,
         itemsSummary: summaryText,
-        deliveryAddress: `${cleanAddress}${cleanPhone ? ` · Tel: ${cleanPhone}` : ''}`.slice(0, 220),
+        deliveryAddress: [
+          cleanReceiver ? `To: ${cleanReceiver}` : '',
+          cleanAddress,
+          cleanPhone ? `Tel: ${cleanPhone}` : '',
+          cleanNote ? `Note: ${cleanNote}` : '',
+        ]
+          .filter(Boolean)
+          .join(' · ')
+          .slice(0, 220),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -257,10 +294,21 @@ export const CartDrawer: React.FC = () => {
         userId: group.sellerId,
         type: 'order_update',
         title: `New Store Order (${group.items.length} item${group.items.length > 1 ? 's' : ''})`,
-        body: `${userPublic?.displayName || 'Buyer'} ordered ${summaryText.slice(0, 120)} · ${formatCurrency(checkoutSubtotal, group.currency, displayCurrency)}`,
+        body: `${cleanReceiver || userPublic?.displayName || 'Buyer'} ordered ${summaryText.slice(0, 120)} · ${formatCurrency(checkoutSubtotal, group.currency, displayCurrency)}`,
         linkTarget: 'activity',
       });
 
+      setPlacedOrders((prev) => [
+        {
+          orderId,
+          storeTitle: group.storeTitle,
+          totalAmount: intentData.totalAmount ?? checkoutSubtotal,
+          currency: intentData.currency || group.currency,
+          verificationCode: intentData.verificationCode!,
+          paymentMethod: intentData.paymentMethod || chosenMethod,
+        },
+        ...prev,
+      ]);
       clearSellerCart(group.sellerId);
       showToast(
         chosenMethod === 'cod_verified'
@@ -363,43 +411,126 @@ export const CartDrawer: React.FC = () => {
               )}
             </div>
           )}
+          {placedOrders.length > 0 && (
+            <div className="space-y-2">
+              {placedOrders.map((ord) => (
+                <div
+                  key={ord.orderId}
+                  className="bk-inset border border-emerald-300 dark:border-emerald-800 rounded-xl p-3.5 space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                      <CheckCircle2 className="h-4 w-4 shrink-0" />
+                      Order Placed · {ord.storeTitle}
+                    </span>
+                    <span className="font-mono-tabular text-xs font-bold text-slate-900 dark:text-white">
+                      {formatCurrency(ord.totalAmount, ord.currency, displayCurrency)}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                    Handover PIN:{' '}
+                    <strong className="font-mono-tabular text-slate-900 dark:text-white">
+                      {ord.verificationCode}
+                    </strong>{' '}
+                    ·{' '}
+                    {ord.paymentMethod === 'cod_verified' ? 'Cash on Delivery' : 'Escrow Protected'}
+                  </p>
+                  <div className="flex items-center gap-3">
+                    {onOpenOrders && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowCartDrawer(false);
+                          onOpenOrders();
+                        }}
+                        className="text-[11px] font-semibold bk-primary-text hover:underline cursor-pointer"
+                      >
+                        Track in Orders →
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPlacedOrders((prev) => prev.filter((o) => o.orderId !== ord.orderId))
+                      }
+                      className="text-[11px] text-slate-400 hover:text-slate-600 cursor-pointer"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
           {cartItems.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center space-y-2">
+            <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center space-y-3">
               <ShoppingBag className="mx-auto h-9 w-9 text-slate-300 dark:text-slate-600" />
               <p className="font-display text-sm font-bold text-slate-900 dark:text-white">
-                Your store cart is empty
+                Your store bag is empty
               </p>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 Add COD store products or multi-variant items from any storefront or listing page to bundle delivery per store.
               </p>
+              {onOpenShops && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowCartDrawer(false);
+                    onOpenShops();
+                  }}
+                  className="bk-btn-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold cursor-pointer"
+                >
+                  <Store className="h-3.5 w-3.5" />
+                  <span>Browse COD Shops</span>
+                </button>
+              )}
             </div>
           ) : (
             <>
               {/* Shared Delivery Destination & Payment Preference */}
-              <div className="bk-surface border border-slate-200 dark:border-slate-800 bk-inset p-4 space-y-3">
+              <div className="bk-surface border border-slate-200 dark:border-slate-800 bk-inset p-4 space-y-2.5">
                 <p className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
                   <MapPin className="h-3.5 w-3.5 bk-accent-text" />
                   Delivery Details ({homeCountry.name})
                 </p>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <input
+                    type="text"
+                    maxLength={60}
+                    value={receiverName}
+                    onChange={(e) => setReceiverName(e.target.value)}
+                    placeholder="Receiver full name"
+                    className="bk-control w-full border border-slate-300 dark:border-slate-700 bk-surface px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
+                  />
+                  <div className="flex items-center gap-1.5">
+                    <Phone className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                    <input
+                      type="tel"
+                      maxLength={32}
+                      value={contactPhone}
+                      onChange={(e) => setContactPhone(e.target.value)}
+                      placeholder="Courier phone"
+                      className="bk-control w-full border border-slate-300 dark:border-slate-700 bk-surface px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                </div>
                 <input
                   type="text"
-                  maxLength={240}
+                  maxLength={140}
                   value={deliveryAddress}
                   onChange={(e) => setDeliveryAddress(e.target.value)}
                   placeholder="House / Street / Landmark / City"
                   className="bk-control w-full border border-slate-300 dark:border-slate-700 bk-surface px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
                 />
-                <div className="flex items-center gap-2">
-                  <Phone className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-                  <input
-                    type="tel"
-                    maxLength={32}
-                    value={contactPhone}
-                    onChange={(e) => setContactPhone(e.target.value)}
-                    placeholder="Receiver phone number for courier"
-                    className="bk-control w-full border border-slate-300 dark:border-slate-700 bk-surface px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
-                  />
-                </div>
+                <input
+                  type="text"
+                  maxLength={60}
+                  value={deliveryNote}
+                  onChange={(e) => setDeliveryNote(e.target.value)}
+                  placeholder="Optional courier note (gate code, call on arrival...)"
+                  className="bk-control w-full border border-slate-300 dark:border-slate-700 bk-surface px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
+                />
                 <div className="grid grid-cols-3 gap-1.5 pt-1">
                   {[
                     { id: 'cod_verified' as PaymentMethod, label: codEnabled ? 'COD' : 'COD Paused', disabled: !codEnabled },
@@ -458,7 +589,18 @@ export const CartDrawer: React.FC = () => {
                     className="bk-surface border border-slate-200 dark:border-slate-800 p-4 space-y-3"
                   >
                     <div className="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-2.5">
-                      <div className="min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!onViewProfile) return;
+                          setShowCartDrawer(false);
+                          onViewProfile({
+                            userId: group.sellerId,
+                            displayName: group.storeTitle,
+                          });
+                        }}
+                        className={`min-w-0 text-left ${onViewProfile ? 'cursor-pointer hover:underline' : ''}`}
+                      >
                         <p className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white truncate">
                           <Store className="h-3.5 w-3.5 bk-primary-text shrink-0" />
                           {group.storeTitle}
@@ -468,7 +610,7 @@ export const CartDrawer: React.FC = () => {
                             ? 'Cash on Delivery Supported'
                             : 'Escrow / Wallet Checkout'}
                         </p>
-                      </div>
+                      </button>
                       <span className="font-mono-tabular text-sm font-bold bk-primary-text">
                         {formatCurrency(groupFinalTotal, group.currency, displayCurrency)}
                       </span>
@@ -585,6 +727,29 @@ export const CartDrawer: React.FC = () => {
                         </div>
                       </div>
                     )}
+
+                    <div className="space-y-1 border-t border-slate-100 dark:border-slate-800 pt-2.5 text-[11px] text-slate-600 dark:text-slate-300">
+                      <div className="flex items-center justify-between">
+                        <span>Items Subtotal</span>
+                        <span className="font-mono-tabular font-semibold text-slate-800 dark:text-slate-100">
+                          {formatCurrency(group.totalAmount, group.currency, displayCurrency)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span>Shipping ({deliveryTier === 'national' ? 'Nationwide' : 'Local City'})</span>
+                        <span className="font-mono-tabular font-semibold text-slate-800 dark:text-slate-100">
+                          {activeFee > 0
+                            ? formatCurrency(activeFee, group.currency, displayCurrency)
+                            : 'Free'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between font-bold text-slate-900 dark:text-white pt-0.5">
+                        <span>Store Total</span>
+                        <span className="font-mono-tabular bk-primary-text">
+                          {formatCurrency(groupFinalTotal, group.currency, displayCurrency)}
+                        </span>
+                      </div>
+                    </div>
 
                     <button
                       type="button"

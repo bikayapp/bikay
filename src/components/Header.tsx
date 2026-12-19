@@ -4,16 +4,17 @@ import {
   LogIn,
   Plus,
   ShieldCheck,
+  Store,
   Users,
   Wallet,
 } from 'lucide-react';
-import { BIKAY_LOGO_PATH } from '../data/catalogSeed';
+import { BIKAY_MARK_PATH } from '../data/catalogSeed';
 import { formatCurrency } from '../data/localization';
 import { useBikay } from '../context/BikayContext';
 import type { ThemeIconSlot } from '../types/marketplace';
 import { ThemeIcon } from './ThemeIcon';
 
-export type AppView = 'explore' | 'messages' | 'activity' | 'profile' | 'admin' | 'team';
+export type AppView = 'explore' | 'shops' | 'messages' | 'activity' | 'profile' | 'admin' | 'team';
 
 interface HeaderProps {
   activeView: AppView;
@@ -55,10 +56,13 @@ export const Header: React.FC<HeaderProps> = ({
     setShowWalletModal,
     currency,
     homeCountry,
+    cartCount,
+    setShowCartDrawer,
   } = useBikay();
 
   const navItems: { id: AppView; label: string; shortLabel: string; slot?: ThemeIconSlot }[] = [
     { id: 'explore', label: t.navExplore, shortLabel: 'Home', slot: 'explore' },
+    { id: 'shops', label: 'Shops', shortLabel: 'Shops' },
     { id: 'messages', label: t.navMessages, shortLabel: 'Chats', slot: 'messages' },
     {
       id: 'activity',
@@ -104,8 +108,8 @@ export const Header: React.FC<HeaderProps> = ({
     });
   }
 
-  const mobileLeftTabs = navItems.slice(0, 2);
-  const mobileRightTabs = navItems.slice(2, 4);
+  const mobileLeftTabs = [navItems[0], navItems[2]];
+  const mobileRightTabs = navItems.slice(3, 5);
 
   return (
     <>
@@ -137,10 +141,10 @@ export const Header: React.FC<HeaderProps> = ({
               className="flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer rounded-lg min-h-[42px]"
             >
               <img
-                src={BIKAY_LOGO_PATH}
+                src={BIKAY_MARK_PATH}
                 alt={`${siteTheme.brandName || 'Bikay'} logo`}
                 referrerPolicy="no-referrer"
-                className="h-8 w-8 rounded-lg object-cover border border-slate-200 dark:border-slate-700"
+                className="h-9 w-9 rounded-lg bg-white p-0.5 object-contain border border-slate-200 dark:border-slate-700"
               />
               <span className="font-display text-lg sm:text-xl font-bold tracking-tight bk-primary-text">
                 {siteTheme.brandName || 'Bikay'}
@@ -172,6 +176,8 @@ export const Header: React.FC<HeaderProps> = ({
                   {showNavIcon &&
                     (item.slot ? (
                       <ThemeIcon slot={item.slot} className="h-4 w-4 shrink-0" />
+                    ) : item.id === 'shops' ? (
+                      <Store className="h-4 w-4 shrink-0" />
                     ) : item.id === 'team' ? (
                       <Users className="h-4 w-4 shrink-0" />
                     ) : (
@@ -245,6 +251,24 @@ export const Header: React.FC<HeaderProps> = ({
                 <span>Sign In</span>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => setShowCartDrawer(true)}
+              aria-label={`Open Store Bag (${cartCount} items)`}
+              title="Open Store Bag"
+              className="bk-control bk-surface relative inline-flex h-10 w-10 items-center justify-center border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 bk-hover-primary cursor-pointer shrink-0"
+            >
+              <ThemeIcon slot="cart" className="h-4 w-4 bk-accent-text" />
+              {cartCount > 0 && (
+                <span
+                  className="absolute -end-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 font-mono-tabular text-[9px] font-bold text-white"
+                  style={{ backgroundColor: 'var(--bk-accent)' }}
+                >
+                  {cartCount > 9 ? '9+' : cartCount}
+                </span>
+              )}
+            </button>
 
             <button
               type="button"

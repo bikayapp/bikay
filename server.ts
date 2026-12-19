@@ -167,7 +167,10 @@ interface CloudProviderVaultRecord {
 
 async function verifyFirebaseAdminFromRequest(
   req: Request
-): Promise<{ ok: true; uid: string; email: string } | { ok: false; status: number; error: string }> {
+): Promise<
+  | { ok: true; uid: string; email: string; isSuperAdmin: boolean; permissions: string[] }
+  | { ok: false; status: number; error: string }
+> {
   const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
   const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
   if (!idToken || !FIREBASE_CONFIG.apiKey) {
@@ -195,7 +198,13 @@ async function verifyFirebaseAdminFromRequest(
     }
 
     if (userInfo.email.toLowerCase() === 'bikayapp@gmail.com') {
-      return { ok: true, uid: userInfo.localId, email: userInfo.email };
+      return {
+        ok: true,
+        uid: userInfo.localId,
+        email: userInfo.email,
+        isSuperAdmin: true,
+        permissions: ['moderation', 'support', 'catalog', 'ads', 'users_kyc', 'orders_disputes', 'broadcast', 'feed_import'],
+      };
     }
 
     if (FIREBASE_CONFIG.projectId && FIREBASE_CONFIG.firestoreDatabaseId) {
@@ -208,7 +217,27 @@ async function verifyFirebaseAdminFromRequest(
         headers: { Authorization: `Bearer ${idToken}` },
       });
       if (adminDocRes.ok) {
-        return { ok: true, uid: userInfo.localId, email: userInfo.email };
+        const docJson = (await adminDocRes.json()) as {
+          fields?: {
+            active?: { booleanValue?: boolean };
+            role?: { stringValue?: string };
+            permissions?: { arrayValue?: { values?: Array<{ stringValue?: string }> } };
+          };
+        };
+        if (docJson.fields?.active?.booleanValue === false) {
+          return { ok: false, status: 403, error: 'Team member access is currently paused.' };
+        }
+        const roleVal = docJson.fields?.role?.stringValue || 'moderator';
+        const perms = (docJson.fields?.permissions?.arrayValue?.values || [])
+          .map((v) => v.stringValue || '')
+          .filter(Boolean);
+        return {
+          ok: true,
+          uid: userInfo.localId,
+          email: userInfo.email,
+          isSuperAdmin: roleVal === 'admin',
+          permissions: perms,
+        };
       }
     }
 
@@ -1131,6 +1160,451 @@ async function startServer() {
     }
   });
 
+  const stripHtmlToPlainText = (raw: string, maxLen = 1400): string => {
+    const decoded = raw
+      .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/gi, '$1')
+      .replace(/<br\s*\/?>/gi, ' ')
+      .replace(/<\/(p|div|li|h[1-6]|tr)>/gi, ' ')
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&amp;/gi, '&')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;/gi, "'")
+      .replace(/\s+/g, ' ')
+      .trim();
+    return decoded.slice(0, maxLen);
+  };
+
+  const extractNumericPrice = (raw: unknown, fallback = 100): number => {
+    if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+      return Math.min(1000000000, Math.round(raw * 100) / 100);
+    }
+    const str = String(raw ?? '').replace(/,/g, '');
+    const match = str.match(/(\d+(?:\.\d{1,2})?)/);
+    if (match) {
+      const val = Number(match[1]);
+      if (Number.isFinite(val) && val > 0) {
+        return Math.min(1000000000, Math.round(val * 100) / 100);
+      }
+    }
+    return fallback;
+  };
+
+  const inferVerticalAndCategory = (
+    hint: string,
+    fallbackVertical: 'products' | 'real_estate' | 'auto',
+    fallbackCategory: string
+  ): { vertical: 'products' | 'real_estate' | 'auto'; category: string } => {
+    const low = hint.toLowerCase();
+    if (low.includes('job') || low.includes('engineer') || low.includes('developer') || low.includes('hiring')) {
+      return { vertical: 'products', category: 'Jobs & Freelance' };
+    }
+    if (low.includes('phone') || low.includes('iphone') || low.includes('samsung') || low.includes('mobile')) {
+      return { vertical: 'products', category: 'Mobile Phones & Tablets' };
+    }
+    if (low.includes('laptop') || low.includes('computer') || low.includes('gaming')) {
+      return { vertical: 'products', category: 'Computers & Gaming' };
+    }
+    if (low.includes('car') || low.includes('sedan') || low.includes('auto') || low.includes('vehicle')) {
+      return { vertical: 'auto', category: 'Cars & Sedans' };
+    }
+    if (low.includes('bike') || low.includes('motorcycle') || low.includes('scooter')) {
+      return { vertical: 'auto', category: 'Motorcycles & Scooters' };
+    }
+    if (low.includes('apartment') || low.includes('flat') || low.includes('condo')) {
+      return { vertical: 'real_estate', category: 'Apartments & Flats' };
+    }
+    if (low.includes('house') || low.includes('villa') || low.includes('home')) {
+      return { vertical: 'real_estate', category: 'Houses & Villas' };
+    }
+    if (low.includes('fashion') || low.includes('shirt') || low.includes('dress') || low.includes('shoe')) {
+      return { vertical: 'products', category: 'Fashion' };
+    }
+    const safeCat = ALLOWED_CATEGORIES.includes(fallbackCategory) ? fallbackCategory : 'Electronics';
+    return { vertical: fallbackVertical, category: safeCat };
+  };
+
+  async function safeFetchPublicHttpsText(
+    initialUrl: string
+  ): Promise<{ text: string; finalUrl: string; contentType: string }> {
+    let currentUrl = validateSafePublicHttpsUrl(initialUrl);
+    if (!currentUrl) {
+      throw new Error('Feed URL must be a valid public HTTPS URL.');
+    }
+
+    for (let hop = 0; hop < 3; hop += 1) {
+      const resp = await fetch(currentUrl, {
+        method: 'GET',
+        redirect: 'manual',
+        headers: {
+          Accept: 'application/json, application/xml, application/rss+xml, application/atom+xml, text/xml, */*',
+          'User-Agent': 'BikayMarketplaceFeedSync/1.0',
+        },
+        signal: AbortSignal.timeout(10000),
+      });
+
+      if (resp.status >= 300 && resp.status < 400) {
+        const loc = resp.headers.get('location');
+        if (!loc) throw new Error('Feed redirected without a destination URL.');
+        const resolved = new URL(loc, currentUrl).toString();
+        const safeNext = validateSafePublicHttpsUrl(resolved);
+        if (!safeNext) throw new Error('Feed redirected to a restricted or non-HTTPS destination.');
+        currentUrl = safeNext;
+        continue;
+      }
+
+      if (!resp.ok) {
+        throw new Error(`Partner feed returned HTTP ${resp.status}. Verify the public feed URL is accessible.`);
+      }
+
+      const contentLength = Number(resp.headers.get('content-length') || 0);
+      if (contentLength > 2 * 1024 * 1024) {
+        throw new Error('Feed response exceeds the 2 MB single-sync safety limit.');
+      }
+
+      const text = await resp.text();
+      if (Buffer.byteLength(text, 'utf8') > 2 * 1024 * 1024) {
+        throw new Error('Feed payload exceeds the 2 MB single-sync safety limit.');
+      }
+
+      return {
+        text,
+        finalUrl: currentUrl,
+        contentType: resp.headers.get('content-type') || '',
+      };
+    }
+
+    throw new Error('Feed exceeded maximum safe redirect hops.');
+  }
+
+  app.post('/api/admin/feeds/fetch', async (req: Request, res: Response) => {
+    const auth = await verifyFirebaseAdminFromRequest(req);
+    if (auth.ok === false) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    const canImportFeeds =
+      auth.isSuperAdmin ||
+      auth.permissions.includes('feed_import') ||
+      auth.permissions.includes('catalog') ||
+      auth.permissions.length === 0;
+    if (!canImportFeeds) {
+      res.status(403).json({ error: 'Feed Importer permission is required for this team account.' });
+      return;
+    }
+
+    const providerType = typeof req.body?.providerType === 'string' ? req.body.providerType.trim() : 'json_feed';
+    const rawUrl = typeof req.body?.feedUrl === 'string' ? req.body.feedUrl.trim() : '';
+    const countryCode =
+      typeof req.body?.countryCode === 'string' && /^[A-Z]{2}$/.test(req.body.countryCode.trim().toUpperCase())
+        ? req.body.countryCode.trim().toUpperCase()
+        : 'US';
+    const state = typeof req.body?.state === 'string' && req.body.state.trim() ? req.body.state.trim().slice(0, 80) : 'Capital Region';
+    const city = typeof req.body?.city === 'string' && req.body.city.trim() ? req.body.city.trim().slice(0, 80) : 'Metro City';
+    const rawCurrency = typeof req.body?.defaultCurrency === 'string' ? req.body.defaultCurrency.trim().toUpperCase() : 'USD';
+    const defaultCurrency = VALID_CURRENCIES.has(rawCurrency) ? rawCurrency : 'USD';
+    const targetVertical: 'products' | 'real_estate' | 'auto' =
+      req.body?.targetVertical === 'real_estate' || req.body?.targetVertical === 'auto'
+        ? req.body.targetVertical
+        : 'products';
+    const defaultCategory =
+      typeof req.body?.defaultCategory === 'string' && ALLOWED_CATEGORIES.includes(req.body.defaultCategory)
+        ? req.body.defaultCategory
+        : targetVertical === 'real_estate'
+        ? 'Apartments & Flats'
+        : targetVertical === 'auto'
+        ? 'Cars & Sedans'
+        : 'Electronics';
+    const limit = Math.min(35, Math.max(1, Number(req.body?.limit) || 20));
+
+    let fetchUrl = rawUrl;
+    if (providerType === 'remotive_jobs') {
+      fetchUrl = rawUrl || 'https://remotive.com/api/remote-jobs?limit=25';
+    } else if (providerType === 'arbeitnow_jobs') {
+      fetchUrl = rawUrl || 'https://www.arbeitnow.com/api/job-board-api';
+    } else if (providerType === 'shopify_json') {
+      const safeBase = validateSafePublicHttpsUrl(rawUrl);
+      if (!safeBase) {
+        res.status(400).json({ error: 'Enter a valid public HTTPS Shopify store URL (e.g. https://store.example.com).' });
+        return;
+      }
+      fetchUrl = safeBase.toLowerCase().includes('.json') ? safeBase : `${safeBase}/products.json?limit=${limit}`;
+    } else {
+      const safeCustom = validateSafePublicHttpsUrl(rawUrl);
+      if (!safeCustom) {
+        res.status(400).json({ error: 'Enter a valid public HTTPS feed URL.' });
+        return;
+      }
+      fetchUrl = safeCustom;
+    }
+
+    try {
+      const { text, finalUrl } = await safeFetchPublicHttpsText(fetchUrl);
+      const items: Array<{
+        externalId: string;
+        title: string;
+        description: string;
+        price: number;
+        currency: string;
+        category: string;
+        subcategory?: string;
+        vertical: 'products' | 'real_estate' | 'auto';
+        listingMode: 'classified_ad' | 'store_product';
+        condition: 'New' | 'Like New' | 'Good' | 'Fair';
+        countryCode: string;
+        state: string;
+        city: string;
+        imageUrls: string[];
+        sourceUrl?: string;
+        sellerNameHint?: string;
+      }> = [];
+
+      const trimmedText = text.trim();
+      const isXml =
+        providerType === 'rss_atom_xml' ||
+        trimmedText.startsWith('<?xml') ||
+        trimmedText.startsWith('<rss') ||
+        trimmedText.startsWith('<feed');
+
+      if (isXml) {
+        const blockRegex = /<(?:item|entry)\b[^>]*>([\s\S]*?)<\/(?:item|entry)>/gi;
+        const blocks = [...trimmedText.matchAll(blockRegex)].slice(0, limit);
+        const extractTag = (xml: string, tag: string): string => {
+          const m = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${tag}>`, 'i').exec(xml);
+          return m ? m[1] : '';
+        };
+        const extractAttr = (xml: string, tag: string, attr: string): string => {
+          const m = new RegExp(`<${tag}[^>]*\\b${attr}=["']([^"']+)["'][^>]*>`, 'i').exec(xml);
+          return m ? m[1] : '';
+        };
+
+        blocks.forEach((match, idx) => {
+          const block = match[1];
+          const title = stripHtmlToPlainText(extractTag(block, 'title'), 118);
+          if (!title || title.length < 3) return;
+          const descRaw =
+            extractTag(block, 'description') ||
+            extractTag(block, 'summary') ||
+            extractTag(block, 'content') ||
+            title;
+          const description = stripHtmlToPlainText(descRaw, 1450);
+          const safeDesc = description.length >= 10 ? description : `${title} · Verified feed listing.`;
+          const linkVal =
+            stripHtmlToPlainText(extractTag(block, 'link'), 290) ||
+            extractAttr(block, 'link', 'href');
+          const safeLink = linkVal ? validateSafePublicHttpsUrl(linkVal) || undefined : undefined;
+          const imgVal =
+            extractAttr(block, 'enclosure', 'url') ||
+            extractAttr(block, 'media:content', 'url') ||
+            extractAttr(block, 'media:thumbnail', 'url') ||
+            stripHtmlToPlainText(extractTag(block, 'g:image_link'), 480);
+          const safeImg = imgVal ? validateSafePublicHttpsUrl(imgVal) : null;
+          const priceRaw =
+            stripHtmlToPlainText(extractTag(block, 'g:price'), 40) ||
+            stripHtmlToPlainText(extractTag(block, 'price'), 40);
+          const guidVal =
+            stripHtmlToPlainText(extractTag(block, 'guid'), 100) ||
+            stripHtmlToPlainText(extractTag(block, 'id'), 100) ||
+            `xml_${idx}_${title.slice(0, 20).replace(/[^a-zA-Z0-9]/g, '')}`;
+          const inferred = inferVerticalAndCategory(
+            `${title} ${extractTag(block, 'category')}`,
+            targetVertical,
+            defaultCategory
+          );
+          items.push({
+            externalId: guidVal.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 90),
+            title,
+            description: safeDesc,
+            price: extractNumericPrice(priceRaw, inferred.category === 'Jobs & Freelance' ? 1200 : 150),
+            currency: defaultCurrency,
+            category: inferred.category,
+            vertical: inferred.vertical,
+            listingMode: priceRaw ? 'store_product' : 'classified_ad',
+            condition: 'New',
+            countryCode,
+            state,
+            city,
+            imageUrls: safeImg ? [safeImg.slice(0, 500)] : [],
+            sourceUrl: safeLink?.slice(0, 300),
+          });
+        });
+      } else {
+        const parsed = JSON.parse(trimmedText) as Record<string, unknown>;
+        if (providerType === 'remotive_jobs' || Array.isArray(parsed?.jobs)) {
+          const jobs = Array.isArray(parsed?.jobs) ? parsed.jobs : [];
+          for (const rawJob of jobs.slice(0, limit)) {
+            const j = rawJob as Record<string, unknown>;
+            const title = stripHtmlToPlainText(String(j.title || ''), 118);
+            if (title.length < 3) continue;
+            const company = stripHtmlToPlainText(String(j.company_name || 'Hiring Partner'), 70);
+            const loc = stripHtmlToPlainText(String(j.candidate_required_location || city), 60);
+            const salaryText = stripHtmlToPlainText(String(j.salary || ''), 60);
+            const body = stripHtmlToPlainText(String(j.description || ''), 1200);
+            const safeDesc = `${company} · ${String(j.job_type || 'Full-time')}${salaryText ? ` · Salary: ${salaryText}` : ''}. ${body}`.slice(0, 1450);
+            const logoUrl = typeof j.company_logo === 'string' ? validateSafePublicHttpsUrl(j.company_logo) : null;
+            const jobUrl = typeof j.url === 'string' ? validateSafePublicHttpsUrl(j.url) : null;
+            items.push({
+              externalId: `remotive_${String(j.id || title.slice(0, 20)).replace(/[^a-zA-Z0-9_-]/g, '_')}`.slice(0, 90),
+              title: `${title} (${company})`.slice(0, 118),
+              description: safeDesc.length >= 10 ? safeDesc : `${title} open position at ${company}`,
+              price: extractNumericPrice(salaryText, 2500),
+              currency: 'USD',
+              category: 'Jobs & Freelance',
+              subcategory: stripHtmlToPlainText(String(j.category || 'Remote Jobs'), 60),
+              vertical: 'products',
+              listingMode: 'classified_ad',
+              condition: 'New',
+              countryCode,
+              state,
+              city: loc || city,
+              imageUrls: logoUrl ? [logoUrl.slice(0, 500)] : [],
+              sourceUrl: jobUrl?.slice(0, 300),
+              sellerNameHint: company,
+            });
+          }
+        } else if (providerType === 'arbeitnow_jobs' || (Array.isArray(parsed?.data) && parsed.data[0] && typeof (parsed.data[0] as Record<string, unknown>).company_name === 'string')) {
+          const jobs = Array.isArray(parsed?.data) ? parsed.data : [];
+          for (const rawJob of jobs.slice(0, limit)) {
+            const j = rawJob as Record<string, unknown>;
+            const title = stripHtmlToPlainText(String(j.title || ''), 118);
+            if (title.length < 3) continue;
+            const company = stripHtmlToPlainText(String(j.company_name || 'Employer'), 70);
+            const loc = stripHtmlToPlainText(String(j.location || city), 60);
+            const body = stripHtmlToPlainText(String(j.description || ''), 1250);
+            const jobUrl = typeof j.url === 'string' ? validateSafePublicHttpsUrl(j.url) : null;
+            items.push({
+              externalId: `arbeitnow_${String(j.slug || title.slice(0, 24)).replace(/[^a-zA-Z0-9_-]/g, '_')}`.slice(0, 90),
+              title: `${title} · ${company}`.slice(0, 118),
+              description: body.length >= 10 ? body : `${title} opening at ${company} (${loc})`,
+              price: 2000,
+              currency: 'EUR',
+              category: 'Jobs & Freelance',
+              subcategory: j.remote ? 'Remote & Tech' : 'Full-Time Roles',
+              vertical: 'products',
+              listingMode: 'classified_ad',
+              condition: 'New',
+              countryCode,
+              state,
+              city: loc || city,
+              imageUrls: [],
+              sourceUrl: jobUrl?.slice(0, 300),
+              sellerNameHint: company,
+            });
+          }
+        } else if (providerType === 'shopify_json' || Array.isArray(parsed?.products)) {
+          const products = Array.isArray(parsed?.products) ? parsed.products : [];
+          const storeOrigin = new URL(finalUrl).origin;
+          for (const rawProd of products.slice(0, limit)) {
+            const p = rawProd as Record<string, unknown>;
+            const title = stripHtmlToPlainText(String(p.title || ''), 118);
+            if (title.length < 3) continue;
+            const body = stripHtmlToPlainText(String(p.body_html || p.description || ''), 1400);
+            const variants = Array.isArray(p.variants) ? (p.variants as Array<Record<string, unknown>>) : [];
+            const firstPrice = variants[0]?.price;
+            const rawImgs = Array.isArray(p.images) ? (p.images as Array<Record<string, unknown>>) : [];
+            const safeImgs = rawImgs
+              .map((im) => (typeof im.src === 'string' ? validateSafePublicHttpsUrl(im.src) : null))
+              .filter((u): u is string => Boolean(u))
+              .slice(0, 4);
+            const inferred = inferVerticalAndCategory(
+              `${String(p.product_type || '')} ${title}`,
+              targetVertical,
+              defaultCategory
+            );
+            const handle = typeof p.handle === 'string' ? p.handle.replace(/[^a-zA-Z0-9_-]/g, '') : '';
+            items.push({
+              externalId: `shopify_${String(p.id || handle || title.slice(0, 20)).replace(/[^a-zA-Z0-9_-]/g, '_')}`.slice(0, 90),
+              title,
+              description: body.length >= 10 ? body : `${title} from verified partner catalog.`,
+              price: extractNumericPrice(firstPrice, 45),
+              currency: defaultCurrency,
+              category: inferred.category,
+              subcategory: stripHtmlToPlainText(String(p.product_type || ''), 60) || undefined,
+              vertical: inferred.vertical,
+              listingMode: 'store_product',
+              condition: 'New',
+              countryCode,
+              state,
+              city,
+              imageUrls: safeImgs,
+              sourceUrl: handle ? `${storeOrigin}/products/${handle}`.slice(0, 300) : finalUrl.slice(0, 300),
+              sellerNameHint: stripHtmlToPlainText(String(p.vendor || ''), 70) || undefined,
+            });
+          }
+        } else {
+          const listCandidate = Array.isArray(parsed)
+            ? parsed
+            : Array.isArray(parsed?.items)
+            ? parsed.items
+            : Array.isArray(parsed?.listings)
+            ? parsed.listings
+            : Array.isArray(parsed?.data)
+            ? parsed.data
+            : [];
+          for (let i = 0; i < Math.min(limit, listCandidate.length); i += 1) {
+            const entry = listCandidate[i] as Record<string, unknown>;
+            const title = stripHtmlToPlainText(String(entry.title || entry.name || ''), 118);
+            if (title.length < 3) continue;
+            const body = stripHtmlToPlainText(
+              String(entry.description || entry.content_text || entry.summary || ''),
+              1400
+            );
+            const imgSingle =
+              typeof entry.image === 'string'
+                ? validateSafePublicHttpsUrl(entry.image)
+                : typeof entry.imageUrl === 'string'
+                ? validateSafePublicHttpsUrl(entry.imageUrl)
+                : null;
+            const srcLink =
+              typeof entry.url === 'string'
+                ? validateSafePublicHttpsUrl(entry.url)
+                : typeof entry.sourceUrl === 'string'
+                ? validateSafePublicHttpsUrl(entry.sourceUrl)
+                : null;
+            const itemCurr = String(entry.currency || defaultCurrency).toUpperCase();
+            const inferred = inferVerticalAndCategory(
+              `${String(entry.category || '')} ${title}`,
+              targetVertical,
+              defaultCategory
+            );
+            items.push({
+              externalId: String(entry.id || entry.externalId || `json_${i}_${title.slice(0, 16)}`)
+                .replace(/[^a-zA-Z0-9_-]/g, '_')
+                .slice(0, 90),
+              title,
+              description: body.length >= 10 ? body : `${title} · Authorized feed item.`,
+              price: extractNumericPrice(entry.price, 99),
+              currency: VALID_CURRENCIES.has(itemCurr) ? itemCurr : defaultCurrency,
+              category: inferred.category,
+              vertical: inferred.vertical,
+              listingMode: entry.listingMode === 'store_product' ? 'store_product' : 'classified_ad',
+              condition: 'Good',
+              countryCode,
+              state: stripHtmlToPlainText(String(entry.state || state), 70) || state,
+              city: stripHtmlToPlainText(String(entry.city || city), 70) || city,
+              imageUrls: imgSingle ? [imgSingle.slice(0, 500)] : [],
+              sourceUrl: srcLink?.slice(0, 300),
+              sellerNameHint: stripHtmlToPlainText(String(entry.sellerName || entry.vendor || entry.company || ''), 70) || undefined,
+            });
+          }
+        }
+      }
+
+      res.json({
+        ok: true,
+        fetchedFrom: finalUrl,
+        totalFound: items.length,
+        items,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Unable to fetch and parse partner feed.',
+      });
+    }
+  });
+
   app.post('/api/uploads/presign', (req: Request, res: Response) => {
     const mediaKind = req.body?.mediaKind === 'video' ? 'video' : req.body?.mediaKind === 'audio' ? 'audio' : 'image';
     const rawExt = typeof req.body?.ext === 'string' ? req.body.ext.trim().toLowerCase() : 'webp';
@@ -1976,45 +2450,93 @@ Verify it does not advertise prohibited/illegal items, scams, or external off-pl
 
   if (process.env.NODE_ENV === 'production') {
     const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
+    app.use(
+      express.static(distPath, {
+        index: false,
+        setHeaders: (res, filePath) => {
+          if (/[/\\](index\.html|sw\.js|registerSW\.js|manifest\.webmanifest)$/i.test(filePath)) {
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+          } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          }
+        },
+      })
+    );
     app.get('/registerSW.js', (_req: Request, res: Response) => {
       res
         .status(200)
         .type('application/javascript; charset=utf-8')
-        .setHeader('Cache-Control', 'no-store')
-        .send("if('serviceWorker' in navigator){window.addEventListener('load',()=>{navigator.serviceWorker.register('/sw.js',{scope:'/'}).catch(()=>{});});}");
+        .setHeader('Cache-Control', 'no-store, no-cache, must-revalidate')
+        .send(
+          "if('serviceWorker' in navigator){window.addEventListener('load',()=>{navigator.serviceWorker.register('/sw.js',{scope:'/'}).catch(()=>{});});}"
+        );
     });
     app.get('/{*splat}', (req: Request, res: Response) => {
       if (/\.(js|mjs|css|map|json|png|jpg|jpeg|webp|svg|ico|woff2?|webmanifest)$/i.test(req.path)) {
         res.status(404).end();
         return;
       }
-      res.sendFile(path.join(distPath, 'index.html'));
+      const indexFile = path.join(distPath, 'index.html');
+      if (!fs.existsSync(indexFile)) {
+        res.status(503).type('text/plain').send('Application build unavailable.');
+        return;
+      }
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.sendFile(indexFile);
     });
   } else {
+    app.get('/manifest.webmanifest', (_req: Request, res: Response) => {
+      res
+        .status(200)
+        .type('application/manifest+json; charset=utf-8')
+        .setHeader('Cache-Control', 'no-store')
+        .json({
+          id: '/',
+          name: 'Bikay — Verified Local Classifieds',
+          short_name: 'Bikay',
+          description:
+            'Buy and sell verified used items locally with real-time chat, geolocation search, and escrow protection.',
+          theme_color: '#0D4A47',
+          background_color: '#FFFFFF',
+          display: 'standalone',
+          start_url: '/',
+          scope: '/',
+          icons: [
+            { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+            { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+            { src: '/pwa-maskable-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+          ],
+        });
+    });
     app.get('/registerSW.js', (_req: Request, res: Response) => {
       res
         .status(200)
         .type('application/javascript; charset=utf-8')
-        .setHeader('Cache-Control', 'no-store')
-        .send("if('serviceWorker' in navigator){window.addEventListener('load',()=>{navigator.serviceWorker.register('/dev-sw.js?dev-sw',{type:'module',scope:'/'}).catch(()=>{});});}");
+        .setHeader('Cache-Control', 'no-store, no-cache, must-revalidate')
+        .send(
+          "if('serviceWorker' in navigator){window.addEventListener('load',()=>{navigator.serviceWorker.register('/sw.js',{scope:'/'}).catch(()=>{});});}"
+        );
     });
     app.get('/sw.js', (_req: Request, res: Response) => {
       res
         .status(200)
         .type('application/javascript; charset=utf-8')
-        .setHeader('Cache-Control', 'no-store')
-        .send("self.addEventListener('install',()=>self.skipWaiting());self.addEventListener('activate',()=>self.clients.claim());");
+        .setHeader('Cache-Control', 'no-store, no-cache, must-revalidate')
+        .send(
+          "self.addEventListener('install',()=>self.skipWaiting());self.addEventListener('activate',(e)=>e.waitUntil((async()=>{const keys=await caches.keys();await Promise.all(keys.map((k)=>caches.delete(k)));await self.clients.claim();})()));"
+        );
     });
 
-    const hmrDisabled = process.env.DISABLE_HMR === 'true';
+    const hmrDisabled =
+      process.env.DISABLE_HMR === 'true' ||
+      Boolean(process.env.APP_URL) ||
+      Boolean(process.env.K_SERVICE);
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
-        middlewareMode: { server: httpServer },
-        port: PORT,
+        middlewareMode: true,
         allowedHosts: true,
-        hmr: !hmrDisabled,
+        hmr: hmrDisabled ? false : true,
         ws: { server: httpServer },
       },
       appType: 'spa',

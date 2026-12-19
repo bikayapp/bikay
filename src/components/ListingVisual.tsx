@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Anchor,
   Baby,
@@ -114,12 +114,23 @@ export const ListingVisual: React.FC<ListingVisualProps> = ({
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
   const [forceLoadInSaver, setForceLoadInSaver] = useState(false);
+  const imgRef = useRef<HTMLImageElement | null>(null);
   const candidateUrl = imageUrls?.[0] ?? '';
   const failed = failedUrl === candidateUrl;
   const imgLoaded = loadedUrl === candidateUrl;
   const hasValidPhoto = Boolean(candidateUrl && isSafeDisplayImageUrl(candidateUrl) && !failed);
   const showImage = hasValidPhoto && (!dataSaver || forceLoadInSaver);
   const Icon = CATEGORY_ICON_MAP[category] || Package;
+
+  useEffect(() => {
+    const el = imgRef.current;
+    if (!showImage || !candidateUrl || !el || !el.complete) return;
+    if (el.naturalWidth > 0) {
+      setLoadedUrl(candidateUrl);
+    } else {
+      setFailedUrl(candidateUrl);
+    }
+  }, [showImage, candidateUrl]);
 
   if (showImage) {
     return (
@@ -131,11 +142,7 @@ export const ListingVisual: React.FC<ListingVisualProps> = ({
           />
         )}
         <img
-          ref={(el) => {
-            if (el && el.complete && el.naturalWidth > 0 && loadedUrl !== candidateUrl) {
-              setLoadedUrl(candidateUrl);
-            }
-          }}
+          ref={imgRef}
           src={candidateUrl}
           alt={title}
           referrerPolicy="no-referrer"
