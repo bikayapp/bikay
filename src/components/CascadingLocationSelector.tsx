@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import {
   ALL_WORLD_COUNTRIES,
+  countryHasIslands,
   getCountryIslands,
   getWorldCountry,
   searchGlobalLocationHierarchy,
@@ -118,10 +119,32 @@ export const CascadingLocationSelector: React.FC<CascadingLocationSelectorProps>
     return merged;
   }, [activeCity, cities, extraDynamicVillages]);
 
-  const countryIslands = useMemo(
-    () => getCountryIslands(country.code, activeState?.name),
-    [country.code, activeState?.name]
+  const hasIslands = useMemo(() => countryHasIslands(country.code), [country.code]);
+
+  const allCountryIslands = useMemo(
+    () => (hasIslands ? getCountryIslands(country.code) : []),
+    [country.code, hasIslands]
   );
+
+  const countryIslands = useMemo(
+    () => (hasIslands ? getCountryIslands(country.code, activeState?.name) : []),
+    [country.code, activeState?.name, hasIslands]
+  );
+
+  // When switching to a country without islands, clear any stale island selection
+  useEffect(() => {
+    if (!hasIslands && onChangeIsland && islandName && islandName !== 'ALL') {
+      setManualIslandMode(false);
+    }
+  }, [hasIslands, onChangeIsland, islandName]);
+
+  const islandPlaceholder = useMemo(() => {
+    const sample = (countryIslands.length > 0 ? countryIslands : allCountryIslands)
+      .slice(0, 3)
+      .map((i) => i.name)
+      .join(', ');
+    return sample ? `e.g. ${sample}...` : `Enter island or coastal area in ${country.name}...`;
+  }, [countryIslands, allCountryIslands, country.name]);
 
   // Quick search suggestions across countries/provinces/cities/villages/islands/areas
   const quickMatches = useMemo(() => {
@@ -201,8 +224,12 @@ export const CascadingLocationSelector: React.FC<CascadingLocationSelectorProps>
           <span>
             {title ||
               (mode === 'explore'
-                ? 'Explore by Country, Province, City, Village & Island'
-                : `Exact Area & Island in ${country.name} (${country.code})`)}
+                ? hasIslands
+                  ? 'Explore by Country, Province, City, Village & Island'
+                  : 'Explore by Country, Province, City & Area'
+                : hasIslands
+                  ? `Exact Area & Island in ${country.name} (${country.code})`
+                  : `Exact Area in ${country.name} (${country.code})`)}
           </span>
         </div>
 
@@ -221,8 +248,12 @@ export const CascadingLocationSelector: React.FC<CascadingLocationSelectorProps>
                 }}
                 placeholder={
                   lockCountry
-                    ? `Search province, city, village or island in ${country.name}...`
-                    : 'Quick search country, province, city, village or island...'
+                    ? hasIslands
+                      ? `Search province, city, village or island in ${country.name}...`
+                      : `Search province, city or area in ${country.name}...`
+                    : hasIslands
+                      ? 'Quick search country, province, city, village or island...'
+                      : 'Quick search country, province, city or area...'
                 }
                 aria-label="Quick search location"
                 className="w-full bg-transparent px-2 py-1.5 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
@@ -546,30 +577,35 @@ export const CascadingLocationSelector: React.FC<CascadingLocationSelectorProps>
         </div>
       </div>
 
-      {/* Island / Coastal District Selector (Directory + Manual Entry) */}
-      {(showIslandField || (mode === 'explore' && onChangeIsland)) && onChangeIsland && (
+      {/* Island / Coastal District Selector (shown ONLY for countries with islands/coast) */}
+      {(showIslandField || (mode === 'explore' && onChangeIsland)) &&
+        onChangeIsland &&
+        (hasIslands || Boolean(islandName && islandName !== 'ALL')) && (
         <div>
           <div className="flex items-center justify-between gap-1">
             <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
               5. Island / Coastal Area {mode === 'form' ? '(Optional)' : ''}
             </label>
-            <button
-              type="button"
-              onClick={() => {
-                const next = !manualIslandMode;
-                setManualIslandMode(next);
-                if (next && mode === 'explore' && islandName === 'ALL') {
-                  onChangeIsland('');
-                } else if (!next && mode === 'explore') {
-                  onChangeIsland('ALL');
-                }
-              }}
-              className="text-[10px] font-semibold bk-primary-text hover:underline cursor-pointer"
-            >
-              {manualIslandMode ? 'Pick from islands' : 'Type island manually'}
-            </button>
+            {hasIslands && (
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !manualIslandMode;
+                  setManualIslandMode(next);
+                  if (next && mode === 'explore' && islandName === 'ALL') {
+                    onChangeIsland('');
+                  } else if (!next && mode === 'explore') {
+                    onChangeIsland('ALL');
+                  }
+                }}
+                className="text-[10px] font-semibold bk-primary-text hover:underline cursor-pointer"
+              >
+                {manualIslandMode ? 'Pick from islands' : 'Type island manually'}
+              </button>
+            )}
           </div>
           {manualIslandMode ||
+          !hasIslands ||
           countryIslands.length === 0 ||
           (islandName && islandName !== 'ALL' && !islandInList) ? (
             <div className="relative mt-1 flex items-center">
@@ -580,7 +616,7 @@ export const CascadingLocationSelector: React.FC<CascadingLocationSelectorProps>
                 onChange={(e) =>
                   onChangeIsland(e.target.value || (mode === 'explore' ? 'ALL' : ''))
                 }
-                placeholder="e.g. Manora Island, Yas Island, Waikiki, Astola Island..."
+                placeholder={islandPlaceholder}
                 aria-label="Enter Island or Coastal Area manually"
                 className="bk-control w-full border border-slate-300 dark:border-slate-700 bk-surface pl-3 pr-7 py-2 text-xs font-medium text-slate-900 dark:text-slate-100 min-h-[42px]"
               />

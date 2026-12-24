@@ -50,6 +50,7 @@ import {
 import { deleteDoc, doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { compressAndUploadImage } from '../lib/imageUploader';
+import { toSafeMediaUrl } from '../lib/urlSafety';
 import { convertCurrency, formatCurrency } from '../data/localization';
 import { useBikay, type SavedSearchPreset } from '../context/BikayContext';
 import {
@@ -63,10 +64,12 @@ import {
   type ListingCondition,
   type ListingMode,
   type ListingStatus,
+  type Shop,
 } from '../types/marketplace';
 import { OrderReceiptModal } from './OrderReceiptModal';
 import { RoleSwitcher } from './RoleSwitcher';
 import { StoreQrModal } from './StoreQrModal';
+import { NotificationsModule } from '../modules/notifications';
 
 function getDaysSinceCreated(createdAt: unknown): number | null {
   let ms = 0;
@@ -109,7 +112,8 @@ interface ActivityDashboardProps {
   onOpenCreateAd?: (
     listing?: Listing,
     editingAd?: Advertisement,
-    duplicateFromAd?: Advertisement
+    duplicateFromAd?: Advertisement,
+    options?: { prefillShop?: Shop; initialGoal?: 'boost' | 'campaign' }
   ) => void;
   onPreviewAd?: (ad: Advertisement) => void;
   onNavigateExplore?: () => void;
@@ -141,7 +145,13 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
     homeCountry,
     myListings,
     myAds,
+    myShops,
     adMetrics,
+    boostListingWithPackage,
+    clearListingBoost,
+    extendAdvertisementCampaign,
+    wallet,
+    isWalletEnabled,
     listings,
     savedListingIds,
     toggleSaveListing,
@@ -197,7 +207,10 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
   });
   const [adSearch, setAdSearch] = useState('');
   const [adStatusFilter, setAdStatusFilter] = useState<AdStatus | 'all'>('all');
-  const [notifFilter, setNotifFilter] = useState<'all' | 'unread' | 'orders' | 'drops' | 'messages'>('all');
+  const [adSortBy, setAdSortBy] = useState<'newest' | 'views' | 'clicks' | 'ctr' | 'budget'>('newest');
+  const [confirmDeleteAdId, setConfirmDeleteAdId] = useState<string | null>(null);
+  const [quickBoostListingId, setQuickBoostListingId] = useState<string>('');
+  const [payBoostViaWallet, setPayBoostViaWallet] = useState<boolean>(false);
 
   const [reviewOrder, setReviewOrder] = useState<EscrowOrder | null>(null);
   const [receiptModalState, setReceiptModalState] = useState<{
@@ -384,8 +397,14 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
     let clicks = 0;
     let activeCount = 0;
     let pendingCount = 0;
+    let dailyBudgetTotal = 0;
     for (const ad of myAds) {
-      if (ad.status === 'active') activeCount += 1;
+      if (ad.status === 'active') {
+        activeCount += 1;
+        if (typeof ad.dailyBudgetUsd === 'number' && ad.dailyBudgetUsd > 0) {
+          dailyBudgetTotal += ad.dailyBudgetUsd;
+        }
+      }
       if (ad.status === 'pending_review') pendingCount += 1;
       const m = adMetrics[ad.id];
       if (m) {
@@ -394,12 +413,12 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
       }
     }
     const ctr = impressions > 0 ? ((clicks / impressions) * 100).toFixed(1) : '0.0';
-    return { impressions, clicks, ctr, activeCount, pendingCount };
+    return { impressions, clicks, ctr, activeCount, pendingCount, dailyBudgetTotal };
   }, [myAds, adMetrics]);
 
   const filteredMyAds = useMemo(() => {
     const q = adSearch.trim().toLowerCase();
-    return myAds.filter((ad) => {
+    const list = myAds.filter((ad) => {
       if (adStatusFilter !== 'all' && ad.status !== adStatusFilter) return false;
       if (q) {
         const hay = `${ad.title} ${ad.tagline} ${ad.sponsorName} ${ad.targetCity || ''} ${ad.promoBadge || ''}`.toLowerCase();
@@ -407,7 +426,28 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
       }
       return true;
     });
-  }, [myAds, adSearch, adStatusFilter]);
+    return [...list].sort((a, b) => {
+      if (adSortBy === 'views') {
+        return (adMetrics[b.id]?.impressions || 0) - (adMetrics[a.id]?.impressions || 0);
+      }
+      if (adSortBy === 'clicks') {
+        return (adMetrics[b.id]?.clicks || 0) - (adMetrics[a.id]?.clicks || 0);
+      }
+      if (adSortBy === 'ctr') {
+        const ma = adMetrics[a.id] || { impressions: 0, clicks: 0 };
+        const mb = adMetrics[b.id] || { impressions: 0, clicks: 0 };
+        const ctrA = ma.impressions > 0 ? ma.clicks / ma.impressions : 0;
+        const ctrB = mb.impressions > 0 ? mb.clicks / mb.impressions : 0;
+        return ctrB - ctrA;
+      }
+      if (adSortBy === 'budget') {
+        return (b.dailyBudgetUsd || 0) - (a.dailyBudgetUsd || 0);
+      }
+      const timeA = a.startsAtMs || 0;
+      const timeB = b.startsAtMs || 0;
+      return timeB - timeA;
+    });
+  }, [myAds, adSearch, adStatusFilter, adSortBy, adMetrics]);
   const sellerReceivedReviews = useMemo(
     () => (user ? reviews.filter((r) => r.sellerId === user.uid) : []),
     [reviews, user]
@@ -442,16 +482,6 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
     () => notifications.filter((n) => !n.read).length,
     [notifications]
   );
-
-  const filteredNotifications = useMemo(() => {
-    return notifications.filter((n) => {
-      if (notifFilter === 'unread') return !n.read;
-      if (notifFilter === 'orders') return n.type === 'order_update' || n.type === 'dispute_update';
-      if (notifFilter === 'drops') return n.type === 'price_drop';
-      if (notifFilter === 'messages') return n.type === 'new_message';
-      return true;
-    });
-  }, [notifications, notifFilter]);
 
   // Firestore Handlers
   const handleMarkListingStatus = async (
@@ -663,29 +693,34 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
   ) => {
     setBusyId(listing.id);
     try {
-      const intentRes = await fetch('/api/payments/create-checkout-intent', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ itemType: 'boost', itemId: tier, amountUsd }),
+      const ok = await boostListingWithPackage({
+        listing,
+        tier,
+        amountUsd,
+        days,
+        payWithWallet: payBoostViaWallet,
       });
-      let refCode = '';
-      if (intentRes.ok) {
-        const data = (await intentRes.json()) as { reference?: string };
-        refCode = data.reference || '';
+      if (ok) {
+        setBoostMenuListingId(null);
       }
-      await updateDoc(doc(db, 'listings', listing.id), {
-        boostTier: tier,
-        boostExpiresAt: Date.now() + days * 24 * 60 * 60 * 1000,
-        updatedAt: serverTimestamp(),
-      });
-      setBoostMenuListingId(null);
-      showToast(
-        refCode
-          ? `Boost activated (${tier.replace('_', ' ')}) · Ref ${refCode}`
-          : `Boost activated for ${days} days`
-      );
-    } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `listings/${listing.id}`);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleStopBoost = async (listingId: string) => {
+    setBusyId(listingId);
+    try {
+      await clearListingBoost(listingId);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleExtendAd = async (ad: Advertisement, extraDays: number) => {
+    setBusyId(ad.id);
+    try {
+      await extendAdvertisementCampaign(ad, extraDays);
     } finally {
       setBusyId(null);
     }
@@ -711,19 +746,15 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
     if (!user || userPublic?.freeFirstBoostUsed || listing.status !== 'active') return;
     setBusyId(listing.id);
     try {
-      await updateDoc(doc(db, 'listings', listing.id), {
-        boostTier: 'urgent',
-        boostExpiresAt: Date.now() + 48 * 60 * 60 * 1000,
-        updatedAt: serverTimestamp(),
+      const ok = await boostListingWithPackage({
+        listing,
+        tier: 'free_48h',
+        amountUsd: 0,
+        days: 2,
       });
-      await updateDoc(doc(db, 'usersPublic', user.uid), {
-        freeFirstBoostUsed: true,
-        updatedAt: serverTimestamp(),
-      });
-      setBoostMenuListingId(null);
-      showToast('Free 48h Urgent Boost activated on your listing!');
-    } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `listings/${listing.id}`);
+      if (ok) {
+        setBoostMenuListingId(null);
+      }
     } finally {
       setBusyId(null);
     }
@@ -814,12 +845,63 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
     setBusyId(adId);
     try {
       await deleteDoc(doc(db, 'advertisements', adId));
+      setConfirmDeleteAdId(null);
       showToast('Ad campaign deleted');
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `advertisements/${adId}`);
     } finally {
       setBusyId(null);
     }
+  };
+
+  const handleExportAdsCsv = () => {
+    if (myAds.length === 0) {
+      showToast('No ad campaigns to export yet.');
+      return;
+    }
+    const escapeCell = (val: unknown) => {
+      const str = String(val ?? '').replace(/"/g, '""');
+      return `"${str}"`;
+    };
+    const header = [
+      'Ad ID',
+      'Headline',
+      'Status',
+      'Placement',
+      'Target City',
+      'Daily Budget USD',
+      'Views',
+      'Clicks',
+      'CTR %',
+      'Offer Code',
+    ];
+    const rows = filteredMyAds.map((ad) => {
+      const m = adMetrics[ad.id] || { impressions: 0, clicks: 0 };
+      const ctr = m.impressions > 0 ? ((m.clicks / m.impressions) * 100).toFixed(1) : '0.0';
+      return [
+        ad.id,
+        ad.title,
+        ad.status,
+        ad.placement,
+        ad.targetCity || '',
+        ad.dailyBudgetUsd ?? '',
+        m.impressions,
+        m.clicks,
+        ctr,
+        ad.promoBadge || '',
+      ];
+    });
+    const csv = [header, ...rows].map((r) => r.map(escapeCell).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `bikay-ad-campaigns-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast(`Exported ${filteredMyAds.length} ad campaign(s) to CSV`);
   };
 
   const handleExportSalesCsv = () => {
@@ -1197,15 +1279,15 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
           </div>
         )}
 
-        {order.handoverPhotoUrl && (
+        {toSafeMediaUrl(order.handoverPhotoUrl) && (
           <a
-            href={order.handoverPhotoUrl}
+            href={toSafeMediaUrl(order.handoverPhotoUrl)!}
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bk-inset p-1.5 pr-3 text-xs font-medium bk-primary-text hover:underline"
           >
             <img
-              src={order.handoverPhotoUrl}
+              src={toSafeMediaUrl(order.handoverPhotoUrl)!}
               alt="Safe meetup handover proof"
               referrerPolicy="no-referrer"
               className="h-9 w-9 rounded-lg object-cover"
@@ -1256,99 +1338,124 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
     [myListings]
   );
 
-  const renderPackagesPanel = () => (
-    <div className="space-y-4">
-      {/* Current Active Membership Plan */}
-      <div className="bk-surface border border-slate-200 dark:border-slate-800 p-5 flex flex-wrap items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="inline-flex items-center gap-2">
-            <Sparkles className="h-4 w-4 bk-accent-text" />
-            <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
-              Active Plan: {effectivePlan.name}
-            </h3>
-          </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Ad Posts: {usageQuota.activeAdPosts}/
-            {usageQuota.maxAdPosts < 0 ? 'Unlimited' : usageQuota.maxAdPosts} · Store Products:{' '}
-            {usageQuota.activeStoreProducts}/
-            {usageQuota.maxStoreProducts < 0 ? 'Unlimited' : usageQuota.maxStoreProducts}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => {
-            setWorkspaceRole('seller');
-            setSellerTab('listings');
-          }}
-          className="bk-btn-primary px-4 py-2 text-xs font-semibold cursor-pointer min-h-[40px]"
-        >
-          Manage My Ads
-        </button>
-      </div>
+  const renderPackagesPanel = () => {
+    const selectedTarget =
+      activeMyListings.find((l) => l.id === quickBoostListingId) || activeMyListings[0] || null;
+    const formatRemainingBoost = (expiresAt?: number) => {
+      if (!expiresAt) return '';
+      const diffMs = Math.max(0, expiresAt - Date.now());
+      const days = Math.floor(diffMs / 86400000);
+      const hours = Math.floor((diffMs % 86400000) / 3600000);
+      if (days > 0) return `${days}d ${hours}h left`;
+      return `${Math.max(1, hours)}h left`;
+    };
 
-      {/* Active Boosted Listings */}
-      <div className="bk-surface border border-slate-200 dark:border-slate-800 p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="inline-flex items-center gap-2 font-display text-base font-bold text-slate-900 dark:text-white">
-              <Flame className="h-4 w-4 bk-accent-text" />
-              Active Listing Boosts ({boostedMyListings.length})
-            </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Pin listings above regular classifieds in city &amp; category search results.
+    return (
+      <div className="space-y-4">
+        {/* Simple Plain-English Guide: Post Boost vs Sponsored Campaign */}
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div className="bk-surface border border-slate-200 dark:border-slate-800 p-4 space-y-1.5">
+            <div className="flex items-center gap-2">
+              <Flame className="h-4 w-4 bk-accent-text shrink-0" />
+              <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                Post &amp; Product Boost ($0–$12)
+              </h3>
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              Instantly pins your existing Ad Post or Shop Product to the top of city &amp; category search results. No extra design needed.
             </p>
           </div>
-          {activeMyListings.length > 0 && (
+          <div className="bk-surface border border-slate-200 dark:border-slate-800 p-4 space-y-1.5">
+            <div className="flex items-center gap-2">
+              <Megaphone className="h-4 w-4 bk-primary-text shrink-0" />
+              <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                Sponsored Banner, Shop &amp; Video Ads
+              </h3>
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              Shows custom photo, short video, or @shop storefront banners in Hero, Explore Feed, and Detail Page ad spaces with CTR% analytics.
+            </p>
+          </div>
+        </div>
+
+        {/* Current Active Membership Plan */}
+        <div className="bk-surface border border-slate-200 dark:border-slate-800 p-5 flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="inline-flex items-center gap-2">
+              <Sparkles className="h-4 w-4 bk-accent-text" />
+              <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                Active Plan: {effectivePlan.name}
+              </h3>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Ad Posts: {usageQuota.activeAdPosts}/
+              {usageQuota.maxAdPosts < 0 ? 'Unlimited' : usageQuota.maxAdPosts} · Store Products:{' '}
+              {usageQuota.activeStoreProducts}/
+              {usageQuota.maxStoreProducts < 0 ? 'Unlimited' : usageQuota.maxStoreProducts} · Shops:{' '}
+              {usageQuota.activeShopsCount}/{usageQuota.maxShops < 0 ? 'Unlimited' : usageQuota.maxShops}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {myShops.length > 0 && onOpenCreateAd && (selfServeAdsEnabled || isAdmin) && (
+              <button
+                type="button"
+                onClick={() => onOpenCreateAd(undefined, undefined, undefined, { prefillShop: myShops[0] })}
+                className="bk-btn-accent inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold cursor-pointer min-h-[40px]"
+              >
+                <Store className="h-3.5 w-3.5" />
+                Sponsor @{myShops[0].shopUsername}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
                 setWorkspaceRole('seller');
                 setSellerTab('listings');
               }}
-              className="text-xs font-semibold bk-primary-text hover:underline cursor-pointer"
+              className="bk-btn-primary px-4 py-2 text-xs font-semibold cursor-pointer min-h-[40px]"
             >
-              Boost another listing →
+              Manage Inventory
             </button>
-          )}
+          </div>
         </div>
 
-        {boostedMyListings.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-6 text-center space-y-3">
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              No active listing boost packages right now. Boost an active ad to rank higher and sell up to 3x faster.
-            </p>
-            {activeMyListings.length > 0 ? (
-              <div className="flex flex-wrap items-center justify-center gap-2">
-                {!userPublic?.freeFirstBoostUsed && (
-                  <button
-                    type="button"
-                    disabled={busyId === activeMyListings[0].id}
-                    onClick={() => void handleClaimFreeFirstBoost(activeMyListings[0])}
-                    className="bk-btn-accent inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold cursor-pointer min-h-[40px]"
-                  >
-                    <Gift className="h-3.5 w-3.5" />
-                    Claim Free 48h Boost on &quot;{activeMyListings[0].title.slice(0, 22)}&quot;
-                  </button>
-                )}
+        {/* 1-Click Quick-Boost Builder for ANY Active Listing */}
+        <div className="bk-surface border border-slate-200 dark:border-slate-800 p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="inline-flex items-center gap-2 font-display text-base font-bold text-slate-900 dark:text-white">
+                <Flame className="h-4 w-4 bk-accent-text" />
+                1-Click Listing &amp; Product Boost ({boostedMyListings.length} active)
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Pick any live listing below and boost it immediately using Checkout or your Bikay Wallet.
+              </p>
+            </div>
+            {isWalletEnabled && (
+              <div className="inline-flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bk-inset px-3 py-1.5 text-xs">
+                <span className="font-mono-tabular text-slate-600 dark:text-slate-300">
+                  Wallet: {wallet ? formatCurrency(wallet.balance, wallet.currency, currency) : '$0.00'}
+                </span>
                 <button
                   type="button"
-                  disabled={busyId === activeMyListings[0].id}
-                  onClick={() => void handleApplyBoostTier(activeMyListings[0], 'featured_7d', 5, 7)}
-                  className="bk-btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold cursor-pointer min-h-[40px]"
+                  onClick={() => setPayBoostViaWallet((v) => !v)}
+                  className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                    payBoostViaWallet
+                      ? 'bk-btn-primary'
+                      : 'border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200'
+                  }`}
                 >
-                  <Flame className="h-3.5 w-3.5" />
-                  Featured 7-Day ($5)
-                </button>
-                <button
-                  type="button"
-                  disabled={busyId === activeMyListings[0].id}
-                  onClick={() => void handleApplyBoostTier(activeMyListings[0], 'spotlight_30d', 12, 30)}
-                  className="bk-control border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-h-[40px]"
-                >
-                  Spotlight 30-Day ($12)
+                  {payBoostViaWallet ? 'Using Wallet' : 'Instant Pay'}
                 </button>
               </div>
-            ) : (
+            )}
+          </div>
+
+          {activeMyListings.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-6 text-center space-y-3">
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Post an ad or shop product first to boost it to the top of search results.
+              </p>
               <button
                 type="button"
                 onClick={() => onOpenSell('classified_ad')}
@@ -1356,158 +1463,251 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
               >
                 Post Your First Ad
               </button>
-            )}
-          </div>
-        ) : (
-          <div className="space-y-2.5">
-            {boostedMyListings.map((item) => (
-              <div
-                key={item.id}
-                className="bk-inset flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 p-3.5"
-              >
-                <div className="flex items-center gap-3 min-w-0 flex-1">
-                  <img
-                    src={item.imageUrls[0]}
-                    alt={item.title}
-                    referrerPolicy="no-referrer"
-                    className="h-11 w-11 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-                  />
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
-                      {item.title}
-                    </p>
-                    <p className="font-mono-tabular text-xs text-slate-500 dark:text-slate-400">
-                      Tier:{' '}
-                      <span className="font-semibold bk-accent-text capitalize">
-                        {item.boostTier?.replace(/_/g, ' ')}
-                      </span>
-                      {item.boostExpiresAt
-                        ? ` · Expires ${new Date(item.boostExpiresAt).toLocaleDateString()}`
-                        : ''}
-                    </p>
-                  </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  {item.boostTier !== 'spotlight_30d' && (
+            </div>
+          ) : (
+            <div className="bk-inset rounded-xl border border-slate-200 dark:border-slate-700 p-4 space-y-3">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-200 shrink-0">
+                  Target Listing:
+                </label>
+                <select
+                  value={selectedTarget?.id || ''}
+                  onChange={(e) => setQuickBoostListingId(e.target.value)}
+                  aria-label="Choose listing to boost"
+                  className="bk-control bk-surface flex-1 border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold min-h-[40px]"
+                >
+                  {activeMyListings.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.title.slice(0, 56)} · {formatCurrency(l.price, l.currency, currency)} (
+                      {l.boostTier && l.boostTier !== 'none' ? l.boostTier.replace(/_/g, ' ') : 'Standard'})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {selectedTarget && (
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                  {!userPublic?.freeFirstBoostUsed && (
                     <button
                       type="button"
-                      disabled={busyId === item.id}
-                      onClick={() => void handleApplyBoostTier(item, 'spotlight_30d', 12, 30)}
-                      className="bk-btn-accent px-3 py-1.5 text-xs font-semibold cursor-pointer min-h-[38px]"
+                      disabled={busyId === selectedTarget.id}
+                      onClick={() => void handleClaimFreeFirstBoost(selectedTarget)}
+                      className="bk-btn-accent inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold cursor-pointer min-h-[40px]"
                     >
-                      Upgrade Spotlight ($12)
-                    </button>
-                  )}
-                  {onOpenCreateAd && (selfServeAdsEnabled || isAdmin) && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenCreateAd(item)}
-                      className="bk-control border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-h-[38px]"
-                    >
-                      Run Banner Ad
+                      <Gift className="h-3.5 w-3.5" />
+                      Free 48h Urgent ($0)
                     </button>
                   )}
                   <button
                     type="button"
-                    onClick={() => onSelectListing(item)}
-                    className="bk-control border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-h-[38px]"
+                    disabled={busyId === selectedTarget.id}
+                    onClick={() => void handleApplyBoostTier(selectedTarget, 'urgent', 2, 2)}
+                    className="bk-control bk-surface border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-h-[40px]"
                   >
-                    View
+                    Urgent · 2 Days ($2)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyId === selectedTarget.id}
+                    onClick={() => void handleApplyBoostTier(selectedTarget, 'featured_7d', 5, 7)}
+                    className="bk-btn-primary inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold cursor-pointer min-h-[40px]"
+                  >
+                    <Flame className="h-3.5 w-3.5" />
+                    Featured · 7 Days ($5)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyId === selectedTarget.id}
+                    onClick={() => void handleApplyBoostTier(selectedTarget, 'spotlight_30d', 12, 30)}
+                    className="bk-control bk-surface border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-h-[40px]"
+                  >
+                    Spotlight · 30 Days ($12)
                   </button>
                 </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+              )}
+            </div>
+          )}
 
-      {/* Sponsored Ad Campaigns Summary */}
-      <div className="bk-surface border border-slate-200 dark:border-slate-800 p-5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="inline-flex items-center gap-2 font-display text-base font-bold text-slate-900 dark:text-white">
-              <Megaphone className="h-4 w-4 bk-primary-text" />
-              Sponsored Ad Campaigns ({myAds.length})
-            </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Show your offer in Hero Banners, Explore Spotlights, and Video Ads.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {myAds.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setWorkspaceRole('seller');
-                  setSellerTab('ads');
-                }}
-                className="text-xs font-semibold bk-primary-text hover:underline cursor-pointer"
-              >
-                Manage All ({myAds.length}) →
-              </button>
-            )}
-            {onOpenCreateAd && (selfServeAdsEnabled || isAdmin) && (
-              <button
-                type="button"
-                onClick={() => onOpenCreateAd()}
-                className="bk-btn-accent inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold cursor-pointer min-h-[38px]"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Launch Promo Ad
-              </button>
-            )}
-          </div>
-        </div>
-        {myAds.length === 0 ? (
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            No banner, video, or spotlight campaigns purchased yet. Launch your first ad in 3 easy steps.
-          </p>
-        ) : (
-          <div className="space-y-2">
-            {myAds.slice(0, 4).map((ad) => {
-              const m = adMetrics[ad.id] || { impressions: 0, clicks: 0 };
-              return (
+          {boostedMyListings.length > 0 && (
+            <div className="space-y-2.5 pt-1">
+              <p className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                Currently Boosted Items ({boostedMyListings.length})
+              </p>
+              {boostedMyListings.map((item) => (
                 <div
-                  key={ad.id}
-                  className="bk-inset flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 px-3.5 py-2.5"
+                  key={item.id}
+                  className="bk-inset flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 p-3.5"
                 >
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-xs font-semibold text-slate-900 dark:text-white">
-                      {ad.title}
-                    </p>
-                    <p className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400 capitalize">
-                      {ad.status.replace(/_/g, ' ')} · {m.impressions.toLocaleString()} views ·{' '}
-                      {m.clicks.toLocaleString()} clicks
-                    </p>
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <img
+                      src={item.imageUrls[0]}
+                      alt={item.title}
+                      referrerPolicy="no-referrer"
+                      className="h-11 w-11 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+                        {item.title}
+                      </p>
+                      <p className="font-mono-tabular text-xs text-slate-500 dark:text-slate-400">
+                        Tier:{' '}
+                        <span className="font-semibold bk-accent-text capitalize">
+                          {item.boostTier?.replace(/_/g, ' ')}
+                        </span>
+                        {item.boostExpiresAt
+                          ? ` · ${formatRemainingBoost(item.boostExpiresAt)} (${new Date(item.boostExpiresAt).toLocaleDateString()})`
+                          : ''}
+                      </p>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {item.boostTier !== 'spotlight_30d' && (
+                      <button
+                        type="button"
+                        disabled={busyId === item.id}
+                        onClick={() => void handleApplyBoostTier(item, 'spotlight_30d', 12, 30)}
+                        className="bk-btn-accent px-3 py-1.5 text-xs font-semibold cursor-pointer min-h-[38px]"
+                      >
+                        Upgrade Spotlight ($12)
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={busyId === item.id}
+                      onClick={() =>
+                        void handleApplyBoostTier(
+                          item,
+                          (item.boostTier && item.boostTier !== 'none'
+                            ? item.boostTier
+                            : 'featured_7d') as Exclude<BoostTier, 'none'>,
+                          5,
+                          7
+                        )
+                      }
+                      className="bk-control border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold bk-primary-text hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-h-[38px]"
+                    >
+                      +7d Extend ($5)
+                    </button>
                     {onOpenCreateAd && (selfServeAdsEnabled || isAdmin) && (
                       <button
                         type="button"
-                        onClick={() => onOpenCreateAd(undefined, ad)}
-                        className="text-xs font-semibold text-slate-700 dark:text-slate-200 hover:underline cursor-pointer"
+                        onClick={() => onOpenCreateAd(item)}
+                        className="bk-control border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-h-[38px]"
                       >
-                        Edit
+                        Banner Ad
                       </button>
                     )}
-                    {onPreviewAd && (
-                      <button
-                        type="button"
-                        onClick={() => onPreviewAd(ad)}
-                        className="text-xs font-semibold bk-primary-text hover:underline cursor-pointer"
-                      >
-                        Preview
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      disabled={busyId === item.id}
+                      onClick={() => void handleStopBoost(item.id)}
+                      className="bk-control border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer min-h-[38px]"
+                    >
+                      Stop Boost
+                    </button>
                   </div>
                 </div>
-              );
-            })}
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Sponsored Ad Campaigns Summary */}
+        <div className="bk-surface border border-slate-200 dark:border-slate-800 p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="inline-flex items-center gap-2 font-display text-base font-bold text-slate-900 dark:text-white">
+                <Megaphone className="h-4 w-4 bk-primary-text" />
+                Sponsored Ad Campaigns ({myAds.length})
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Show your offer in Hero Banners, Explore Spotlights, Shops, and Video Ads.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {myAds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWorkspaceRole('seller');
+                    setSellerTab('ads');
+                  }}
+                  className="text-xs font-semibold bk-primary-text hover:underline cursor-pointer"
+                >
+                  Manage All ({myAds.length}) →
+                </button>
+              )}
+              {onOpenCreateAd && (selfServeAdsEnabled || isAdmin) && (
+                <button
+                  type="button"
+                  onClick={() => onOpenCreateAd()}
+                  className="bk-btn-accent inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold cursor-pointer min-h-[38px]"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Launch Promo Ad
+                </button>
+              )}
+            </div>
           </div>
-        )}
+          {myAds.length === 0 ? (
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              No banner, video, or spotlight campaigns purchased yet. Launch your first ad in 3 easy steps.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {myAds.slice(0, 4).map((ad) => {
+                const m = adMetrics[ad.id] || { impressions: 0, clicks: 0 };
+                return (
+                  <div
+                    key={ad.id}
+                    className="bk-inset flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 px-3.5 py-2.5"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-xs font-semibold text-slate-900 dark:text-white">
+                        {ad.title}
+                      </p>
+                      <p className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400 capitalize">
+                        {ad.status.replace(/_/g, ' ')} · {m.impressions.toLocaleString()} views ·{' '}
+                        {m.clicks.toLocaleString()} clicks
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={busyId === ad.id}
+                        onClick={() => void handleExtendAd(ad, 7)}
+                        className="text-xs font-semibold bk-accent-text hover:underline cursor-pointer"
+                      >
+                        +7d Extend
+                      </button>
+                      {onOpenCreateAd && (selfServeAdsEnabled || isAdmin) && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenCreateAd(undefined, ad)}
+                          className="text-xs font-semibold text-slate-700 dark:text-slate-200 hover:underline cursor-pointer"
+                        >
+                          Edit
+                        </button>
+                      )}
+                      {onPreviewAd && (
+                        <button
+                          type="button"
+                          onClick={() => onPreviewAd(ad)}
+                          className="text-xs font-semibold bk-primary-text hover:underline cursor-pointer"
+                        >
+                          Preview
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
-    </div>
-  );
+    );
+  };
 
   const renderListingManagementCard = (item: Listing) => {
     const hasActiveBoost = Boolean(
@@ -2800,68 +3000,7 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
               )}
 
               {buyerTab === 'alerts' && (
-                <div className="space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {(['all', 'unread', 'orders', 'drops', 'messages'] as const).map((nf) => (
-                        <button
-                          key={nf}
-                          type="button"
-                          onClick={() => setNotifFilter(nf)}
-                          className={`bk-control border px-3 py-1.5 text-xs font-medium capitalize cursor-pointer ${
-                            notifFilter === nf
-                              ? 'bk-btn-primary border-transparent'
-                              : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-                          }`}
-                        >
-                          {nf === 'drops' ? 'Price Drops' : nf}
-                        </button>
-                      ))}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => void markAllNotificationsRead()}
-                      className="inline-flex items-center gap-1.5 text-xs font-semibold bk-primary-text hover:underline cursor-pointer"
-                    >
-                      <Check className="h-3.5 w-3.5" />
-                      Mark all as read
-                    </button>
-                  </div>
-
-                  {filteredNotifications.length === 0 ? (
-                    <div className="bk-surface border border-slate-200 dark:border-slate-800 p-10 text-center text-sm text-slate-500 dark:text-slate-400">
-                      <Bell className="mx-auto h-8 w-8 text-slate-400" />
-                      <p className="mt-2">No notifications matching this filter.</p>
-                    </div>
-                  ) : (
-                    filteredNotifications.map((n) => (
-                      <div
-                        key={n.id}
-                        onClick={() => {
-                          void markNotificationRead(n.id);
-                          if (n.linkTarget === 'support' && supportEnabled) {
-                            openSupportCenter({ initialTab: 'tickets', pageContext: 'notifications' });
-                          }
-                        }}
-                        className={`rounded-2xl border p-4 cursor-pointer transition-colors ${
-                          n.read
-                            ? 'bk-surface border-slate-200 dark:border-slate-800'
-                            : 'bk-active-primary'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <h4 className="text-sm font-semibold text-slate-900 dark:text-white">
-                            {n.title}
-                          </h4>
-                          {!n.read && (
-                            <span className="text-[11px] font-semibold bk-accent-text">Unread</span>
-                          )}
-                        </div>
-                        <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">{n.body}</p>
-                      </div>
-                    ))
-                  )}
-                </div>
+                <NotificationsModule onViewProfile={onViewProfile} />
               )}
             </>
           )}
@@ -3535,20 +3674,55 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
                         Track impressions, clicks, CTR%, schedules, and ad placements across Bikay.
                       </p>
                     </div>
-                    {onOpenCreateAd && (selfServeAdsEnabled || isAdmin) && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {myAds.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleExportAdsCsv}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          Export CSV
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => onOpenCreateAd()}
-                        className="bk-btn-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold cursor-pointer"
+                        onClick={() => {
+                          setSellerTab('sales');
+                          setOrdersSubTab('packages');
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
                       >
-                        <Plus className="h-3.5 w-3.5" />
-                        Create Ad Campaign
+                        <Flame className="h-3.5 w-3.5 bk-accent-text" />
+                        Boost Posts ({boostedMyListings.length})
                       </button>
-                    )}
+                      {myShops.length > 0 && onOpenCreateAd && (selfServeAdsEnabled || isAdmin) && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenCreateAd(undefined, undefined, undefined, { prefillShop: myShops[0] })
+                          }
+                          className="bk-btn-accent inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold cursor-pointer"
+                        >
+                          <Store className="h-3.5 w-3.5" />
+                          Sponsor Shop
+                        </button>
+                      )}
+                      {onOpenCreateAd && (selfServeAdsEnabled || isAdmin) && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenCreateAd()}
+                          className="bk-btn-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold cursor-pointer"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          Create Ad Campaign
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   {/* Advertiser KPI Summary Strip */}
-                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
                     <div className="bk-surface border border-slate-200 dark:border-slate-800 p-3.5">
                       <p className="text-[11px] text-slate-500 dark:text-slate-400">Active Live Ads</p>
                       <p className="mt-1 font-mono-tabular text-lg font-bold bk-primary-text">
@@ -3574,6 +3748,12 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
                         <span className="text-xs font-semibold text-slate-500">
                           ({sellerAdStats.ctr}%)
                         </span>
+                      </p>
+                    </div>
+                    <div className="col-span-2 sm:col-span-1 bk-surface border border-slate-200 dark:border-slate-800 p-3.5">
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">Active Daily Budget</p>
+                      <p className="mt-1 font-mono-tabular text-lg font-bold text-slate-900 dark:text-white">
+                        ${sellerAdStats.dailyBudgetTotal.toLocaleString()}
                       </p>
                     </div>
                   </div>
@@ -3620,15 +3800,43 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
                         ))}
                       </div>
 
-                      <div className="relative">
-                        <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
-                        <input
-                          type="search"
-                          value={adSearch}
-                          onChange={(e) => setAdSearch(e.target.value)}
-                          placeholder="Search campaigns by headline, city, or offer code..."
-                          className="bk-control bk-surface w-full border border-slate-300 dark:border-slate-700 pl-9 pr-3 py-2.5 text-xs sm:text-sm min-h-[42px]"
-                        />
+                      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                        <div className="relative flex-1">
+                          <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
+                          <input
+                            type="search"
+                            value={adSearch}
+                            onChange={(e) => setAdSearch(e.target.value)}
+                            placeholder="Search campaigns by headline, city, or offer code..."
+                            className="bk-control bk-surface w-full border border-slate-300 dark:border-slate-700 pl-9 pr-9 py-2.5 text-xs sm:text-sm min-h-[42px]"
+                          />
+                          {adSearch && (
+                            <button
+                              type="button"
+                              onClick={() => setAdSearch('')}
+                              aria-label="Clear campaign search"
+                              className="absolute right-2.5 top-2.5 p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                            >
+                              <X className="h-4 w-4" />
+                            </button>
+                          )}
+                        </div>
+                        <select
+                          value={adSortBy}
+                          onChange={(e) =>
+                            setAdSortBy(
+                              e.target.value as 'newest' | 'views' | 'clicks' | 'ctr' | 'budget'
+                            )
+                          }
+                          aria-label="Sort ad campaigns"
+                          className="bk-control bk-surface border border-slate-300 dark:border-slate-700 px-3 py-2.5 text-xs font-semibold cursor-pointer min-h-[42px]"
+                        >
+                          <option value="newest">Sort: Newest</option>
+                          <option value="views">Most Views</option>
+                          <option value="clicks">Most Clicks</option>
+                          <option value="ctr">Highest CTR%</option>
+                          <option value="budget">Budget High–Low</option>
+                        </select>
                       </div>
                     </div>
                   )}
@@ -3650,8 +3858,18 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
                       )}
                     </div>
                   ) : filteredMyAds.length === 0 ? (
-                    <div className="bk-surface border border-slate-200 dark:border-slate-800 p-8 text-center text-xs text-slate-500 dark:text-slate-400">
-                      No campaigns match your current filter.
+                    <div className="bk-surface border border-slate-200 dark:border-slate-800 p-8 text-center space-y-3 text-xs text-slate-500 dark:text-slate-400">
+                      <p>No campaigns match your current filter.</p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAdSearch('');
+                          setAdStatusFilter('all');
+                        }}
+                        className="bk-btn-primary px-4 py-2 text-xs font-semibold cursor-pointer"
+                      >
+                        Clear Filters
+                      </button>
                     </div>
                   ) : (
                     filteredMyAds.map((ad) => {
@@ -3716,9 +3934,24 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
                                   {ad.tagline}
                                 </p>
                                 {ad.promoBadge && (
-                                  <p className="font-mono-tabular text-[11px] font-semibold bk-accent-text">
-                                    Offer Code: {ad.promoBadge}
-                                  </p>
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <p className="font-mono-tabular text-[11px] font-semibold bk-accent-text">
+                                      Offer Code: {ad.promoBadge}
+                                    </p>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        void navigator.clipboard?.writeText(ad.promoBadge || '').then(
+                                          () => showToast(`Copied offer code "${ad.promoBadge}"`),
+                                          () => showToast(`Offer code: ${ad.promoBadge}`)
+                                        );
+                                      }}
+                                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                    >
+                                      <Copy className="h-2.5 w-2.5" />
+                                      Copy
+                                    </button>
+                                  </div>
                                 )}
                               </div>
                             </div>
@@ -3754,6 +3987,15 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
                                   Duplicate
                                 </button>
                               )}
+                              <button
+                                type="button"
+                                disabled={busyId === ad.id}
+                                onClick={() => void handleExtendAd(ad, 7)}
+                                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-semibold bk-accent-text hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                              >
+                                <Clock className="h-3.5 w-3.5" />
+                                +7d Extend
+                              </button>
                               {(ad.status === 'active' || ad.status === 'paused') && (
                                 <button
                                   type="button"
@@ -3764,15 +4006,36 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
                                   {ad.status === 'active' ? 'Pause' : 'Request Resume'}
                                 </button>
                               )}
-                              <button
-                                type="button"
-                                disabled={busyId === ad.id}
-                                onClick={() => void handleDeleteMyAd(ad.id)}
-                                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                                Remove
-                              </button>
+                              {confirmDeleteAdId === ad.id ? (
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={busyId === ad.id}
+                                    onClick={() => void handleDeleteMyAd(ad.id)}
+                                    className="inline-flex items-center gap-1 rounded-xl bg-red-600 px-3 py-2 text-xs font-semibold text-white hover:bg-red-700 cursor-pointer disabled:opacity-50"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                    Confirm Delete
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteAdId(null)}
+                                    className="rounded-xl border border-slate-200 dark:border-slate-700 px-2.5 py-2 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={busyId === ad.id}
+                                  onClick={() => setConfirmDeleteAdId(ad.id)}
+                                  className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                  Remove
+                                </button>
+                              )}
                             </div>
                           </div>
 
@@ -3832,51 +4095,7 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
 
                   {/* Seller Notifications */}
                   <section className="space-y-3">
-                    <div className="flex items-center justify-between">
-                      <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
-                        Account Notifications ({unreadNotificationsCount} unread)
-                      </h2>
-                      <button
-                        type="button"
-                        onClick={() => void markAllNotificationsRead()}
-                        className="inline-flex items-center gap-1.5 text-xs font-semibold bk-primary-text hover:underline cursor-pointer"
-                      >
-                        <Check className="h-3.5 w-3.5" />
-                        Mark all read
-                      </button>
-                    </div>
-                    {notifications.length === 0 ? (
-                      <p className="bk-surface border border-slate-200 dark:border-slate-800 p-8 text-center text-xs text-slate-500">
-                        No seller notifications yet.
-                      </p>
-                    ) : (
-                      notifications.slice(0, 10).map((n) => (
-                        <div
-                          key={n.id}
-                          onClick={() => {
-                            void markNotificationRead(n.id);
-                            if (n.linkTarget === 'support' && supportEnabled) {
-                              openSupportCenter({ initialTab: 'tickets', pageContext: 'notifications' });
-                            }
-                          }}
-                          className={`rounded-2xl border p-4 cursor-pointer ${
-                            n.read
-                              ? 'bk-surface border-slate-200 dark:border-slate-800'
-                              : 'bk-active-primary'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <h4 className="text-sm font-semibold text-slate-900 dark:text-white">
-                              {n.title}
-                            </h4>
-                            {!n.read && (
-                              <span className="text-[11px] font-semibold bk-accent-text">Unread</span>
-                            )}
-                          </div>
-                          <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">{n.body}</p>
-                        </div>
-                      ))
-                    )}
+                    <NotificationsModule onViewProfile={onViewProfile} compactHeader />
                   </section>
                 </div>
               )}

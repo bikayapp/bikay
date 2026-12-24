@@ -146,7 +146,9 @@ export type NotificationType =
   | 'price_drop'
   | 'dispute_update'
   | 'support_reply'
-  | 'report_update';
+  | 'report_update'
+  | 'social_update'
+  | 'product_engagement';
 
 export type BoostTier = 'none' | 'urgent' | 'featured_7d' | 'spotlight_30d';
 
@@ -244,7 +246,10 @@ export const BLUEPRINT_LIMITS = {
   DESCRIPTION_MIN: 10,
   DESCRIPTION_MAX: 1500,
   MAX_IMAGES: 5,
+  MAX_HASHTAGS: 5,
   MAX_KEYWORDS: 8,
+  SHOP_USERNAME_MIN: 3,
+  SHOP_USERNAME_MAX: 32,
   MESSAGE_MAX: 1000,
   REVIEW_MIN: 4,
   REVIEW_MAX: 600,
@@ -340,6 +345,7 @@ export interface UserPublic {
   phoneVerified?: boolean;
   customMaxAdPosts?: number;
   customMaxStoreProducts?: number;
+  customMaxShops?: number;
   walletEnabled?: boolean;
   isUnclaimedProfile?: boolean;
   claimStatus?: 'unclaimed' | 'claim_pending' | 'claimed';
@@ -387,7 +393,8 @@ export type AdminTeamPermission =
   | 'users_kyc'
   | 'orders_disputes'
   | 'broadcast'
-  | 'feed_import';
+  | 'feed_import'
+  | 'feature_controls';
 
 export const ADMIN_TEAM_DEPARTMENTS: {
   id: AdminTeamDepartment;
@@ -422,14 +429,14 @@ export const ADMIN_TEAM_DEPARTMENTS: {
   {
     id: 'regional_ops',
     label: 'Regional Country Ops Lead',
-    description: 'Full day-to-day operations across assigned country markets including feed syncs & claims.',
-    defaultPermissions: ['moderation', 'support', 'catalog', 'ads', 'users_kyc', 'orders_disputes', 'broadcast', 'feed_import'],
+    description: 'Full day-to-day operations across assigned country markets including feed syncs, claims & feature switches.',
+    defaultPermissions: ['moderation', 'support', 'catalog', 'ads', 'users_kyc', 'orders_disputes', 'broadcast', 'feed_import', 'feature_controls'],
   },
   {
     id: 'super_admin',
     label: 'Executive Super Admin',
     description: 'Full platform governance: templates, cloud storage, country toggles & team access.',
-    defaultPermissions: ['moderation', 'support', 'catalog', 'ads', 'users_kyc', 'orders_disputes', 'broadcast', 'feed_import'],
+    defaultPermissions: ['moderation', 'support', 'catalog', 'ads', 'users_kyc', 'orders_disputes', 'broadcast', 'feed_import', 'feature_controls'],
   },
 ];
 
@@ -478,6 +485,11 @@ export const ADMIN_TEAM_PERMISSIONS: {
     label: 'Feed Importer & Claims',
     description: 'Sync authorized partner feeds, upload CSV catalogs, create unclaimed stores & approve claims.',
   },
+  {
+    id: 'feature_controls',
+    label: 'Pages, Online/Offline & Switches',
+    description: 'Turn pages, features, functions, tools, options & settings ON/OFF or Online/Offline in assigned markets.',
+  },
 ];
 
 export interface AdminRecord {
@@ -504,6 +516,10 @@ export interface Listing {
   listingMode?: ListingMode;
   codAvailable?: boolean;
   storeName?: string;
+  shopId?: string;
+  shopUsername?: string;
+  buyLink?: string;
+  hashtags?: string[];
   stockQty?: number;
   variants?: string[];
   boostTier?: BoostTier;
@@ -515,6 +531,15 @@ export interface Listing {
   description: string;
   category: ListingCategory;
   subcategory?: string;
+  // Global Taxonomy v4 permanent IDs & structured dynamic attributes (optional for full legacy compatibility)
+  hubId?: import('./taxonomy').GlobalHubId;
+  categoryId?: string;
+  subcategoryId?: string;
+  productTypeId?: string;
+  dynamicAttributes?: Record<string, string | number | boolean>;
+  areaValue?: number;
+  areaUnit?: import('./taxonomy').MeasurementUnitId;
+  schemaVersion?: string;
   condition: ListingCondition;
   price: number;
   currency: CurrencyCode;
@@ -720,6 +745,7 @@ export interface CartItem {
   codAvailable: boolean;
   qty: number;
   variant?: string;
+  maxStock?: number;
 }
 
 export interface Review {
@@ -1082,6 +1108,7 @@ export interface SubscriptionPlan {
   badgeColor: string;
   maxAdPosts: number; // -1 = unlimited
   maxStoreProducts: number; // -1 = unlimited
+  maxShops?: number; // -1 = unlimited (default: Free=1, Pro=5, Gold=10)
   grantedTickId?: string;
   features: string[];
   active: boolean;
@@ -1094,16 +1121,17 @@ export const DEFAULT_SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
   {
     id: 'free',
     name: 'Free Starter',
-    tagline: 'Essential local selling & starter COD storefront',
+    tagline: '1 personal profile (Ads Posts) + 1 Free Shop (@shopusername)',
     monthlyPriceUsd: 0,
     badgeColor: '#475569',
     maxAdPosts: 3,
     maxStoreProducts: 500,
+    maxShops: 1,
     grantedTickId: '',
     features: [
-      'Up to 3 active classified Ads Posts',
-      'Up to 500 COD Store products',
-      'Standard local map placement & buyer chat',
+      'Register 1 Free Shop with its own @shopusername',
+      'Up to 3 active classified Ads Posts on personal profile',
+      'Up to 500 Shop products + short product video + Buy link',
     ],
     active: true,
     sortOrder: 1,
@@ -1112,16 +1140,18 @@ export const DEFAULT_SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
   {
     id: 'pro',
     name: 'Pro Member',
-    tagline: 'Expanded classifieds & verified merchant storefront',
+    tagline: 'Expand to 5 registered Shops & verified merchant storefront',
     monthlyPriceUsd: 9,
     badgeColor: '#0D4A47',
     maxAdPosts: 9,
     maxStoreProducts: 1000,
+    maxShops: 5,
     grantedTickId: 'store_tick',
     features: [
-      'Up to 9 active classified Ads Posts',
-      'Up to 1,000 COD Store products',
-      'Includes Verified Store Tick badge',
+      'Register up to 5 separate Shops with unique @shopusernames',
+      'Up to 9 active classified Ads Posts on personal profile',
+      'Up to 1,000 Shop products + Verified Store Tick badge',
+      'Real-time Profile Visit Alerts (see who viewed you)',
     ],
     active: true,
     sortOrder: 2,
@@ -1130,16 +1160,18 @@ export const DEFAULT_SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
   {
     id: 'premium',
     name: 'Premium Member',
-    tagline: 'High-volume multi-category seller & showroom visibility',
+    tagline: 'High-volume multi-shop seller & showroom visibility',
     monthlyPriceUsd: 19,
     badgeColor: '#7C3AED',
     maxAdPosts: 20,
     maxStoreProducts: 2500,
+    maxShops: 5,
     grantedTickId: 'pro_tick',
     features: [
-      'Up to 20 active classified Ads Posts',
-      'Up to 2,500 COD Store products',
-      'Includes Pro Verified Tick & priority search rank',
+      'Register up to 5 separate Shops with unique @shopusernames',
+      'Up to 20 active classified Ads Posts on personal profile',
+      'Up to 2,500 Shop products + Pro Verified Tick',
+      'Real-time Profile Visit Alerts (see who viewed you)',
     ],
     active: true,
     sortOrder: 3,
@@ -1148,16 +1180,18 @@ export const DEFAULT_SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
   {
     id: 'gold',
     name: 'Gold Enterprise',
-    tagline: 'Flagship power-seller & unlimited COD warehouse store',
+    tagline: 'Flagship multi-brand seller — up to 10 Shops & unlimited products',
     monthlyPriceUsd: 49,
     badgeColor: '#D97706',
     maxAdPosts: 300,
     maxStoreProducts: -1,
+    maxShops: 10,
     grantedTickId: 'gold_tick',
     features: [
-      'Up to 300 active classified Ads Posts',
-      'Unlimited COD Store products',
-      'Includes Gold Verified Tick across all ads & chats',
+      'Register up to 10 separate Shops with unique @shopusernames',
+      'Up to 300 active classified Ads Posts + Unlimited Shop products',
+      'Includes Gold Verified Tick across all shops, ads & chats',
+      'Real-time Profile Visit Alerts (see who viewed you)',
     ],
     active: true,
     sortOrder: 4,
@@ -1166,8 +1200,16 @@ export const DEFAULT_SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
 ];
 
 export type FeatureKey =
+  | 'platform_online_status'
+  | 'page_explore'
+  | 'page_shops_directory'
+  | 'page_sell_post'
+  | 'page_messages'
+  | 'page_activity_hub'
+  | 'page_profile_settings'
   | 'classified_ads_posting'
   | 'storefront_cod'
+  | 'shop_registration_multi'
   | 'real_estate_hub'
   | 'auto_vehicles_hub'
   | 'escrow_payments'
@@ -1179,6 +1221,7 @@ export type FeatureKey =
   | 'chat_offers'
   | 'voice_chat_notes'
   | 'video_media_uploads'
+  | 'short_video_reels'
   | 'sponsored_ads'
   | 'popup_interstitial_ads'
   | 'self_serve_ad_campaigns'
@@ -1188,6 +1231,7 @@ export type FeatureKey =
   | 'subscription_upgrades'
   | 'saved_alerts_pins'
   | 'seller_reviews'
+  | 'social_follow_subscribe'
   | 'support_help_center'
   | 'abuse_reporting'
   | 'dark_mode_switching'
@@ -1218,13 +1262,21 @@ export interface FeatureToggleRule {
 }
 
 export type FeatureCatalogCategory =
+  | 'Pages & Site Status'
   | 'Commerce & Verticals'
   | 'Payments & Wallet'
   | 'Ads & Media'
   | 'Trust, Security & Privacy'
   | 'Support, UI & Tools';
 
-export type FeatureControlKind = 'Feature' | 'Function' | 'Tool' | 'Option' | 'Setting';
+export type FeatureControlKind =
+  | 'Online / Offline'
+  | 'Page'
+  | 'Feature'
+  | 'Function'
+  | 'Tool'
+  | 'Option'
+  | 'Setting';
 
 export const FEATURE_CATALOG: {
   key: FeatureKey;
@@ -1234,11 +1286,60 @@ export const FEATURE_CATALOG: {
   description: string;
 }[] = [
   {
+    key: 'platform_online_status',
+    label: 'Platform Live Status (Online / Offline)',
+    category: 'Pages & Site Status',
+    controlKind: 'Online / Offline',
+    description: 'Master ON/OFF maintenance switch. Turn OFF to put the site/country Offline for visitors while keeping Admin & Team consoles open.',
+  },
+  {
+    key: 'page_explore',
+    label: 'Explore Marketplace Home Page',
+    category: 'Pages & Site Status',
+    controlKind: 'Page',
+    description: 'Bring the main Explore discovery feed, search bar, and category browser Online or Offline.',
+  },
+  {
+    key: 'page_shops_directory',
+    label: 'Shops & COD Storefronts Page',
+    category: 'Pages & Site Status',
+    controlKind: 'Page',
+    description: 'Turn the dedicated Shops directory and public @shopusername storefronts Online or Offline.',
+  },
+  {
+    key: 'page_sell_post',
+    label: 'Sell & Post Ad Studio Page',
+    category: 'Pages & Site Status',
+    controlKind: 'Page',
+    description: 'Turn the Sell / Post Ad creation page and listing submission workflow Online or Offline.',
+  },
+  {
+    key: 'page_messages',
+    label: 'Messages & Live Chat Page',
+    category: 'Pages & Site Status',
+    controlKind: 'Page',
+    description: 'Turn the real-time buyer & seller Messages inbox page Online or Offline.',
+  },
+  {
+    key: 'page_activity_hub',
+    label: 'Activity, My Ads & Orders Page',
+    category: 'Pages & Site Status',
+    controlKind: 'Page',
+    description: 'Turn the Activity dashboard (My Ads, Orders, Saved & Notifications) Online or Offline.',
+  },
+  {
+    key: 'page_profile_settings',
+    label: 'Profile, Account & Settings Page',
+    category: 'Pages & Site Status',
+    controlKind: 'Page',
+    description: 'Turn the user Profile, KYC, Store settings, and Preferences page Online or Offline.',
+  },
+  {
     key: 'classified_ads_posting',
     label: 'Classified Ads Posting',
     category: 'Commerce & Verticals',
     controlKind: 'Feature',
-    description: 'Allow users in this country to post new classified ads.',
+    description: 'Allow users in this market to publish personal classified ads.',
   },
   {
     key: 'storefront_cod',
@@ -1246,6 +1347,13 @@ export const FEATURE_CATALOG: {
     category: 'Commerce & Verticals',
     controlKind: 'Feature',
     description: 'Enable seller storefronts, store carts, and Cash on Delivery checkout.',
+  },
+  {
+    key: 'shop_registration_multi',
+    label: 'Shop Registration & Multi-Shop Profiles',
+    category: 'Commerce & Verticals',
+    controlKind: 'Function',
+    description: 'Allow users to register separate @shopusername storefronts according to their plan limits.',
   },
   {
     key: 'real_estate_hub',
@@ -1332,6 +1440,13 @@ export const FEATURE_CATALOG: {
     description: 'Display and submit verified buyer ratings & reviews on listings and profiles.',
   },
   {
+    key: 'social_follow_subscribe',
+    label: 'Follow, Subscribe & Likes',
+    category: 'Trust, Security & Privacy',
+    controlKind: 'Function',
+    description: 'Enable profile & shop Follow/Subscribe updates, Likes, Interested, and Recommendations.',
+  },
+  {
     key: 'abuse_reporting',
     label: 'Product, Service & Profile Reporting',
     category: 'Trust, Security & Privacy',
@@ -1360,6 +1475,13 @@ export const FEATURE_CATALOG: {
     description: 'Allow attaching MP4/WebM walkaround videos when posting ads or products.',
   },
   {
+    key: 'short_video_reels',
+    label: 'Short Video Showcase & Product Reels',
+    category: 'Ads & Media',
+    controlKind: 'Feature',
+    description: 'Display short-form product video reels and playable walkaround previews across feeds & shops.',
+  },
+  {
     key: 'voice_chat_notes',
     label: 'Voice Notes in Chat',
     category: 'Ads & Media',
@@ -1382,10 +1504,10 @@ export const FEATURE_CATALOG: {
   },
   {
     key: 'self_serve_ad_campaigns',
-    label: 'Self-Serve Campaign Creator',
+    label: 'Self-Serve Campaign Creator & Boosts',
     category: 'Ads & Media',
     controlKind: 'Tool',
-    description: 'Allow sellers to launch & boost their own sponsored advertisement campaigns.',
+    description: 'Allow sellers to boost listings and launch their own sponsored advertisement campaigns.',
   },
   {
     key: 'google_maps_view',
@@ -1950,3 +2072,69 @@ export interface ProfileClaimRequest {
   createdAt?: unknown;
   updatedAt?: unknown;
 }
+
+// =========================================================================
+// Multi-Shop Directory, Social Follow/Subscribe Graph & Product Engagements
+// =========================================================================
+
+export interface Shop {
+  id: string;
+  ownerId: string;
+  ownerName: string;
+  ownerUsername?: string;
+  shopName: string;
+  shopUsername: string; // separate handle from profile @username
+  tagline?: string;
+  description?: string;
+  category?: string;
+  // Global Taxonomy v4 shop-category mapping
+  primaryCategoryId?: string;
+  approvedCategoryIds?: string[];
+  shopTypeId?: string;
+  businessVerificationStatus?: 'unverified' | 'pending' | 'verified' | 'rejected';
+  logoUrl?: string;
+  coverUrl?: string;
+  countryCode: string;
+  state?: string;
+  city?: string;
+  village?: string;
+  codEnabled: boolean;
+  localDeliveryFee?: number;
+  nationalDeliveryFee?: number;
+  buyLink?: string;
+  whatsappOrPhone?: string;
+  active: boolean;
+  verified: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface SocialConnection {
+  id: string; // `${followerId}_${targetType}_${targetId}`
+  followerId: string;
+  followerName: string;
+  targetType: 'user' | 'shop';
+  targetId: string;
+  targetOwnerId?: string;
+  targetName: string;
+  targetUsername?: string;
+  subscribed: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface ListingEngagement {
+  id: string; // `${userId}_${listingId}`
+  userId: string;
+  userName: string;
+  listingId: string;
+  sellerId: string;
+  shopId?: string;
+  liked: boolean;
+  interested: boolean;
+  recommended: boolean;
+  recommendNote?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+

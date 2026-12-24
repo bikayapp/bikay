@@ -5,10 +5,13 @@ import {
   Bell,
   CheckCircle2,
   ClipboardCheck,
+  Copy,
   Database,
   Eye,
   Flame,
   Globe,
+  History,
+  KeyRound,
   LayoutDashboard,
   LifeBuoy,
   Loader2,
@@ -17,11 +20,13 @@ import {
   Package,
   Pencil,
   Plus,
+  Power,
   RefreshCw,
   Rss,
   Search,
   ShieldAlert,
   ShieldCheck,
+  Sliders,
   Sparkles,
   Trash2,
   UserCheck,
@@ -30,6 +35,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { deleteDoc, deleteField, doc, serverTimestamp, updateDoc, writeBatch } from 'firebase/firestore';
+import { apiFetch } from '../lib/apiClient';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { formatCurrency } from '../data/localization';
 import { getWorldCountry } from '../data/worldLocations';
@@ -37,18 +43,22 @@ import { useBikay } from '../context/BikayContext';
 import {
   ADMIN_TEAM_DEPARTMENTS,
   ADMIN_TEAM_PERMISSIONS,
+  FEATURE_CATALOG,
   type AdStatus,
   type AdminTeamPermission,
   type Advertisement,
   type EscrowOrder,
   type Listing,
   type ListingStatus,
+  type MarketplaceVertical,
   type NotificationType,
   type UserPublic,
   type VerificationRequest,
 } from '../types/marketplace';
+import { AdminCountryControlsTab } from './AdminCountryControlsTab';
 import { AdminFeedSyndicationTab } from './AdminFeedSyndicationTab';
 import { AdminSupportReportsTab } from './AdminSupportReportsTab';
+import { ListingVisual } from './ListingVisual';
 import { VerificationTicksBadge } from './VerificationTicksBadge';
 
 type TeamTab =
@@ -60,6 +70,7 @@ type TeamTab =
   | 'catalog'
   | 'feeds'
   | 'disputes'
+  | 'controls'
   | 'notices';
 
 interface AdminTeamDashboardProps {
@@ -111,6 +122,7 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
     isSuperAdmin,
     currentAdminRecord,
     adminRecords,
+    adminAuditLogs,
     hasTeamPermission,
     logAdminAction,
     homeCountry,
@@ -127,6 +139,8 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
     createNotification,
     seedCatalogToFirestore,
     profileClaims,
+    featureToggleRules,
+    isFeatureEnabled,
     showToast,
   } = useBikay();
 
@@ -141,6 +155,7 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
   const [countryScope, setCountryScope] = useState<string>('ASSIGNED');
   const [activeTab, setActiveTab] = useState<TeamTab>('triage');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [confirmDeleteListingId, setConfirmDeleteListingId] = useState<string | null>(null);
   const [noteById, setNoteById] = useState<Record<string, string>>({});
   const [adNoteById, setAdNoteById] = useState<Record<string, string>>({});
   const [disputeNoteById, setDisputeNoteById] = useState<Record<string, string>>({});
@@ -154,7 +169,9 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
   const [teamQuickOpen, setTeamQuickOpen] = useState(false);
   const teamQuickBoxRef = useRef<HTMLDivElement>(null);
   const [modSearch, setModSearch] = useState('');
+  const [modVertical, setModVertical] = useState<MarketplaceVertical | 'all'>('all');
   const [catalogSearch, setCatalogSearch] = useState('');
+  const [catalogVertical, setCatalogVertical] = useState<MarketplaceVertical | 'all'>('all');
   const [catalogStatus, setCatalogStatus] = useState<ListingStatus | 'all'>('all');
   const [adFilter, setAdFilter] = useState<AdStatus | 'all'>('pending_review');
   const [adSearch, setAdSearch] = useState('');
@@ -163,10 +180,20 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
 
   // Team Notice Broadcast state
   const [noticeTarget, setNoticeTarget] = useState('ALL_SCOPED');
+  const [noticeMemberFilter, setNoticeMemberFilter] = useState('');
   const [noticeType, setNoticeType] = useState<NotificationType>('listing_approved');
   const [noticeTitle, setNoticeTitle] = useState('');
   const [noticeBody, setNoticeBody] = useState('');
   const [sendingNotice, setSendingNotice] = useState(false);
+
+  const copyText = async (val: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(val);
+      showToast(`Copied ${label}`);
+    } catch {
+      showToast(`${label}: ${val}`);
+    }
+  };
 
   useEffect(() => {
     const onOutside = (e: MouseEvent) => {
@@ -196,24 +223,28 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
 
   const filteredPendingListings = useMemo(() => {
     const q = modSearch.trim().toLowerCase();
-    if (!q) return scopedPendingListings;
-    return scopedPendingListings.filter((l) =>
-      `${l.title} ${l.sellerName} ${l.city} ${l.category} ${l.countryCode}`.toLowerCase().includes(q)
-    );
-  }, [scopedPendingListings, modSearch]);
+    return scopedPendingListings.filter((l) => {
+      if (modVertical !== 'all' && l.vertical !== modVertical) return false;
+      if (!q) return true;
+      return `${l.title} ${l.sellerName} ${l.city} ${l.category} ${l.countryCode} ${l.id}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [scopedPendingListings, modSearch, modVertical]);
 
   const scopedCatalog = useMemo(() => {
     const q = catalogSearch.trim().toLowerCase();
     return adminAllListings.filter((l) => {
       if (!matchesCountryScope(l.countryCode)) return false;
+      if (catalogVertical !== 'all' && l.vertical !== catalogVertical) return false;
       if (catalogStatus !== 'all' && l.status !== catalogStatus) return false;
       if (q) {
-        const hay = `${l.title} ${l.sellerName} ${l.city} ${l.category} ${l.countryCode}`.toLowerCase();
+        const hay = `${l.title} ${l.sellerName} ${l.city} ${l.category} ${l.countryCode} ${l.id}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [adminAllListings, catalogSearch, catalogStatus, countryScope, assignedCountries]);
+  }, [adminAllListings, catalogSearch, catalogVertical, catalogStatus, countryScope, assignedCountries]);
 
   const scopedAllAds = useMemo(
     () =>
@@ -313,11 +344,36 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
 
   const activePermissions: AdminTeamPermission[] = useMemo(() => {
     if (isSuperAdmin) return ADMIN_TEAM_PERMISSIONS.map((p) => p.id);
-    if (Array.isArray(currentAdminRecord?.permissions) && currentAdminRecord.permissions.length > 0) {
+    if (Array.isArray(currentAdminRecord?.permissions)) {
       return currentAdminRecord.permissions;
     }
     return departmentMeta.defaultPermissions;
   }, [isSuperAdmin, currentAdminRecord?.permissions, departmentMeta.defaultPermissions]);
+
+  const teamEvalCountryCode = useMemo(() => {
+    if (countryScope !== 'ASSIGNED' && countryScope !== 'ALL') return countryScope;
+    if (assignedCountries.length === 1) return assignedCountries[0];
+    return homeCountry.code || 'GLOBAL';
+  }, [countryScope, assignedCountries, homeCountry.code]);
+
+  const siteOnlineInScope = isFeatureEnabled('platform_online_status', {
+    countryCode: teamEvalCountryCode,
+  });
+
+  const pausedControlsInScope = useMemo(
+    () =>
+      FEATURE_CATALOG.filter(
+        (f) => !isFeatureEnabled(f.key, { countryCode: teamEvalCountryCode })
+      ),
+    [isFeatureEnabled, teamEvalCountryCode, featureToggleRules]
+  );
+
+  const ownAuditLogs = useMemo(() => {
+    const myUid = realUser?.uid || user?.uid;
+    if (!myUid) return [];
+    if (isSuperAdmin) return adminAuditLogs.slice(0, 12);
+    return adminAuditLogs.filter((l) => l.actorUid === myUid).slice(0, 12);
+  }, [adminAuditLogs, isSuperAdmin, realUser?.uid, user?.uid]);
 
   const teamQuickListings = useMemo(() => {
     const q = teamQuickFind.trim().toLowerCase();
@@ -412,7 +468,7 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
     }
     setAiCheckingId(item.id);
     try {
-      const res = await fetch('/api/ai/verify-listing', {
+      const res = await apiFetch('/api/ai/verify-listing', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -457,17 +513,20 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
     if (scopedPendingListings.length === 0) return;
     setBulkApproving(true);
     try {
-      const batch = writeBatch(db);
-      scopedPendingListings.forEach((item) => {
-        batch.update(doc(db, 'listings', item.id), {
-          status: 'active',
-          moderationNote: 'Batch-approved by Bikay Operations Team.',
-          updatedAt: serverTimestamp(),
+      for (let i = 0; i < scopedPendingListings.length; i += 400) {
+        const chunk = scopedPendingListings.slice(i, i + 400);
+        const batch = writeBatch(db);
+        chunk.forEach((item) => {
+          batch.update(doc(db, 'listings', item.id), {
+            status: 'active',
+            moderationNote: 'Batch-approved by Bikay Operations Team.',
+            updatedAt: serverTimestamp(),
+          });
         });
-      });
-      await batch.commit();
+        await batch.commit();
+      }
       await Promise.all(
-        scopedPendingListings.map((item) =>
+        scopedPendingListings.slice(0, 50).map((item) =>
           createNotification({
             userId: item.sellerId,
             type: 'listing_approved',
@@ -627,16 +686,19 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
     if (scopedPendingAds.length === 0) return;
     setBulkApprovingAds(true);
     try {
-      const batch = writeBatch(db);
-      scopedPendingAds.forEach((ad) => {
-        batch.update(doc(db, 'advertisements', ad.id), {
-          status: 'active',
-          updatedAt: serverTimestamp(),
+      for (let i = 0; i < scopedPendingAds.length; i += 400) {
+        const chunk = scopedPendingAds.slice(i, i + 400);
+        const batch = writeBatch(db);
+        chunk.forEach((ad) => {
+          batch.update(doc(db, 'advertisements', ad.id), {
+            status: 'active',
+            updatedAt: serverTimestamp(),
+          });
         });
-      });
-      await batch.commit();
+        await batch.commit();
+      }
       await Promise.all(
-        scopedPendingAds.map((ad) =>
+        scopedPendingAds.slice(0, 50).map((ad) =>
           createNotification({
             userId: ad.ownerId,
             type: 'listing_approved',
@@ -759,6 +821,7 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
     setBusyId(`del_${listingId}`);
     try {
       await deleteDoc(doc(db, 'listings', listingId));
+      setConfirmDeleteListingId(null);
       void logAdminAction({
         action: 'delete_listing',
         targetType: 'listing',
@@ -882,6 +945,13 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
       perm: 'orders_disputes',
     },
     {
+      id: 'controls',
+      label: 'Pages & Switches',
+      icon: Sliders,
+      badge: pausedControlsInScope.length > 0 ? pausedControlsInScope.length : undefined,
+      perm: 'feature_controls',
+    },
+    {
       id: 'notices',
       label: 'Member Notices',
       icon: Bell,
@@ -915,14 +985,32 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
             <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white tracking-tight">
               Team Operations Dashboard
             </h1>
-            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-              Signed in as{' '}
-              <span className="font-semibold text-slate-800 dark:text-slate-200">
-                {currentAdminRecord?.displayName || realUser?.displayName || user?.displayName || realUser?.email || user?.email}
-              </span>{' '}
-              · Country Scope:{' '}
-              <span className="font-mono-tabular font-semibold text-slate-800 dark:text-slate-200">
-                {scopeLabel}
+            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span>
+                Signed in as{' '}
+                <span className="font-semibold text-slate-800 dark:text-slate-200">
+                  {currentAdminRecord?.displayName || realUser?.displayName || user?.displayName || realUser?.email || user?.email}
+                </span>
+              </span>
+              {(realUser?.uid || user?.uid) && (
+                <button
+                  type="button"
+                  onClick={() => void copyText(realUser?.uid || user?.uid || '', 'Your Admin UID')}
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 px-2 py-0.5 font-mono-tabular text-[11px] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  <KeyRound className="h-3 w-3" />
+                  UID: {(realUser?.uid || user?.uid || '').slice(0, 10)}...
+                  <Copy className="h-2.5 w-2.5" />
+                </button>
+              )}
+              <span>
+                · Country Scope:{' '}
+                <span className="font-mono-tabular font-semibold text-slate-800 dark:text-slate-200">
+                  {scopeLabel}
+                </span>
+              </span>
+              <span>
+                · Queues ({activePermissions.length}/{ADMIN_TEAM_PERMISSIONS.length})
               </span>
             </p>
           </div>
@@ -933,7 +1021,7 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
                 value={countryScope}
                 onChange={(e) => setCountryScope(e.target.value)}
                 aria-label="Filter operations country"
-                className="rounded-xl border border-slate-300 dark:border-slate-700 bk-inset px-3 py-2.5 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer min-h-[42px]"
+                className="rounded-xl border border-slate-300 dark:border-slate-700 bk-inset px-3 py-2.5 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer min-h-[44px]"
               >
                 <option value="ASSIGNED">All Markets (Global)</option>
                 <option value={homeCountry.code}>
@@ -947,11 +1035,31 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
               </select>
             )}
 
+            {hasTeamPermission('feature_controls') && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('controls')}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2.5 text-xs font-semibold whitespace-nowrap shrink-0 min-h-[44px] cursor-pointer transition-colors ${
+                  siteOnlineInScope
+                    ? 'border-emerald-300 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-200'
+                    : 'border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-200'
+                }`}
+              >
+                <Power className="h-3.5 w-3.5 shrink-0" />
+                <span>{siteOnlineInScope ? 'Site Online' : 'Site Offline'}</span>
+                {pausedControlsInScope.length > 0 && (
+                  <span className="font-mono-tabular opacity-85">
+                    · {pausedControlsInScope.length} OFF
+                  </span>
+                )}
+              </button>
+            )}
+
             {isSuperAdmin && onSwitchToSuperAdmin && (
               <button
                 type="button"
                 onClick={onSwitchToSuperAdmin}
-                className="inline-flex items-center gap-1.5 rounded-xl bk-btn-primary px-4 py-2.5 text-xs font-semibold whitespace-nowrap shrink-0 min-h-[42px] cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-xl bk-btn-primary px-4 py-2.5 text-xs font-semibold whitespace-nowrap shrink-0 min-h-[44px] cursor-pointer"
               >
                 <ShieldCheck className="h-4 w-4 shrink-0" />
                 Open Super Admin Panel
@@ -1176,7 +1284,7 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[42px] ${
+              className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[44px] ${
                 active
                   ? 'bk-active-primary'
                   : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
@@ -1232,10 +1340,56 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
           </nav>
         </aside>
 
-        <div className="lg:col-span-9 space-y-6">
+        <div className="lg:col-span-9 min-w-0 space-y-6">
           {/* TAB 1: SHIFT TRIAGE HOME */}
           {activeTab === 'triage' && (
             <section className="space-y-5">
+              {/* Live Platform & Pages Status Strip */}
+              <div
+                className={`rounded-2xl border p-4 flex flex-wrap items-center justify-between gap-3 ${
+                  siteOnlineInScope
+                    ? 'border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/40 dark:bg-emerald-950/15'
+                    : 'border-rose-300 dark:border-rose-800 bg-rose-50/60 dark:bg-rose-950/25'
+                }`}
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <span
+                    className={`inline-flex h-10 w-10 items-center justify-center rounded-xl shrink-0 ${
+                      siteOnlineInScope
+                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300'
+                        : 'bg-rose-100 text-rose-700 dark:bg-rose-900/50 dark:text-rose-300'
+                    }`}
+                  >
+                    <Power className="h-5 w-5" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                      {siteOnlineInScope
+                        ? `Platform Online (${teamEvalCountryCode})`
+                        : `Platform Offline / Maintenance Mode (${teamEvalCountryCode})`}
+                    </p>
+                    <p className="text-xs text-slate-600 dark:text-slate-300">
+                      {pausedControlsInScope.length === 0
+                        ? `All ${FEATURE_CATALOG.length} pages, features, functions, tools & settings active`
+                        : `${pausedControlsInScope.length} switch(es) OFF in ${teamEvalCountryCode}: ${pausedControlsInScope
+                            .slice(0, 3)
+                            .map((f) => f.label)
+                            .join(', ')}${pausedControlsInScope.length > 3 ? '…' : ''}`}
+                    </p>
+                  </div>
+                </div>
+                {hasTeamPermission('feature_controls') && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('controls')}
+                    className="bk-btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold whitespace-nowrap shrink-0 min-h-[44px] cursor-pointer"
+                  >
+                    <Sliders className="h-3.5 w-3.5 shrink-0" />
+                    Manage Switches →
+                  </button>
+                )}
+              </div>
+
               {/* Instant Shift Triage Strip */}
               {((hasTeamPermission('moderation') && scopedPendingListings.length > 0) ||
                 (hasTeamPermission('ads') && scopedPendingAds.length > 0)) && (
@@ -1254,7 +1408,7 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
                         type="button"
                         disabled={bulkApproving}
                         onClick={() => void handleBulkApprovePending()}
-                        className="inline-flex items-center gap-1.5 rounded-xl bk-btn-primary px-3.5 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                        className="inline-flex items-center gap-1.5 rounded-xl bk-btn-primary px-3.5 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap min-h-[44px]"
                       >
                         <CheckCircle2 className="h-3.5 w-3.5" />
                         Approve {scopedPendingListings.length} Listings
@@ -1265,7 +1419,7 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
                         type="button"
                         disabled={bulkApprovingAds}
                         onClick={() => void handleBulkApproveScopedAds()}
-                        className="inline-flex items-center gap-1.5 rounded-xl bk-btn-accent px-3.5 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                        className="inline-flex items-center gap-1.5 rounded-xl bk-btn-accent px-3.5 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap min-h-[44px]"
                       >
                         <Megaphone className="h-3.5 w-3.5" />
                         Approve {scopedPendingAds.length} Ads
@@ -1339,8 +1493,50 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
                       Role Boundary &amp; Misuse Safeguards Active
                     </p>
                     <p>
-                      You only have access to your assigned queues above ({scopeLabel}). Member wallets, reserved usernames, team roster, site design, and feature switches stay restricted to Super Admin, and every team action is recorded in the Audit Log.
+                      You only have access to your assigned queues and country scope ({scopeLabel}). Member wallets, reserved usernames, team roster, global platform defaults, and system billing stay restricted to Super Admin, and every team action is recorded in the Audit Log.
                     </p>
+                  </div>
+                )}
+              </div>
+
+              {/* My Recent Shift Activity */}
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bk-surface p-6 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="inline-flex items-center gap-2 font-display text-base font-bold text-slate-900 dark:text-white">
+                    <History className="h-4 w-4 bk-primary-text" />
+                    Recent Logged Shift Activity ({ownAuditLogs.length})
+                  </h3>
+                  <span className="font-mono-tabular text-[11px] text-slate-400">
+                    Real-time verified audit trail
+                  </span>
+                </div>
+                {ownAuditLogs.length === 0 ? (
+                  <p className="rounded-xl border border-dashed border-slate-200 dark:border-slate-800 p-5 text-center text-xs text-slate-500">
+                    Actions you perform across moderation, KYC, ads, disputes, and notices appear here immediately.
+                  </p>
+                ) : (
+                  <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                    {ownAuditLogs.map((entry) => (
+                      <div
+                        key={entry.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bk-inset px-3.5 py-2.5 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-semibold text-slate-900 dark:text-white truncate">
+                            {entry.summary}
+                          </p>
+                          <p className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                            {entry.action.replace(/_/g, ' ')} · Target: {entry.targetId}
+                            {entry.countryCode ? ` · ${entry.countryCode}` : ''}
+                          </p>
+                        </div>
+                        <span className="font-mono-tabular text-[11px] text-slate-400 shrink-0">
+                          {(entry.createdAt as { toDate?: () => Date })?.toDate
+                            ? (entry.createdAt as { toDate: () => Date }).toDate().toLocaleString()
+                            : 'Just now'}
+                        </span>
+                      </div>
+                    ))}
                   </div>
                 )}
               </div>
@@ -1356,16 +1552,29 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
                 </h2>
                 <div className="flex flex-wrap items-center gap-2">
                   {scopedPendingListings.length > 0 && (
-                    <div className="relative">
-                      <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
-                      <input
-                        type="search"
-                        value={modSearch}
-                        onChange={(e) => setModSearch(e.target.value)}
-                        placeholder="Filter queue..."
-                        className="rounded-xl border border-slate-300 dark:border-slate-700 bk-surface pl-8 pr-3 py-2 text-xs"
-                      />
-                    </div>
+                    <>
+                      <select
+                        value={modVertical}
+                        onChange={(e) => setModVertical(e.target.value as MarketplaceVertical | 'all')}
+                        aria-label="Filter moderation queue by vertical"
+                        className="rounded-xl border border-slate-300 dark:border-slate-700 bk-surface px-3 py-2 text-xs font-semibold cursor-pointer"
+                      >
+                        <option value="all">All Verticals</option>
+                        <option value="products">Products</option>
+                        <option value="real_estate">Real Estate</option>
+                        <option value="auto">Auto</option>
+                      </select>
+                      <div className="relative">
+                        <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+                        <input
+                          type="search"
+                          value={modSearch}
+                          onChange={(e) => setModSearch(e.target.value)}
+                          placeholder="Filter queue..."
+                          className="rounded-xl border border-slate-300 dark:border-slate-700 bk-surface pl-8 pr-3 py-2 text-xs"
+                        />
+                      </div>
+                    </>
                   )}
                   {scopedPendingListings.length > 0 && (
                     <button
@@ -1399,12 +1608,14 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
                     className="rounded-2xl border border-slate-200 dark:border-slate-800 bk-surface p-5 space-y-4"
                   >
                     <div className="flex flex-col gap-4 sm:flex-row">
-                      <img
-                        src={item.imageUrls[0]}
-                        alt={item.title}
-                        referrerPolicy="no-referrer"
-                        className="h-28 w-full sm:w-40 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-                      />
+                      <div className="h-28 w-full sm:w-40 overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700 shrink-0">
+                        <ListingVisual
+                          imageUrls={item.imageUrls}
+                          title={item.title}
+                          category={item.category}
+                          className="h-full w-full object-cover"
+                        />
+                      </div>
                       <div className="min-w-0 flex-1 space-y-1.5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-xs font-semibold uppercase tracking-wide bk-primary-text">
@@ -1420,9 +1631,19 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
                         <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-2">
                           {item.description}
                         </p>
-                        <p className="inline-flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-                          <MapPin className="h-3.5 w-3.5 bk-accent-text" />
-                          {item.city}, {item.state} ({item.countryCode}) · Seller: {item.sellerName}
+                        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+                          <span className="inline-flex items-center gap-1">
+                            <MapPin className="h-3.5 w-3.5 bk-accent-text" />
+                            {item.city}, {item.state} ({item.countryCode}) · Seller: {item.sellerName}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void copyText(item.id, 'Listing ID')}
+                            className="inline-flex items-center gap-1 font-mono-tabular text-[11px] hover:underline cursor-pointer"
+                          >
+                            <Copy className="h-3 w-3" />
+                            ID: {item.id.slice(0, 10)}...
+                          </button>
                         </p>
                         {item.aiQualitySummary && (
                           <p className="text-xs text-emerald-700 dark:text-emerald-300">
@@ -1555,9 +1776,19 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
                       className="rounded-2xl border border-slate-200 dark:border-slate-800 bk-surface p-5 flex flex-wrap items-center justify-between gap-4"
                     >
                       <div className="space-y-1 min-w-0">
-                        <p className="text-sm font-bold text-slate-900 dark:text-white">
-                          {req.userName} ({req.countryCode})
-                        </p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="text-sm font-bold text-slate-900 dark:text-white">
+                            {req.userName} ({req.countryCode})
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => void copyText(req.userId, 'Member UID')}
+                            className="inline-flex items-center gap-1 font-mono-tabular text-[11px] text-slate-500 hover:underline cursor-pointer"
+                          >
+                            <Copy className="h-3 w-3" />
+                            UID: {req.userId.slice(0, 12)}...
+                          </button>
+                        </div>
                         <p className="text-xs text-slate-500 dark:text-slate-400">
                           {req.requestKind === 'subscription_upgrade'
                             ? `Plan Upgrade Request: ${req.requestedPlanId}`
@@ -1612,7 +1843,7 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
                       type="search"
                       value={memberDirSearch}
                       onChange={(e) => setMemberDirSearch(e.target.value)}
-                      placeholder="Search member name or city..."
+                      placeholder="Search name, @handle, UID, city..."
                       className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bk-inset pl-8 pr-3 py-1.5 text-xs"
                     />
                   </div>
@@ -1634,8 +1865,19 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
                             compact
                           />
                         </p>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {u.city}, {u.countryCode} · Tier: {u.subscriptionTier || 'free'}
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-1.5">
+                          <span>
+                            {u.username ? `@${u.username} · ` : ''}
+                            {u.city}, {u.countryCode} · Tier: {u.subscriptionTier || 'free'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void copyText(u.uid, 'User UID')}
+                            className="inline-flex items-center gap-0.5 font-mono-tabular hover:underline cursor-pointer"
+                          >
+                            · {u.uid.slice(0, 8)}...
+                            <Copy className="h-2.5 w-2.5" />
+                          </button>
                         </p>
                       </div>
                       {onViewProfile && (
@@ -1878,10 +2120,21 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
                     type="search"
                     value={catalogSearch}
                     onChange={(e) => setCatalogSearch(e.target.value)}
-                    placeholder="Search title, seller, city..."
+                    placeholder="Search title, seller, city, or listing ID..."
                     className="w-full bg-transparent px-2 py-1.5 text-xs focus:outline-none"
                   />
                 </div>
+                <select
+                  value={catalogVertical}
+                  onChange={(e) => setCatalogVertical(e.target.value as MarketplaceVertical | 'all')}
+                  aria-label="Filter catalog by vertical"
+                  className="rounded-xl border border-slate-300 dark:border-slate-700 bk-inset px-3 py-2 text-xs font-semibold cursor-pointer min-h-[40px]"
+                >
+                  <option value="all">All Verticals</option>
+                  <option value="products">Products</option>
+                  <option value="real_estate">Real Estate</option>
+                  <option value="auto">Auto</option>
+                </select>
                 <select
                   value={catalogStatus}
                   onChange={(e) => setCatalogStatus(e.target.value as ListingStatus | 'all')}
@@ -1920,20 +2173,32 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
                     className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 dark:border-slate-800 bk-surface p-4"
                   >
                     <div className="flex items-center gap-3 min-w-0 flex-1">
-                      <img
-                        src={item.imageUrls[0]}
-                        alt={item.title}
-                        referrerPolicy="no-referrer"
-                        className="h-12 w-12 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-                      />
+                      <div className="h-12 w-12 overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700 shrink-0">
+                        <ListingVisual
+                          imageUrls={item.imageUrls}
+                          title={item.title}
+                          category={item.category}
+                          className="h-full w-full object-cover"
+                        />
+                      </div>
                       <div className="min-w-0">
                         <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
                           {item.title}
                         </p>
-                        <p className="font-mono-tabular text-xs text-slate-500 dark:text-slate-400">
-                          {formatCurrency(item.price, item.currency, currency)} · {item.city} ({item.countryCode}) ·{' '}
-                          <span className="uppercase">{item.status}</span>
-                          {boosted ? ` · ${item.boostTier?.replace(/_/g, ' ')}` : ''}
+                        <p className="font-mono-tabular text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-1.5">
+                          <span>
+                            {formatCurrency(item.price, item.currency, currency)} · {item.city} ({item.countryCode}) ·{' '}
+                            <span className="uppercase">{item.status}</span>
+                            {boosted ? ` · ${item.boostTier?.replace(/_/g, ' ')}` : ''}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void copyText(item.id, 'Listing ID')}
+                            className="inline-flex items-center gap-0.5 hover:underline cursor-pointer"
+                          >
+                            · {item.id.slice(0, 8)}...
+                            <Copy className="h-2.5 w-2.5" />
+                          </button>
                         </p>
                       </div>
                     </div>
@@ -1983,15 +2248,34 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
                           Publish
                         </button>
                       )}
-                      <button
-                        type="button"
-                        disabled={busyId === `del_${item.id}`}
-                        onClick={() => void handleDeleteListing(item.id)}
-                        aria-label={`Delete ${item.title}`}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-red-200 dark:border-red-900 text-red-600 cursor-pointer"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      {confirmDeleteListingId === item.id ? (
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={busyId === `del_${item.id}`}
+                            onClick={() => void handleDeleteListing(item.id)}
+                            className="rounded-lg bg-red-600 px-2.5 py-1.5 text-xs font-semibold text-white cursor-pointer"
+                          >
+                            {busyId === `del_${item.id}` ? 'Deleting...' : 'Confirm'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteListingId(null)}
+                            className="rounded-lg border border-slate-300 dark:border-slate-700 px-2 py-1.5 text-xs cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteListingId(item.id)}
+                          aria-label={`Delete ${item.title}`}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-red-200 dark:border-red-900 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                     </div>
                   </div>
                   );
@@ -2003,7 +2287,10 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
           {/* TAB: FEED IMPORTER & CLAIMS */}
           {activeTab === 'feeds' && hasTeamPermission('feed_import') && (
             <section>
-              <AdminFeedSyndicationTab onViewProfile={onViewProfile} />
+              <AdminFeedSyndicationTab
+                onViewProfile={onViewProfile}
+                restrictCountries={!isSuperAdmin && assignedCountries.length > 0 ? assignedCountries : undefined}
+              />
             </section>
           )}
 
@@ -2025,11 +2312,21 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
                   >
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
-                        <p className="font-mono-tabular text-xs font-semibold bk-accent-text">
-                          Code: {ord.verificationCode} · Status: {ord.escrowStatus.replace('_', ' ')}
-                          {ord.disputeStatus && ord.disputeStatus !== 'none'
-                            ? ` · Dispute: ${ord.disputeStatus}`
-                            : ''}
+                        <p className="font-mono-tabular text-xs font-semibold bk-accent-text flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void copyText(ord.verificationCode, 'Order Verification Code')}
+                            className="inline-flex items-center gap-1 hover:underline cursor-pointer"
+                          >
+                            Code: {ord.verificationCode}
+                            <Copy className="h-3 w-3" />
+                          </button>
+                          <span>
+                            · Status: {ord.escrowStatus.replace('_', ' ')}
+                            {ord.disputeStatus && ord.disputeStatus !== 'none'
+                              ? ` · Dispute: ${ord.disputeStatus}`
+                              : ''}
+                          </span>
                         </p>
                         <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
                           {ord.listingTitle}
@@ -2081,29 +2378,83 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
             </section>
           )}
 
+          {/* TAB: SCOPED PAGES, ONLINE/OFFLINE & FEATURE SWITCHES */}
+          {activeTab === 'controls' && hasTeamPermission('feature_controls') && (
+            <AdminCountryControlsTab workspaceMode="team" />
+          )}
+
           {/* TAB 8: MEMBER NOTICES */}
           {activeTab === 'notices' && hasTeamPermission('broadcast') && (
             <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bk-surface p-6 space-y-4">
-              <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
-                Send Market Notice ({scopedUsers.length} members in scope)
-              </h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+                  Send Market Notice ({scopedUsers.length} members in scope)
+                </h2>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[
+                    {
+                      label: 'Verification Reminder',
+                      type: 'verification_update' as NotificationType,
+                      title: 'Complete Profile Verification',
+                      body: 'Verify your identity in Profile > KYC, Ticks & Plans to unlock priority trust badges and higher limits.',
+                    },
+                    {
+                      label: 'Escrow Safety Tip',
+                      type: 'order_update' as NotificationType,
+                      title: 'Protected Escrow Trading Tip',
+                      body: 'Always complete orders inside Bikay Escrow so funds stay protected until verified handoff.',
+                    },
+                  ].map((tpl) => (
+                    <button
+                      key={tpl.label}
+                      type="button"
+                      onClick={() => {
+                        setNoticeType(tpl.type);
+                        setNoticeTitle(tpl.title);
+                        setNoticeBody(tpl.body);
+                      }}
+                      className="rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1 text-[11px] font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      {tpl.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
               <form onSubmit={(e) => void handleSendTeamNotice(e)} className="space-y-3">
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                      Audience
-                    </label>
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                        Audience
+                      </label>
+                      <input
+                        type="search"
+                        value={noticeMemberFilter}
+                        onChange={(e) => setNoticeMemberFilter(e.target.value)}
+                        placeholder="Filter member..."
+                        className="w-36 rounded-lg border border-slate-300 dark:border-slate-700 bk-inset px-2 py-0.5 text-[11px]"
+                      />
+                    </div>
                     <select
                       value={noticeTarget}
                       onChange={(e) => setNoticeTarget(e.target.value)}
-                      className="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bk-inset px-3 py-2 text-xs"
+                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bk-inset px-3 py-2 text-xs"
                     >
                       <option value="ALL_SCOPED">All Members in Scope ({scopedUsers.length})</option>
-                      {scopedUsers.map((u) => (
-                        <option key={u.uid} value={u.uid}>
-                          {u.displayName} ({u.countryCode})
-                        </option>
-                      ))}
+                      {scopedUsers
+                        .filter((u) => {
+                          const q = noticeMemberFilter.trim().toLowerCase();
+                          if (!q) return true;
+                          return `${u.displayName} ${u.username || ''} ${u.uid}`
+                            .toLowerCase()
+                            .includes(q);
+                        })
+                        .slice(0, 60)
+                        .map((u) => (
+                          <option key={u.uid} value={u.uid}>
+                            {u.displayName} ({u.countryCode}) — {u.uid.slice(0, 8)}
+                          </option>
+                        ))}
                     </select>
                   </div>
                   <div>
@@ -2113,7 +2464,7 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
                     <select
                       value={noticeType}
                       onChange={(e) => setNoticeType(e.target.value as NotificationType)}
-                      className="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bk-inset px-3 py-2 text-xs"
+                      className="mt-2 w-full rounded-xl border border-slate-300 dark:border-slate-700 bk-inset px-3 py-2 text-xs"
                     >
                       <option value="listing_approved">Marketplace Announcement</option>
                       <option value="verification_update">Verification &amp; Policy Notice</option>
@@ -2124,19 +2475,26 @@ export const AdminTeamDashboard: React.FC<AdminTeamDashboardProps> = ({
                 <input
                   type="text"
                   required
+                  maxLength={100}
                   value={noticeTitle}
                   onChange={(e) => setNoticeTitle(e.target.value)}
                   placeholder="Announcement title"
                   className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bk-inset px-3.5 py-2.5 text-sm"
                 />
-                <textarea
-                  required
-                  rows={3}
-                  value={noticeBody}
-                  onChange={(e) => setNoticeBody(e.target.value)}
-                  placeholder="Write clear message for members..."
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bk-inset px-3.5 py-2.5 text-sm"
-                />
+                <div>
+                  <textarea
+                    required
+                    rows={3}
+                    maxLength={240}
+                    value={noticeBody}
+                    onChange={(e) => setNoticeBody(e.target.value)}
+                    placeholder="Write clear message for members..."
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bk-inset px-3.5 py-2.5 text-sm"
+                  />
+                  <p className="mt-1 text-right font-mono-tabular text-[11px] text-slate-400">
+                    {noticeBody.length}/240 characters
+                  </p>
+                </div>
                 <button
                   type="submit"
                   disabled={sendingNotice}

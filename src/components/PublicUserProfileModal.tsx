@@ -1,7 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Award,
+  Bell,
+  BellRing,
   Bookmark,
   Building2,
   Calendar,
@@ -17,6 +19,7 @@ import {
   Lock,
   MapPin,
   Megaphone,
+  MessageCircle,
   Package,
   Phone,
   QrCode,
@@ -26,16 +29,20 @@ import {
   ShieldCheck,
   ShoppingBag,
   ShoppingCart,
+  Sparkles,
   Star,
   Store,
+  ThumbsUp,
   Trash2,
   Truck,
   UserCheck,
   UserPlus,
   Video,
+  X,
 } from 'lucide-react';
+import { toSafeExternalUrl } from '../lib/urlSafety';
 import { formatCurrency } from '../data/localization';
-import { getWorldCountry } from '../data/worldLocations';
+import { countryHasIslands, getWorldCountry } from '../data/worldLocations';
 import { useBikay } from '../context/BikayContext';
 import type {
   Listing,
@@ -54,6 +61,10 @@ import {
 import { SOCIAL_PLATFORMS, SocialMediaLinksBar } from './SocialMediaIcons';
 import { StoreQrModal } from './StoreQrModal';
 import { VerificationTicksBadge } from './VerificationTicksBadge';
+import {
+  isUserPaidForProfileVisitAlerts,
+  shouldSendProfileVisitAlert,
+} from '../modules/notifications/notificationEngine';
 
 export type ProfilePageSection =
   | 'posted_ads'
@@ -82,6 +93,8 @@ interface PublicUserProfileModalProps {
     username?: string;
   }) => void;
   onEditOwnProfile?: () => void;
+  onOpenShop?: (target: { shopId?: string; shopUsername?: string; ownerId?: string }) => void;
+  onOpenChat?: (conversationId: string) => void;
 }
 
 function formatRegistrationDate(createdAt: unknown): string {
@@ -115,6 +128,31 @@ function countWords(text?: string): number {
   return trimmed.split(/\s+/).length;
 }
 
+async function copyTextWithFallback(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall through to execCommand fallback for embedded iframes / older mobile browsers
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Full-Page User Profile & Storefront View:
  * Opens as a full page whenever a user profile is clicked anywhere in Bikay.
@@ -134,22 +172,33 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
   onSelectListing,
   onViewProfile,
   onEditOwnProfile,
+  onOpenShop,
+  onOpenChat,
 }) => {
   const {
     user,
+    userPublic,
     listings,
     myListings,
+    shops,
     reviews,
     currency,
     savedListingIds,
     toggleSaveListing,
     favoriteListingIds,
     toggleFavoriteListing,
+    getListingEngagementSummary,
+    toggleListingEngagement,
+    getTargetSocialStats,
+    toggleFollowTarget,
+    toggleSubscribeTarget,
+    startDirectMessage,
     myWallShares,
     reshareToWall,
     removeWallReshare,
     subscribeUserWallShares,
     reportedListingIds,
+    blockedSellerIds,
     followedSellerIds,
     toggleFollowSeller,
     getPublicProfile,
@@ -166,6 +215,7 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
     openAuthModal,
     profileClaims,
     submitProfileClaim,
+    createNotification,
     showToast,
   } = useBikay();
 
@@ -174,6 +224,7 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
   const realEstateEnabled = isFeatureEnabled('real_estate_hub');
   const autoEnabled = isFeatureEnabled('auto_vehicles_hub');
   const storeCodFeatureEnabled = isFeatureEnabled('storefront_cod');
+  const socialFollowEnabled = isFeatureEnabled('social_follow_subscribe');
 
   const [profile, setProfile] = useState<UserPublic | null>(null);
   const [wallShares, setWallShares] = useState<WallShare[]>([]);
@@ -210,6 +261,8 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
   useEffect(() => {
     let active = true;
     setLoading(true);
+    setActiveSection('posted_ads');
+    setVerticalFilter('all');
     setShowFullAbout(false);
     setShowDataSaverVideo(false);
     setSectionSearch('');
@@ -243,6 +296,37 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
       unsubWall();
     };
   }, [userId, fallback, getPublicProfile, subscribeToUserPresence, subscribeUserWallShares]);
+
+  const visitNotifiedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!user || !user.emailVerified || !profile || isOwnProfile) return;
+    if (blockedSellerIds.includes(userId)) return;
+    const visitKey = `${user.uid}:${userId}`;
+    if (visitNotifiedRef.current === visitKey) return;
+    if (!isUserPaidForProfileVisitAlerts(profile, subscriptionPlans)) return;
+    if (!shouldSendProfileVisitAlert(user.uid, userId)) {
+      visitNotifiedRef.current = visitKey;
+      return;
+    }
+    visitNotifiedRef.current = visitKey;
+    const viewerName = (userPublic?.displayName || user.displayName || 'A Bikay member').slice(0, 60);
+    void createNotification({
+      userId,
+      type: 'social_update',
+      title: 'New Profile Visit',
+      body: `${viewerName} viewed your profile`,
+      linkTarget: `profile_visit:${user.uid}`.slice(0, 120),
+    });
+  }, [
+    user,
+    userPublic?.displayName,
+    userId,
+    profile,
+    isOwnProfile,
+    blockedSellerIds,
+    subscriptionPlans,
+    createNotification,
+  ]);
 
   const effectiveWallShares = useMemo(
     () => (isOwnProfile && myWallShares.length >= wallShares.length ? myWallShares : wallShares),
@@ -384,10 +468,11 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
     if (locationLevel === 'city_only') {
       return [profile?.city, profile?.state, countryInfo.name].filter(Boolean).join(', ');
     }
-    return [profile?.island, profile?.village, profile?.city, profile?.state, countryInfo.name]
+    const showIsland = countryHasIslands(countryInfo.code) ? profile?.island : undefined;
+    return [showIsland, profile?.village, profile?.city, profile?.state, countryInfo.name]
       .filter(Boolean)
       .join(', ');
-  }, [locationLevel, profile?.island, profile?.village, profile?.city, profile?.state, countryInfo.name]);
+  }, [locationLevel, profile?.island, profile?.village, profile?.city, profile?.state, countryInfo.code, countryInfo.name]);
 
   const hasVisibleSocialLinks = useMemo(() => {
     if (profile?.privacySettings?.showSocialLinks === false) return false;
@@ -428,12 +513,8 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
         // fallback to clipboard
       }
     }
-    try {
-      await navigator.clipboard.writeText(storefrontShareUrl);
-      showToast('Shareable store & profile link copied to clipboard');
-    } catch {
-      showToast('Share link ready');
-    }
+    const copied = await copyTextWithFallback(storefrontShareUrl);
+    showToast(copied ? 'Shareable store & profile link copied' : 'Could not copy link — tap Share again');
   };
 
   const handleOpenListingFromWall = (share: WallShare) => {
@@ -632,26 +713,57 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 dark:border-slate-800 pt-2.5">
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => void toggleFavoriteListing(ad.id)}
-              title={isFav ? 'Remove from Favorites' : 'Add to Favorites'}
-              className={`bk-control inline-flex items-center gap-1 border px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer min-h-[34px] ${
-                isFav
-                  ? 'border-rose-300 bg-rose-50 text-rose-600 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-300'
-                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Heart className={`h-3.5 w-3.5 ${isFav ? 'fill-current' : ''}`} />
-              <span>{isFav ? 'Favorited' : 'Favorite'}</span>
-            </button>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(() => {
+              const eng = getListingEngagementSummary(ad.id);
+              return (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void toggleFavoriteListing(ad.id);
+                      if (!isFav && !eng.likedByMe) {
+                        void toggleListingEngagement(ad, 'liked');
+                      }
+                    }}
+                    title={isFav ? 'Remove from Favorites' : 'Save to Favorites'}
+                    aria-pressed={isFav}
+                    className={`bk-control inline-flex items-center gap-1 border px-2 py-1.5 text-[11px] font-semibold cursor-pointer min-h-[34px] ${
+                      isFav
+                        ? 'border-rose-300 bg-rose-50 text-rose-600 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-300'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <Heart className={`h-3.5 w-3.5 ${isFav ? 'fill-current' : ''}`} />
+                    <span className="font-mono-tabular">
+                      {eng.likesCount > 0 ? eng.likesCount : isFav ? 'Saved' : 'Like'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void toggleListingEngagement(ad, 'recommended')}
+                    title="Recommend this item"
+                    aria-pressed={eng.recommendedByMe}
+                    className={`bk-control inline-flex items-center gap-1 border px-2 py-1.5 text-[11px] font-semibold cursor-pointer min-h-[34px] ${
+                      eng.recommendedByMe
+                        ? 'border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <ThumbsUp className="h-3 w-3" />
+                    <span className="font-mono-tabular">
+                      {eng.recommendedCount > 0 ? eng.recommendedCount : 'Rec'}
+                    </span>
+                  </button>
+                </>
+              );
+            })()}
 
             <button
               type="button"
               onClick={() => void toggleSaveListing(ad.id)}
               title={isSaved ? 'Remove from Saved Ads' : 'Save Ad'}
-              className={`bk-control inline-flex items-center gap-1 border px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer min-h-[34px] ${
+              className={`bk-control inline-flex items-center gap-1 border px-2 py-1.5 text-[11px] font-semibold cursor-pointer min-h-[34px] ${
                 isSaved
                   ? 'bk-active-primary'
                   : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -668,7 +780,7 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
                 setReshareModalListing(ad);
               }}
               title="Share onto your Profile Wall"
-              className={`bk-control inline-flex items-center gap-1 border px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer min-h-[34px] ${
+              className={`bk-control inline-flex items-center gap-1 border px-2 py-1.5 text-[11px] font-semibold cursor-pointer min-h-[34px] ${
                 isReshared
                   ? 'border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300'
                   : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -709,10 +821,11 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="bk-control inline-flex items-center gap-1.5 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0 min-h-[40px]"
+              aria-label="Back"
+              title="Back"
+              className="bk-control inline-flex h-10 w-10 sm:w-auto items-center justify-center sm:px-3 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
             >
-              <ArrowLeft className="h-4 w-4" />
-              <span>Back</span>
+              <ArrowLeft className="h-4 w-4 rtl:rotate-180" />
             </button>
             <div className="min-w-0">
               <p className="truncate font-display text-sm sm:text-base font-bold text-slate-900 dark:text-white">
@@ -733,34 +846,38 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {isOwnProfile && onEditOwnProfile && (
               <button
                 type="button"
                 onClick={onEditOwnProfile}
-                className="bk-btn-primary inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold cursor-pointer min-h-[40px]"
+                aria-label="Edit Profile"
+                title="Edit Profile"
+                className="bk-btn-primary inline-flex h-10 w-10 items-center justify-center cursor-pointer"
               >
-                <Edit3 className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Edit Profile</span>
+                <Edit3 className="h-4 w-4" />
               </button>
             )}
             {cartCount > 0 && (
               <button
                 type="button"
                 onClick={() => setShowCartDrawer(true)}
-                className="bk-btn-accent inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold cursor-pointer min-h-[40px]"
+                aria-label={`Cart (${cartCount})`}
+                title={`Cart (${cartCount})`}
+                className="bk-btn-accent inline-flex h-10 items-center gap-1.5 px-2.5 text-xs font-semibold cursor-pointer"
               >
-                <ShoppingBag className="h-3.5 w-3.5" />
-                <span>Cart ({cartCount})</span>
+                <ShoppingBag className="h-4 w-4" />
+                <span className="font-mono-tabular">{cartCount}</span>
               </button>
             )}
             <button
               type="button"
               onClick={() => setShowQrModal(true)}
-              className="bk-control inline-flex items-center gap-1.5 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-h-[40px]"
+              aria-label="QR Code"
+              title="QR Code"
+              className="bk-control inline-flex h-10 w-10 items-center justify-center border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
             >
-              <QrCode className="h-3.5 w-3.5 bk-accent-text" />
-              <span className="hidden md:inline">QR Poster</span>
+              <QrCode className="h-4 w-4 bk-accent-text" />
             </button>
             <a
               href={`https://wa.me/?text=${encodeURIComponent(
@@ -768,18 +885,20 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
               )}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="bk-control hidden sm:inline-flex items-center gap-1.5 border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 px-3 py-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 min-h-[40px]"
+              aria-label="Share on WhatsApp"
+              title="Share on WhatsApp"
+              className="bk-control inline-flex h-10 w-10 items-center justify-center border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/40"
             >
-              <ExternalLink className="h-3.5 w-3.5" />
-              <span>WhatsApp</span>
+              <ExternalLink className="h-4 w-4 shrink-0" />
             </a>
             <button
               type="button"
               onClick={() => void handleShareProfile()}
-              className="bk-control inline-flex items-center gap-1.5 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-h-[40px]"
+              aria-label="Share Profile"
+              title="Share Profile"
+              className="bk-control inline-flex h-10 w-10 items-center justify-center border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
             >
-              <Share2 className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Share</span>
+              <Share2 className="h-4 w-4" />
             </button>
           </div>
         </div>
@@ -843,9 +962,13 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
                         {profile?.username && (
                           <button
                             type="button"
-                            onClick={() => {
-                              void navigator.clipboard?.writeText(storefrontShareUrl);
-                              showToast(`Copied profile link (@${profile.username})`);
+                            onClick={async () => {
+                              const ok = await copyTextWithFallback(storefrontShareUrl);
+                              showToast(
+                                ok
+                                  ? `Copied profile link (@${profile.username})`
+                                  : `Handle: @${profile.username}`
+                              );
                             }}
                             className="font-mono-tabular text-xs sm:text-sm font-semibold bk-primary-text hover:underline cursor-pointer"
                             title="Copy direct profile link"
@@ -906,9 +1029,9 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
                         <span aria-hidden="true">·</span>
                         <button
                           type="button"
-                          onClick={() => {
-                            void navigator.clipboard?.writeText(userId);
-                            showToast('Member ID copied');
+                          onClick={async () => {
+                            const ok = await copyTextWithFallback(userId);
+                            showToast(ok ? 'Member ID copied' : `ID: ${userId.slice(0, 12)}`);
                           }}
                           className="inline-flex items-center gap-1 underline hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
                         >
@@ -919,50 +1042,158 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
                     </div>
                   </div>
 
-                  {!isOwnProfile && (
-                    <div className="flex flex-wrap items-center gap-2 pt-2">
-                      <button
-                        type="button"
-                        onClick={() => toggleFollowSeller(userId, displayName)}
-                        className={`bk-control inline-flex items-center gap-1.5 border px-4 py-2.5 text-xs sm:text-sm font-semibold cursor-pointer transition-colors min-h-[44px] ${
-                          isFollowed
-                            ? 'bk-btn-primary border-transparent'
-                            : 'border-slate-300 dark:border-slate-700 bk-surface text-slate-800 dark:text-slate-100 bk-hover-primary'
-                        }`}
-                      >
-                        {isFollowed ? (
+                  {!isOwnProfile && (() => {
+                    const userStats = getTargetSocialStats('user', userId);
+                    const following = isFollowed || userStats.isFollowing;
+                    return (
+                      <div className="flex flex-wrap items-center gap-2 pt-2">
+                        {socialFollowEnabled && (
                           <>
-                            <UserCheck className="h-4 w-4" />
-                            <span>Following</span>
-                          </>
-                        ) : (
-                          <>
-                            <UserPlus className="h-4 w-4" />
-                            <span>Follow Member</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                toggleFollowSeller(userId, displayName);
+                                void toggleFollowTarget('user', userId, {
+                                  targetName: displayName,
+                                  targetUsername: profile?.username,
+                                  targetOwnerId: userId,
+                                });
+                              }}
+                              className={`bk-control inline-flex items-center gap-1.5 border px-4 py-2.5 text-xs sm:text-sm font-semibold cursor-pointer transition-colors min-h-[44px] ${
+                                following
+                                  ? 'bk-btn-primary border-transparent'
+                                  : 'border-slate-300 dark:border-slate-700 bk-surface text-slate-800 dark:text-slate-100 bk-hover-primary'
+                              }`}
+                            >
+                              {following ? (
+                                <>
+                                  <UserCheck className="h-4 w-4" />
+                                  <span>Following ({userStats.followersCount})</span>
+                                </>
+                              ) : (
+                                <>
+                                  <UserPlus className="h-4 w-4" />
+                                  <span>Follow ({userStats.followersCount})</span>
+                                </>
+                              )}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void toggleSubscribeTarget('user', userId, {
+                                  targetName: displayName,
+                                  targetUsername: profile?.username,
+                                  targetOwnerId: userId,
+                                })
+                              }
+                              className={`bk-control inline-flex items-center gap-1.5 border px-3.5 py-2.5 text-xs sm:text-sm font-semibold cursor-pointer transition-colors min-h-[44px] ${
+                                userStats.isSubscribed
+                                  ? 'bk-active-primary'
+                                  : 'border-slate-300 dark:border-slate-700 bk-surface text-slate-800 dark:text-slate-100 bk-hover-primary'
+                              }`}
+                            >
+                              {userStats.isSubscribed ? (
+                                <BellRing className="h-4 w-4" />
+                              ) : (
+                                <Bell className="h-4 w-4" />
+                              )}
+                              <span>
+                                {userStats.isSubscribed
+                                  ? `Subscribed (${userStats.subscribersCount})`
+                                  : 'Subscribe Updates'}
+                              </span>
+                            </button>
                           </>
                         )}
-                      </button>
-                      {abuseReportingEnabled && (
+
                         <button
                           type="button"
-                          onClick={() =>
-                            openReportModal({
-                              targetType: profile?.hasStore ? 'service' : 'profile',
-                              targetId: userId,
-                              targetTitle: profile?.storeName || displayName,
-                              targetOwnerId: userId,
-                              subtitle: countryInfo.name,
-                            })
-                          }
-                          className="bk-control inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 bk-surface px-3.5 py-2.5 text-xs sm:text-sm font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer whitespace-nowrap shrink-0 min-h-[44px]"
+                          onClick={async () => {
+                            const convId = await startDirectMessage({
+                              targetUserId: userId,
+                              targetName: displayName,
+                            });
+                            if (convId) onOpenChat?.(convId);
+                          }}
+                          className="bk-btn-accent inline-flex items-center gap-1.5 px-4 py-2.5 text-xs sm:text-sm font-semibold cursor-pointer min-h-[44px]"
                         >
-                          <Flag className="h-3.5 w-3.5" />
-                          <span>{profile?.hasStore ? 'Report Store' : 'Report'}</span>
+                          <MessageCircle className="h-4 w-4" />
+                          <span>Message</span>
                         </button>
-                      )}
-                    </div>
-                  )}
+
+                        {abuseReportingEnabled && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openReportModal({
+                                targetType: profile?.hasStore ? 'service' : 'profile',
+                                targetId: userId,
+                                targetTitle: profile?.storeName || displayName,
+                                targetOwnerId: userId,
+                                subtitle: countryInfo.name,
+                              })
+                            }
+                            className="bk-control inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 bk-surface px-3.5 py-2.5 text-xs sm:text-sm font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer whitespace-nowrap shrink-0 min-h-[44px]"
+                          >
+                            <Flag className="h-3.5 w-3.5" />
+                            <span>Report</span>
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
+
+                {/* Member's Separate Registered Shops (@shopusername) */}
+                {(() => {
+                  const memberShops = shops.filter((s) => s.ownerId === userId && s.active);
+                  if (memberShops.length === 0) return null;
+                  return (
+                    <div className="bk-inset rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-2.5">
+                      <p className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                        <Store className="h-3.5 w-3.5 bk-accent-text" />
+                        <span>Shops Owned by {displayName} ({memberShops.length})</span>
+                      </p>
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                        {memberShops.map((shop) => {
+                          const sStats = getTargetSocialStats('shop', shop.id);
+                          const pCount = allMemberListings.filter(
+                            (l) => l.status === 'active' && l.shopId === shop.id
+                          ).length;
+                          return (
+                            <div
+                              key={shop.id}
+                              className="bk-surface flex items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-700 p-3"
+                            >
+                              <div className="min-w-0">
+                                <p className="truncate text-xs font-bold text-slate-900 dark:text-white">
+                                  {shop.shopName}
+                                </p>
+                                <p className="truncate text-[11px] font-semibold bk-primary-text">
+                                  @{shop.shopUsername} · {pCount} products · {sStats.followersCount} followers
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onOpenShop?.({
+                                    shopId: shop.id,
+                                    shopUsername: shop.shopUsername,
+                                    ownerId: shop.ownerId,
+                                  })
+                                }
+                                className="bk-btn-primary px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer shrink-0 whitespace-nowrap"
+                              >
+                                Explore Shop →
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {/* Unclaimed Directory Profile Claim Banner & Form */}
                 {profile?.isUnclaimedProfile && profile.claimStatus !== 'claimed' && (
@@ -984,9 +1215,9 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
                             Business reference: {profile.claimContactHint}
                           </p>
                         )}
-                        {profile.claimSourceUrl && /^https?:\/\//i.test(profile.claimSourceUrl) && (
+                        {toSafeExternalUrl(profile.claimSourceUrl) && (
                           <a
-                            href={profile.claimSourceUrl}
+                            href={toSafeExternalUrl(profile.claimSourceUrl)!}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="inline-flex items-center gap-1 text-[11px] font-semibold bk-primary-text hover:underline"
@@ -1181,7 +1412,7 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
                 {hasVisibleSocialLinks && (
                   <div className="rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-4 space-y-2">
                     <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                      Verified Social Media Profiles
+                      Connected Social Media Profiles
                     </p>
                     <SocialMediaLinksBar socialLinks={profile?.socialLinks} showLabels />
                   </div>
@@ -1304,8 +1535,18 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
                             ? 'shop products'
                             : 'wall reshares'
                         }...`}
-                        className="bk-control w-full border border-slate-300 dark:border-slate-700 bk-inset pl-9 pr-3 py-2 text-xs sm:text-sm min-h-[42px]"
+                        className="bk-control w-full border border-slate-300 dark:border-slate-700 bk-inset pl-9 pr-9 py-2 text-xs sm:text-sm min-h-[42px]"
                       />
+                      {sectionSearch && (
+                        <button
+                          type="button"
+                          onClick={() => setSectionSearch('')}
+                          aria-label="Clear section search"
+                          className="absolute right-2.5 top-2.5 p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      )}
                     </div>
                     {(activeSection === 'posted_ads' || activeSection === 'shop_products') && (
                       <select
@@ -1373,6 +1614,18 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
                     <p className="text-xs text-slate-500 dark:text-slate-400">
                       {displayName} has no active classified ads matching this filter. Check their Shop Products or Wall Reshares tabs!
                     </p>
+                    {(sectionSearch.trim() || verticalFilter !== 'all') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSectionSearch('');
+                          setVerticalFilter('all');
+                        }}
+                        className="bk-btn-primary mt-1 px-4 py-2 text-xs font-semibold cursor-pointer"
+                      >
+                        Clear Filters
+                      </button>
+                    )}
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">

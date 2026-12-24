@@ -20,6 +20,7 @@ import {
   UserPlus,
   XCircle,
 } from 'lucide-react';
+import { toSafeExternalUrl } from '../lib/urlSafety';
 import { useBikay } from '../context/BikayContext';
 import { CURRENCIES, formatCurrency } from '../data/localization';
 import { ALL_WORLD_COUNTRIES, getWorldCountry } from '../data/worldLocations';
@@ -44,6 +45,7 @@ interface AdminFeedSyndicationTabProps {
     verified?: boolean;
     countryCode?: string;
   }) => void;
+  restrictCountries?: string[];
 }
 
 type FeedSubTab = 'importer' | 'saved_feeds' | 'directory_claims';
@@ -164,6 +166,7 @@ function parseCsvRows(rawCsv: string): string[][] {
 
 export const AdminFeedSyndicationTab: React.FC<AdminFeedSyndicationTabProps> = ({
   onViewProfile,
+  restrictCountries,
 }) => {
   const {
     homeCountry,
@@ -181,6 +184,26 @@ export const AdminFeedSyndicationTab: React.FC<AdminFeedSyndicationTabProps> = (
     showToast,
   } = useBikay();
 
+  const normalizedScope = useMemo(
+    () =>
+      Array.isArray(restrictCountries)
+        ? restrictCountries.map((c) => c.toUpperCase()).filter((c) => c && c !== 'ALL')
+        : [],
+    [restrictCountries]
+  );
+
+  const inCountryScope = (cc?: string) => {
+    if (normalizedScope.length === 0) return true;
+    return normalizedScope.includes((cc || '').toUpperCase());
+  };
+
+  const defaultScopedCountry = useMemo(() => {
+    if (normalizedScope.length > 0 && !normalizedScope.includes(homeCountry.code.toUpperCase())) {
+      return getWorldCountry(normalizedScope[0]);
+    }
+    return homeCountry;
+  }, [normalizedScope, homeCountry]);
+
   const [subTab, setSubTab] = useState<FeedSubTab>('importer');
 
   // Importer configuration state
@@ -189,12 +212,12 @@ export const AdminFeedSyndicationTab: React.FC<AdminFeedSyndicationTabProps> = (
   const [feedUrl, setFeedUrl] = useState('https://remotive.com/api/remote-jobs?limit=20');
   const [targetVertical, setTargetVertical] = useState<MarketplaceVertical>('products');
   const [defaultCategory, setDefaultCategory] = useState<ListingCategory>('Jobs & Freelance');
-  const [countryCode, setCountryCode] = useState<string>(homeCountry.code);
-  const [stateName, setStateName] = useState<string>(homeCountry.states[0]?.name || 'Default');
+  const [countryCode, setCountryCode] = useState<string>(defaultScopedCountry.code);
+  const [stateName, setStateName] = useState<string>(defaultScopedCountry.states[0]?.name || 'Default');
   const [cityName, setCityName] = useState<string>(
-    homeCountry.states[0]?.cities[0]?.name || 'Main'
+    defaultScopedCountry.states[0]?.cities[0]?.name || 'Main'
   );
-  const [defaultCurrency, setDefaultCurrency] = useState<CurrencyCode>(homeCountry.currency);
+  const [defaultCurrency, setDefaultCurrency] = useState<CurrencyCode>(defaultScopedCountry.currency);
   const [autoApprove, setAutoApprove] = useState<boolean>(true);
   const [syncIntervalHours, setSyncIntervalHours] = useState<number>(24);
   const [maxItems, setMaxItems] = useState<number>(20);
@@ -215,6 +238,7 @@ export const AdminFeedSyndicationTab: React.FC<AdminFeedSyndicationTabProps> = (
   const [importing, setImporting] = useState<boolean>(false);
   const [savingFeed, setSavingFeed] = useState<boolean>(false);
   const [syncingFeedId, setSyncingFeedId] = useState<string | null>(null);
+  const [confirmDeleteFeedId, setConfirmDeleteFeedId] = useState<string | null>(null);
   const [syncingAll, setSyncingAll] = useState<boolean>(false);
   const [previewItems, setPreviewItems] = useState<FeedPreviewItem[]>([]);
   const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({});
@@ -229,9 +253,9 @@ export const AdminFeedSyndicationTab: React.FC<AdminFeedSyndicationTabProps> = (
   const [dirDisplayName, setDirDisplayName] = useState('');
   const [dirStoreName, setDirStoreName] = useState('');
   const [dirTagline, setDirTagline] = useState('');
-  const [dirCountryCode, setDirCountryCode] = useState(homeCountry.code);
-  const [dirState, setDirState] = useState(homeCountry.states[0]?.name || '');
-  const [dirCity, setDirCity] = useState(homeCountry.states[0]?.cities[0]?.name || '');
+  const [dirCountryCode, setDirCountryCode] = useState(defaultScopedCountry.code);
+  const [dirState, setDirState] = useState(defaultScopedCountry.states[0]?.name || '');
+  const [dirCity, setDirCity] = useState(defaultScopedCountry.states[0]?.cities[0]?.name || '');
   const [dirSourceLabel, setDirSourceLabel] = useState('Partner Classifieds Directory');
   const [dirSourceUrl, setDirSourceUrl] = useState('');
   const [dirContactHint, setDirContactHint] = useState('');
@@ -249,9 +273,14 @@ export const AdminFeedSyndicationTab: React.FC<AdminFeedSyndicationTabProps> = (
     [dirCountryObj, dirState]
   );
 
+  const scopedFeedSources = useMemo(
+    () => feedSources.filter((f) => inCountryScope(f.countryCode)),
+    [feedSources, normalizedScope]
+  );
+
   const unclaimedProfiles = useMemo(
-    () => adminAllUsers.filter((u) => u.isUnclaimedProfile),
-    [adminAllUsers]
+    () => adminAllUsers.filter((u) => u.isUnclaimedProfile && inCountryScope(u.countryCode)),
+    [adminAllUsers, normalizedScope]
   );
 
   const openUnclaimedCount = useMemo(
@@ -259,31 +288,42 @@ export const AdminFeedSyndicationTab: React.FC<AdminFeedSyndicationTabProps> = (
     [unclaimedProfiles]
   );
 
+  const scopedClaims = useMemo(() => {
+    if (normalizedScope.length === 0) return profileClaims;
+    return profileClaims.filter((c) => {
+      const targetProf = adminAllUsers.find((u) => u.uid === c.targetProfileId);
+      return !targetProf || inCountryScope(targetProf.countryCode);
+    });
+  }, [profileClaims, adminAllUsers, normalizedScope]);
+
   const pendingClaims = useMemo(
-    () => profileClaims.filter((c) => c.status === 'pending'),
-    [profileClaims]
+    () => scopedClaims.filter((c) => c.status === 'pending'),
+    [scopedClaims]
   );
 
   const visibleClaims = useMemo(() => {
-    const list = claimFilter === 'pending' ? pendingClaims : profileClaims;
+    const list = claimFilter === 'pending' ? pendingClaims : scopedClaims;
     return [...list].sort((a, b) => {
       if (a.status === 'pending' && b.status !== 'pending') return -1;
       if (b.status === 'pending' && a.status !== 'pending') return 1;
       return 0;
     });
-  }, [claimFilter, pendingClaims, profileClaims]);
+  }, [claimFilter, pendingClaims, scopedClaims]);
 
   const syncedListingsCount = useMemo(
-    () => adminAllListings.filter((l) => Boolean(l.sourceFeedId || l.sourceFeedName)).length,
-    [adminAllListings]
+    () =>
+      adminAllListings.filter(
+        (l) => Boolean(l.sourceFeedId || l.sourceFeedName) && inCountryScope(l.countryCode)
+      ).length,
+    [adminAllListings, normalizedScope]
   );
 
   const effectiveTargetSeller = useMemo<UserPublic | null>(() => {
     if (targetSellerId) {
       return adminAllUsers.find((u) => u.uid === targetSellerId) || null;
     }
-    return unclaimedProfiles[0] || adminAllUsers[0] || null;
-  }, [targetSellerId, adminAllUsers, unclaimedProfiles]);
+    return unclaimedProfiles[0] || adminAllUsers.find((u) => inCountryScope(u.countryCode)) || adminAllUsers[0] || null;
+  }, [targetSellerId, adminAllUsers, unclaimedProfiles, normalizedScope]);
 
   const selectedPreviewItems = useMemo(
     () => previewItems.filter((item) => selectedIds[item.externalId]),
@@ -1305,9 +1345,9 @@ export const AdminFeedSyndicationTab: React.FC<AdminFeedSyndicationTabProps> = (
                           {item.city}, {item.countryCode}
                         </td>
                         <td className="p-2.5 whitespace-nowrap">
-                          {item.sourceUrl ? (
+                          {toSafeExternalUrl(item.sourceUrl) ? (
                             <a
-                              href={item.sourceUrl}
+                              href={toSafeExternalUrl(item.sourceUrl)!}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="inline-flex items-center gap-1 text-[#0D4A47] dark:text-[#6EE7B7] hover:underline"
@@ -1335,7 +1375,7 @@ export const AdminFeedSyndicationTab: React.FC<AdminFeedSyndicationTabProps> = (
           <div className="flex items-center justify-between">
             <div>
               <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                Saved Authorized Feeds ({feedSources.length})
+                Saved Authorized Feeds ({scopedFeedSources.length})
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 Run 1-click refresh to keep prices, newly posted listings, and 30-day freshness timestamps up to date.
@@ -1343,19 +1383,19 @@ export const AdminFeedSyndicationTab: React.FC<AdminFeedSyndicationTabProps> = (
             </div>
           </div>
 
-          {feedSources.length === 0 ? (
+          {scopedFeedSources.length === 0 ? (
             <div className="rounded-lg border border-dashed border-slate-200 dark:border-slate-800 p-8 text-center">
               <Globe className="w-8 h-8 text-slate-400 mx-auto mb-2" />
               <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
-                No saved feeds yet
+                No saved feeds in scope yet
               </p>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                Configure a Remotive, Arbeitnow, Shopify JSON, or RSS/XML feed in Import & Live Preview and click "Save Feed for Sync".
+                Configure a Remotive, Arbeitnow, Shopify JSON, or RSS/XML feed in Import &amp; Live Preview and click &quot;Save Feed for Sync&quot;.
               </p>
             </div>
           ) : (
             <div className="space-y-2.5">
-              {feedSources.map((feed) => (
+              {scopedFeedSources.map((feed) => (
                 <div
                   key={feed.id}
                   className="rounded-lg border border-slate-200 dark:border-slate-800 p-3 flex flex-col md:flex-row md:items-center md:justify-between gap-3"
@@ -1393,14 +1433,36 @@ export const AdminFeedSyndicationTab: React.FC<AdminFeedSyndicationTabProps> = (
                       )}
                       Sync Now
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => deleteFeedSource(feed.id)}
-                      className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
-                      title="Delete feed"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    {confirmDeleteFeedId === feed.id ? (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void deleteFeedSource(feed.id);
+                            setConfirmDeleteFeedId(null);
+                          }}
+                          className="rounded-lg bg-red-600 px-2.5 py-1.5 text-xs font-semibold text-white cursor-pointer"
+                        >
+                          Confirm
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteFeedId(null)}
+                          className="rounded-lg border border-slate-200 dark:border-slate-700 px-2 py-1.5 text-xs cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteFeedId(feed.id)}
+                        className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
+                        title="Delete feed"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}

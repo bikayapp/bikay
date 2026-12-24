@@ -36,6 +36,7 @@ import type {
   ThemeIconSlot,
 } from '../types/marketplace';
 import type { AppView } from './Header';
+import { ProfileAvatar } from './ProfileMediaVisuals';
 import { PWAInstallButton } from './PWAInstallButton';
 import { RoleSwitcher } from './RoleSwitcher';
 import { ThemeIcon } from './ThemeIcon';
@@ -87,6 +88,8 @@ export const SlideMenuDrawer: React.FC<SlideMenuDrawerProps> = ({
     isTeamMember,
     isFeatureEnabled,
     homeCountry,
+    browseCountry,
+    setShowLocationPicker,
     darkMode,
     toggleDarkMode,
     language,
@@ -121,6 +124,24 @@ export const SlideMenuDrawer: React.FC<SlideMenuDrawerProps> = ({
   const [menuQuery, setMenuQuery] = useState('');
   const [pinsExpanded, setPinsExpanded] = useState(false);
   const [controlsExpanded, setControlsExpanded] = useState(false);
+
+  const platformOnline = isFeatureEnabled('platform_online_status');
+  const pageExploreEnabled = isFeatureEnabled('page_explore');
+  const pageShopsEnabled = isFeatureEnabled('page_shops_directory');
+  const pageSellEnabled = isFeatureEnabled('page_sell_post');
+  const pageMessagesEnabled = isFeatureEnabled('page_messages');
+  const pageActivityEnabled = isFeatureEnabled('page_activity_hub');
+  const pageProfileEnabled = isFeatureEnabled('page_profile_settings');
+
+  const pageEnabledMap: Record<AppView, boolean> = {
+    explore: pageExploreEnabled,
+    shops: pageShopsEnabled,
+    messages: pageMessagesEnabled,
+    activity: pageActivityEnabled,
+    profile: pageProfileEnabled,
+    admin: isSuperAdmin,
+    team: isTeamMember,
+  };
 
   const realEstateEnabled = isFeatureEnabled('real_estate_hub');
   const autoEnabled = isFeatureEnabled('auto_vehicles_hub');
@@ -161,7 +182,7 @@ export const SlideMenuDrawer: React.FC<SlideMenuDrawerProps> = ({
     (tk) => tk.status === 'open' || tk.status === 'in_progress' || tk.status === 'waiting_on_user'
   ).length;
 
-  const navItems: {
+  const allNavItems: {
     id: AppView;
     label: string;
     keywords: string;
@@ -176,29 +197,33 @@ export const SlideMenuDrawer: React.FC<SlideMenuDrawerProps> = ({
     },
     {
       id: 'shops',
-      label: 'Shops & COD Stores',
-      keywords: 'shops storefront store cod retail buy bag delivery',
+      label: 'Shops · Open / Browse',
+      keywords: 'shops open create storefront store cod retail buy bag delivery',
     },
     {
       id: 'messages',
       label: t.navMessages,
-      keywords: 'chat inbox offers buyer seller',
+      keywords: 'chat inbox offers buyer seller safe',
       slot: 'messages',
     },
     {
       id: 'activity',
       label: t.navActivity,
-      keywords: 'orders my ads escrow alerts tracking',
+      keywords: 'orders my ads escrow alerts tracking manage',
       slot: 'activity',
       badge: unreadNotificationCount,
     },
     {
       id: 'profile',
-      label: t.navProfile,
-      keywords: 'account settings address store verification ticks',
+      label: user ? t.navProfile : 'Account & Privacy',
+      keywords: 'account settings address store verification ticks privacy security safety shield data export blocked',
       slot: 'profile',
     },
   ];
+
+  const navItems = allNavItems.filter(
+    (item) => isAdmin || (platformOnline && pageEnabledMap[item.id])
+  );
 
   if (isSuperAdmin) {
     navItems.push({
@@ -267,10 +292,23 @@ export const SlideMenuDrawer: React.FC<SlideMenuDrawerProps> = ({
               <p className="font-display text-base font-bold bk-primary-text truncate">
                 {siteTheme.brandName || 'Bikay'}
               </p>
-              <p className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  setShowLocationPicker(true);
+                }}
+                title="Switch country or city"
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:underline truncate cursor-pointer"
+              >
                 <Globe className="h-3 w-3 bk-accent-text shrink-0" />
-                {homeCountry.name} ({homeCountry.code})
-              </p>
+                <span>
+                  {browseCountry.name} ({browseCountry.code})
+                  {user && homeCountry.code !== browseCountry.code
+                    ? ` · Home: ${homeCountry.code}`
+                    : ''}
+                </span>
+              </button>
             </div>
           </div>
           <button
@@ -297,21 +335,16 @@ export const SlideMenuDrawer: React.FC<SlideMenuDrawerProps> = ({
                   }}
                   className="flex items-center gap-2.5 min-w-0 text-start cursor-pointer"
                 >
-                  {userPublic?.avatarUrl || user.photoURL ? (
-                    <img
-                      src={userPublic?.avatarUrl || user.photoURL || ''}
-                      alt={userPublic?.displayName || 'Profile'}
-                      referrerPolicy="no-referrer"
-                      className="h-9 w-9 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-                    />
-                  ) : (
-                    <span
-                      className="flex h-9 w-9 items-center justify-center rounded-xl text-sm font-bold text-white shrink-0"
-                      style={{ backgroundColor: 'var(--bk-primary)' }}
-                    >
-                      {(userPublic?.displayName || user.displayName || 'B')[0]}
-                    </span>
-                  )}
+                  <ProfileAvatar
+                    src={userPublic?.avatarUrl || user.photoURL || undefined}
+                    name={userPublic?.displayName || user.displayName || 'B'}
+                    styleMode={userPublic?.avatarStyle || 'static'}
+                    fitMode={userPublic?.avatarFit || 'cover'}
+                    sizeClass="h-9 w-9"
+                    roundedClass="rounded-xl"
+                    showPresenceDot={userPublic?.privacySettings?.showOnlineStatus !== false}
+                    presenceTier={userPublic?.privacySettings?.showOnlineStatus !== false ? 'online' : 'offline'}
+                  />
                   <div className="min-w-0">
                     <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
                       {userPublic?.displayName || user.displayName || 'Member'}
@@ -390,20 +423,24 @@ export const SlideMenuDrawer: React.FC<SlideMenuDrawerProps> = ({
           {/* 4 Big 1-Tap Action Tiles (No Duplicates Elsewhere) */}
           {matchesMenu('sell post ad wallet money cart bag help safety support') && (
             <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenSell();
-                }}
-                className="bk-btn-accent flex items-center gap-2.5 px-3 py-3 text-start cursor-pointer min-h-[56px] shadow-sm"
-              >
-                <ThemeIcon slot="sell" className="h-5 w-5 shrink-0" />
-                <div className="min-w-0">
-                  <p className="text-xs font-bold truncate">{t.sellItem}</p>
-                  <p className="text-[10px] opacity-90 truncate">15s quick post</p>
-                </div>
-              </button>
+              {(isAdmin || (platformOnline && pageSellEnabled)) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenSell();
+                  }}
+                  className="bk-btn-accent flex items-center gap-2.5 px-3 py-3 text-start cursor-pointer min-h-[56px] shadow-sm"
+                >
+                  <ThemeIcon slot="sell" className="h-5 w-5 shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold truncate">{t.sellItem}</p>
+                    <p className="text-[10px] opacity-90 truncate">
+                      {pageSellEnabled ? '15s quick post' : 'Page OFF (Admin)'}
+                    </p>
+                  </div>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -492,6 +529,11 @@ export const SlideMenuDrawer: React.FC<SlideMenuDrawerProps> = ({
               .filter((item) => matchesMenu(item.label, item.keywords, item.id))
               .map((item) => {
                 const active = activeView === item.id;
+                const isPageOff =
+                  isAdmin &&
+                  item.id !== 'admin' &&
+                  item.id !== 'team' &&
+                  (!platformOnline || !pageEnabledMap[item.id]);
                 return (
                   <button
                     key={item.id}
@@ -503,6 +545,8 @@ export const SlideMenuDrawer: React.FC<SlideMenuDrawerProps> = ({
                     className={`bk-control flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-start transition-colors cursor-pointer min-h-[46px] ${
                       active
                         ? 'bk-btn-primary'
+                        : isPageOff
+                        ? 'text-slate-400 dark:text-slate-500 hover:bg-slate-100/80 dark:hover:bg-slate-800/70'
                         : 'text-slate-800 dark:text-slate-100 hover:bg-slate-100/80 dark:hover:bg-slate-800/70'
                     }`}
                   >
@@ -517,6 +561,11 @@ export const SlideMenuDrawer: React.FC<SlideMenuDrawerProps> = ({
                         <ShieldCheck className="h-4 w-4 shrink-0" />
                       )}
                       <span className="truncate text-sm font-semibold">{item.label}</span>
+                      {isPageOff && (
+                        <span className="font-mono-tabular text-[10px] font-bold uppercase text-amber-600 dark:text-amber-400 shrink-0">
+                          Off
+                        </span>
+                      )}
                     </span>
                     {typeof item.badge === 'number' && item.badge > 0 && (
                       <span

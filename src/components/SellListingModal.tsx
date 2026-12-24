@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowRight,
   Building2,
   Camera,
   Car,
@@ -8,10 +9,15 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  ClipboardPaste,
   Copy,
   Film,
+  Flame,
   Globe,
+  Hash,
+  ImagePlus,
   LifeBuoy,
+  Link2,
   Loader2,
   MapPin,
   Megaphone,
@@ -22,16 +28,20 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Star,
   Store,
   Tags,
   Trash2,
   Upload,
+  Video,
   Wand2,
   X,
 } from 'lucide-react';
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { apiFetch } from '../lib/apiClient';
 import { db } from '../lib/firebase';
 import { compressAndUploadImage, uploadMediaFile } from '../lib/imageUploader';
+import { toSafeExternalUrl, toSafeMediaUrl } from '../lib/urlSafety';
 import {
   buildSmartDescription,
   detectCategoryFromText,
@@ -44,8 +54,20 @@ import {
   CATEGORY_CATALOG,
   getCategoriesMetaForVertical,
   getCategoryMeta,
+  getCategoryShortDescForCountry,
   getSubcategoriesForCategory,
+  isCategoryRelevantForCountry,
 } from '../data/categories';
+import { countryHasIslands } from '../data/worldLocations';
+import { DynamicSchemaFields } from './DynamicSchemaFields';
+import {
+  convertMeasurement,
+  mapLegacyCategoryToTaxonomy,
+  resolveCountryConfig,
+  resolveListingFormSchema,
+} from '../lib/taxonomyEngine';
+import type { MeasurementUnitId } from '../types/taxonomy';
+import { checkLegalCompliance, LEGAL_ONLY_NOTICE } from '../lib/legalCompliance';
 import { PRESET_LISTING_IMAGES } from '../data/catalogSeed';
 import {
   formatAreaInCountryPrimaryUnit,
@@ -71,12 +93,15 @@ import {
 import { BrandBadgeIcon } from './BrandBadgeIcon';
 import { CascadingLocationSelector } from './CascadingLocationSelector';
 import { ListingLocationPickerMap } from './GoogleMapLocation';
+import { LiveMediaCaptureModal, type LiveCaptureMode } from './LiveMediaCaptureModal';
 
 interface SellListingModalProps {
   initialMode?: ListingMode;
   initialVertical?: MarketplaceVertical;
+  initialShopId?: string;
   onClose: () => void;
   onSubmitted: () => void;
+  onSwitchToPromote?: () => void;
 }
 
 interface AIVerifyResult {
@@ -136,13 +161,17 @@ function readSellDraft(): SavedSellDraft | null {
 export const SellListingModal: React.FC<SellListingModalProps> = ({
   initialMode = 'classified_ad',
   initialVertical = 'products',
+  initialShopId,
   onClose,
   onSubmitted,
+  onSwitchToPromote,
 }) => {
   const {
     user,
     userPublic,
     homeCountry,
+    browseCountry,
+    setShowLocationPicker,
     currency: defaultCurrency,
     needsLocationRegistration,
     openAuthModal,
@@ -153,17 +182,24 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
     effectivePlan,
     isAdmin,
     myListings,
+    myShops,
+    createOrUpdateShop,
+    isUsernameReservedOrTaken,
+    checkUsernameAvailabilityRemote,
+    notifySubscribersOnPublish,
   } = useBikay();
 
   const adsPostingAllowed = isFeatureEnabled('classified_ads_posting');
   const storeCodAllowed = isFeatureEnabled('storefront_cod');
+  const shopRegistrationAllowed = isFeatureEnabled('shop_registration_multi') || isAdmin;
   const realEstateAllowed = isFeatureEnabled('real_estate_hub');
   const autoAllowed = isFeatureEnabled('auto_vehicles_hub');
-  const videoAllowed = isFeatureEnabled('video_media_uploads');
+  const videoAllowed = isFeatureEnabled('video_media_uploads') && isFeatureEnabled('short_video_reels');
   const supportEnabled = isFeatureEnabled('support_help_center');
   const currencyEnabled = isFeatureEnabled('currency_selector');
   const mapsAllowed = isFeatureEnabled('google_maps_view');
   const aiAllowed = isFeatureEnabled('ai_search_verify');
+  const selfServeAdsAllowed = isFeatureEnabled('self_serve_ad_campaigns') || isAdmin;
 
   const allowedVerticals = useMemo<MarketplaceVertical[]>(() => {
     const list: MarketplaceVertical[] = ['products'];
@@ -185,9 +221,42 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
   const [showCategoryPicker, setShowCategoryPicker] = useState(false);
   const [showClonePicker, setShowClonePicker] = useState(false);
   const [listingMode, setListingMode] = useState<ListingMode>(initialMode);
-  const [storeName, setStoreName] = useState<string>(userPublic?.storeName || '');
-  const [codAvailable, setCodAvailable] = useState<boolean>(userPublic?.storeCodEnabled ?? true);
+  const [selectedShopId, setSelectedShopId] = useState<string>(
+    initialShopId || myShops[0]?.id || ''
+  );
+  const activeSelectedShop = useMemo(
+    () => myShops.find((s) => s.id === selectedShopId) || myShops[0] || null,
+    [myShops, selectedShopId]
+  );
+  const [storeName, setStoreName] = useState<string>(
+    myShops.find((s) => s.id === (initialShopId || myShops[0]?.id))?.shopName ||
+      userPublic?.storeName ||
+      ''
+  );
+  const [codAvailable, setCodAvailable] = useState<boolean>(
+    myShops.find((s) => s.id === (initialShopId || myShops[0]?.id))?.codEnabled ??
+      userPublic?.storeCodEnabled ??
+      true
+  );
   const [stockQty, setStockQty] = useState<string>('5');
+  const [buyLink, setBuyLink] = useState<string>(
+    myShops.find((s) => s.id === (initialShopId || myShops[0]?.id))?.buyLink || ''
+  );
+  const [hashtagsList, setHashtagsList] = useState<string[]>([]);
+  const [hashtagInput, setHashtagInput] = useState<string>('');
+  const [keywordsInput, setKeywordsInput] = useState<string>('');
+
+  // Inline Quick Shop Registration inside Sell Modal
+  const [showQuickShopBuilder, setShowQuickShopBuilder] = useState<boolean>(false);
+  const [quickShopName, setQuickShopName] = useState('');
+  const [quickShopUsername, setQuickShopUsername] = useState('');
+  const [quickShopCod, setQuickShopCod] = useState(true);
+  const [quickShopStatus, setQuickShopStatus] = useState<{
+    checking: boolean;
+    available: boolean | null;
+    reason?: string;
+  }>({ checking: false, available: null });
+  const [creatingQuickShop, setCreatingQuickShop] = useState(false);
 
   const [vertical, setVertical] = useState<MarketplaceVertical>(resolvedInitVertical);
   const [category, setCategory] = useState<ListingCategory>(initCategory);
@@ -195,6 +264,11 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
   const [categoryManuallyLocked, setCategoryManuallyLocked] = useState(false);
   const [autoMatched, setAutoMatched] = useState(false);
   const [categorySearch, setCategorySearch] = useState('');
+  const [dynamicAttributes, setDynamicAttributes] = useState<Record<string, string | number | boolean>>({});
+  const [taxAreaValue, setTaxAreaValue] = useState('');
+  const [taxAreaUnit, setTaxAreaUnit] = useState<MeasurementUnitId>(() =>
+    resolveCountryConfig(homeCountry.code).defaultAreaUnit
+  );
 
   const [title, setTitle] = useState('');
   const [titlePlaceholderOverride, setTitlePlaceholderOverride] = useState<string | null>(null);
@@ -232,6 +306,19 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
   const [showLocationEditor, setShowLocationEditor] = useState<boolean>(!userPublic?.city);
   const [showMapPicker, setShowMapPicker] = useState(false);
 
+  // Sync currency and local area whenever a guest switches country
+  useEffect(() => {
+    if (userPublic?.countryCode) return;
+    const s0 = homeCountry.states[0];
+    const c0 = s0?.cities[0];
+    setCurrency(homeCountry.currency);
+    if (s0) setStateName(s0.name);
+    if (c0) setCityName(c0.name);
+    setVillageName(c0?.villages[0]?.name || '');
+    setIslandName('');
+    setCustomCoords(null);
+  }, [homeCountry, userPublic?.countryCode]);
+
   const effectiveCoords = useMemo(() => {
     if (customCoords) return customCoords;
     const matchedVillage = activeCity.villages.find((v) => v.name === villageName.trim());
@@ -266,11 +353,21 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
 
   const [imageUrls, setImageUrls] = useState<string[]>([]);
   const [showPresetPhotos, setShowPresetPhotos] = useState(false);
+  const [showQuickPhotoUrl, setShowQuickPhotoUrl] = useState(false);
   const [customImageUrl, setCustomImageUrl] = useState('');
   const [uploadingPhotos, setUploadingPhotos] = useState(false);
+  const [photoUploadProgress, setPhotoUploadProgress] = useState<{ current: number; total: number } | null>(null);
   const [isDragOverPhotos, setIsDragOverPhotos] = useState(false);
   const [videoUrl, setVideoUrl] = useState('');
+  const [showVideoUrlInput, setShowVideoUrlInput] = useState(false);
   const [uploadingVideo, setUploadingVideo] = useState(false);
+  const [isDragOverVideo, setIsDragOverVideo] = useState(false);
+  const [liveCaptureMode, setLiveCaptureMode] = useState<LiveCaptureMode | null>(null);
+
+  const nativePhotoCameraRef = useRef<HTMLInputElement | null>(null);
+  const photoGalleryRef = useRef<HTMLInputElement | null>(null);
+  const nativeVideoCameraRef = useRef<HTMLInputElement | null>(null);
+  const videoGalleryRef = useRef<HTMLInputElement | null>(null);
 
   const [aiResult, setAiResult] = useState<AIVerifyResult | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
@@ -386,15 +483,44 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
     }
   };
 
+  const homeHasIslands = useMemo(
+    () => countryHasIslands(homeCountry.code),
+    [homeCountry.code]
+  );
+
   const verticalCategoriesMeta = useMemo(
-    () => getCategoriesMetaForVertical(vertical),
-    [vertical]
+    () => getCategoriesMetaForVertical(vertical, homeCountry.code),
+    [vertical, homeCountry.code]
   );
-  const activeCategoryMeta = useMemo(() => getCategoryMeta(category), [category]);
+  const activeCategoryMeta = useMemo(
+    () => ({
+      ...getCategoryMeta(category),
+      shortDesc: getCategoryShortDescForCountry(category, homeCountry.code),
+    }),
+    [category, homeCountry.code]
+  );
   const activeSubcategories = useMemo(
-    () => getSubcategoriesForCategory(category),
-    [category]
+    () => getSubcategoriesForCategory(category, homeCountry.code),
+    [category, homeCountry.code]
   );
+
+  // Keep subcategory aligned if country changes to one without island-only subcategories
+  useEffect(() => {
+    if (activeSubcategories.length > 0 && subcategory && !activeSubcategories.includes(subcategory)) {
+      setSubcategory(activeSubcategories[0]);
+    }
+  }, [activeSubcategories, subcategory]);
+
+  // If user switches to a landlocked country while Boats & Marine is selected, move to first valid auto category
+  useEffect(() => {
+    if (!isCategoryRelevantForCountry(category, homeCountry.code)) {
+      const valid = getCategoriesMetaForVertical(vertical, homeCountry.code);
+      if (valid[0]) {
+        setCategory(valid[0].category);
+        setSubcategory(valid[0].subcategories[0] || '');
+      }
+    }
+  }, [category, vertical, homeCountry.code]);
   const countryShortcuts = useMemo(
     () =>
       getCountryQuickShortcuts(homeCountry.code).filter((s) =>
@@ -438,14 +564,17 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
     }[] = [];
     for (const meta of CATEGORY_CATALOG) {
       if (!allowedVerticals.includes(meta.vertical)) continue;
-      if (meta.category.toLowerCase().includes(q) || meta.shortDesc.toLowerCase().includes(q)) {
+      if (!isCategoryRelevantForCountry(meta.category, homeCountry.code)) continue;
+      const countryDesc = getCategoryShortDescForCountry(meta.category, homeCountry.code);
+      const countrySubs = getSubcategoriesForCategory(meta.category, homeCountry.code);
+      if (meta.category.toLowerCase().includes(q) || countryDesc.toLowerCase().includes(q)) {
         results.push({
           vertical: meta.vertical,
           category: meta.category,
-          subcategory: meta.subcategories[0] || '',
+          subcategory: countrySubs[0] || '',
         });
       }
-      for (const sub of meta.subcategories) {
+      for (const sub of countrySubs) {
         if (sub.toLowerCase().includes(q)) {
           results.push({
             vertical: meta.vertical,
@@ -456,7 +585,7 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
       }
     }
     return results.slice(0, 8);
-  }, [categorySearch, allowedVerticals]);
+  }, [categorySearch, allowedVerticals, homeCountry.code]);
 
   useEffect(() => {
     if (listingMode === 'classified_ad' && !adsPostingAllowed && storeCodAllowed) {
@@ -515,10 +644,10 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
       setListingMode('classified_ad');
     }
     setVertical(next);
-    const nextCats = getCategoriesForVertical(next);
-    const firstCat = nextCats[0];
+    const nextCats = getCategoriesMetaForVertical(next, homeCountry.code);
+    const firstCat = nextCats[0]?.category || getCategoriesForVertical(next)[0];
     setCategory(firstCat);
-    const subs = getSubcategoriesForCategory(firstCat);
+    const subs = getSubcategoriesForCategory(firstCat, homeCountry.code);
     setSubcategory(subs[0] || '');
   };
 
@@ -526,8 +655,147 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
     if (lockManual) setCategoryManuallyLocked(true);
     setAutoMatched(false);
     setCategory(nextCat);
-    const subs = getSubcategoriesForCategory(nextCat);
+    const subs = getSubcategoriesForCategory(nextCat, homeCountry.code);
     setSubcategory(subs[0] || '');
+  };
+
+  // Keep shop fields in sync when switching between registered shops
+  useEffect(() => {
+    if (!selectedShopId && myShops.length > 0) {
+      setSelectedShopId(myShops[0].id);
+      return;
+    }
+    const matched = myShops.find((s) => s.id === selectedShopId);
+    if (matched) {
+      setStoreName(matched.shopName);
+      setCodAvailable(matched.codEnabled);
+      if (!buyLink.trim() && matched.buyLink) {
+        setBuyLink(matched.buyLink);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedShopId, myShops]);
+
+  // Live check for Quick Shop Username inside modal
+  useEffect(() => {
+    if (!showQuickShopBuilder) return;
+    const clean = quickShopUsername.trim().replace(/^@+/, '').toLowerCase();
+    if (!clean) {
+      setQuickShopStatus({ checking: false, available: null });
+      return;
+    }
+    const localCheck = isUsernameReservedOrTaken(clean, user?.uid, 'shop');
+    if (localCheck.blocked) {
+      setQuickShopStatus({ checking: false, available: false, reason: localCheck.reason });
+      return;
+    }
+    let cancelled = false;
+    setQuickShopStatus({ checking: true, available: null });
+    const t = window.setTimeout(() => {
+      void checkUsernameAvailabilityRemote(clean, user?.uid, 'shop').then((res) => {
+        if (!cancelled) {
+          setQuickShopStatus({ checking: false, available: res.available, reason: res.reason });
+        }
+      });
+    }, 280);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
+  }, [
+    showQuickShopBuilder,
+    quickShopUsername,
+    user?.uid,
+    isUsernameReservedOrTaken,
+    checkUsernameAvailabilityRemote,
+  ]);
+
+  const handleAddHashtag = (rawValue?: string) => {
+    const token = (rawValue ?? hashtagInput)
+      .trim()
+      .toLowerCase()
+      .replace(/^#+/, '')
+      .replace(/[^a-z0-9_]/g, '');
+    if (!token) return;
+    if (hashtagsList.length >= BLUEPRINT_LIMITS.MAX_HASHTAGS) {
+      showToast(`Maximum ${BLUEPRINT_LIMITS.MAX_HASHTAGS} hashtags per post.`);
+      return;
+    }
+    const tag = `#${token.slice(0, 30)}`;
+    if (!hashtagsList.includes(tag)) {
+      setHashtagsList((prev) => [...prev, tag].slice(0, BLUEPRINT_LIMITS.MAX_HASHTAGS));
+    }
+    if (!rawValue) setHashtagInput('');
+  };
+
+  const handleSuggestHashtags = () => {
+    const rawTokens = [
+      ...title.split(/\s+/),
+      category.split('&')[0],
+      subcategory.split(' ')[0],
+      activeCity.name,
+      activeSelectedShop?.shopUsername || storeName,
+      codAvailable ? 'cod' : 'bikay',
+    ];
+    const next: string[] = [...hashtagsList];
+    for (const part of rawTokens) {
+      if (next.length >= BLUEPRINT_LIMITS.MAX_HASHTAGS) break;
+      const cleaned = part.toLowerCase().replace(/[^a-z0-9_]/g, '');
+      if (cleaned.length < 2) continue;
+      const formatted = `#${cleaned.slice(0, 24)}`;
+      if (!next.includes(formatted)) next.push(formatted);
+    }
+    setHashtagsList(next.slice(0, BLUEPRINT_LIMITS.MAX_HASHTAGS));
+    showToast('Suggested up to 5 relevant hashtags!');
+  };
+
+  const handleSuggestKeywords = () => {
+    const tokens = Array.from(
+      new Set(
+        [
+          ...title
+            .toLowerCase()
+            .split(/[\s,·/-]+/)
+            .filter((w) => w.length >= 3),
+          category.toLowerCase(),
+          subcategory.toLowerCase(),
+          activeCity.name.toLowerCase(),
+          activeSelectedShop?.shopName.toLowerCase() || '',
+          makeModel.toLowerCase(),
+        ]
+          .map((t) => t.trim())
+          .filter(Boolean)
+      )
+    ).slice(0, BLUEPRINT_LIMITS.MAX_KEYWORDS);
+    setKeywordsInput(tokens.join(', '));
+    showToast('Search keywords filled!');
+  };
+
+  const handleCreateQuickShop = async () => {
+    if (!quickShopName.trim() || !quickShopUsername.trim()) {
+      showToast('Enter Shop Name and unique @shopusername.');
+      return;
+    }
+    setCreatingQuickShop(true);
+    try {
+      const created = await createOrUpdateShop({
+        shopName: quickShopName.trim(),
+        shopUsername: quickShopUsername.trim(),
+        category,
+        codEnabled: quickShopCod,
+        buyLink: buyLink.trim(),
+      });
+      if (created) {
+        setSelectedShopId(created.id);
+        setStoreName(created.shopName);
+        setCodAvailable(created.codEnabled);
+        setShowQuickShopBuilder(false);
+        setQuickShopName('');
+        setQuickShopUsername('');
+      }
+    } finally {
+      setCreatingQuickShop(false);
+    }
   };
 
   const switchToStoreMode = () => {
@@ -539,7 +807,13 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
     setCondition('New');
     setHandoverMode('delivery-available');
     setPriceType('fixed-price');
-    if (!storeName && userPublic?.storeName) {
+    if (activeSelectedShop) {
+      setStoreName(activeSelectedShop.shopName);
+      setCodAvailable(activeSelectedShop.codEnabled);
+      if (!buyLink.trim() && activeSelectedShop.buyLink) {
+        setBuyLink(activeSelectedShop.buyLink);
+      }
+    } else if (!storeName && userPublic?.storeName) {
       setStoreName(userPublic.storeName);
     }
   };
@@ -567,7 +841,7 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
     setListingMode(prev.listingMode === 'store_product' && storeCodAllowed ? 'store_product' : 'classified_ad');
     setVertical(prev.vertical);
     setCategory(prev.category);
-    setSubcategory(prev.subcategory || getSubcategoriesForCategory(prev.category)[0] || '');
+    setSubcategory(prev.subcategory || getSubcategoriesForCategory(prev.category, homeCountry.code)[0] || '');
     setCondition(prev.condition);
     setCurrency(prev.currency);
     if (prev.storeName) setStoreName(prev.storeName);
@@ -614,7 +888,7 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
   const processPhotoFiles = async (files: File[]) => {
     const imageFiles = files.filter((f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif)$/i.test(f.name));
     if (imageFiles.length === 0) {
-      showToast('Select PNG, JPG, or WebP photo files.');
+      showToast('Select PNG, JPG, WebP, or GIF photo files.');
       return;
     }
     const remainingSlots = BLUEPRINT_LIMITS.MAX_IMAGES - imageUrls.length;
@@ -622,25 +896,39 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
       showToast(`Maximum ${BLUEPRINT_LIMITS.MAX_IMAGES} photos allowed per listing.`);
       return;
     }
+    const batch = imageFiles.slice(0, remainingSlots);
     setUploadingPhotos(true);
+    setPhotoUploadProgress({ current: 0, total: batch.length });
+    const uploaded: string[] = [];
+    let lastErrorMsg = '';
     try {
-      const uploaded: string[] = [];
-      for (const file of imageFiles.slice(0, remainingSlots)) {
-        const uploadedUrl = await compressAndUploadImage(file);
-        uploaded.push(uploadedUrl);
+      for (let i = 0; i < batch.length; i += 1) {
+        setPhotoUploadProgress({ current: i + 1, total: batch.length });
+        try {
+          const uploadedUrl = await compressAndUploadImage(batch[i]);
+          uploaded.push(uploadedUrl);
+          setImageUrls((prev) =>
+            prev.includes(uploadedUrl) ? prev : [...prev, uploadedUrl].slice(0, BLUEPRINT_LIMITS.MAX_IMAGES)
+          );
+        } catch (err) {
+          lastErrorMsg = err instanceof Error ? err.message : 'Photo upload failed';
+          recordSupportBreadcrumb('listing_photo_upload', lastErrorMsg);
+        }
       }
       if (uploaded.length > 0) {
-        setImageUrls((prev) => [...prev, ...uploaded].slice(0, BLUEPRINT_LIMITS.MAX_IMAGES));
         setShowPresetPhotos(false);
-        showToast(`Added ${uploaded.length} photo${uploaded.length > 1 ? 's' : ''}`);
+        showToast(
+          uploaded.length === batch.length
+            ? `Added ${uploaded.length} photo${uploaded.length > 1 ? 's' : ''}`
+            : `Added ${uploaded.length} of ${batch.length} photos. ${lastErrorMsg}`
+        );
+      } else if (lastErrorMsg) {
+        setFormError(lastErrorMsg);
+        showToast(lastErrorMsg);
       }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Photo upload failed';
-      recordSupportBreadcrumb('listing_photo_upload', msg);
-      setFormError(msg);
-      showToast(msg);
     } finally {
       setUploadingPhotos(false);
+      setPhotoUploadProgress(null);
     }
   };
 
@@ -657,30 +945,45 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
     if (files.length > 0) await processPhotoFiles(files);
   };
 
+  const handlePasteMedia = (e: React.ClipboardEvent<HTMLDivElement>) => {
+    const items = Array.from(e.clipboardData?.items || []);
+    const pastedImages = items
+      .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+      .map((item) => item.getAsFile())
+      .filter((f): f is File => Boolean(f));
+    if (pastedImages.length > 0) {
+      e.preventDefault();
+      void processPhotoFiles(pastedImages);
+    }
+  };
+
   const handleAddCustomImageUrl = () => {
-    const clean = customImageUrl.trim();
-    if (!clean) return;
+    const safeUrl = toSafeMediaUrl(customImageUrl, { allowImageDataUrl: false });
+    if (!safeUrl) {
+      if (customImageUrl.trim()) {
+        showToast('Enter a valid https:// photo URL.');
+      }
+      return;
+    }
     if (imageUrls.length >= BLUEPRINT_LIMITS.MAX_IMAGES) {
       showToast(`Maximum ${BLUEPRINT_LIMITS.MAX_IMAGES} photos allowed.`);
       return;
     }
-    if (!imageUrls.includes(clean)) {
-      setImageUrls((prev) => [...prev, clean.slice(0, 500)].slice(0, BLUEPRINT_LIMITS.MAX_IMAGES));
+    if (!imageUrls.includes(safeUrl)) {
+      setImageUrls((prev) => [...prev, safeUrl.slice(0, 500)].slice(0, BLUEPRINT_LIMITS.MAX_IMAGES));
+      showToast('Photo added from link!');
     }
     setCustomImageUrl('');
+    setShowQuickPhotoUrl(false);
   };
 
-  const handleVideoFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+  const processVideoFile = async (file: File) => {
     const normalizedType = file.type.toLowerCase();
     const isAllowedVideo =
-      normalizedType.startsWith('video/mp4') ||
-      normalizedType.startsWith('video/webm') ||
-      (!normalizedType && /\.(mp4|webm)$/i.test(file.name));
+      normalizedType.startsWith('video/') ||
+      (!normalizedType && /\.(mp4|webm|mov|m4v|3gp|3gpp|mkv|avi)$/i.test(file.name));
     if (!isAllowedVideo) {
-      showToast('Please upload an MP4 or WebM short video walkaround.');
+      showToast('Please choose or record a valid video file.');
       return;
     }
     setUploadingVideo(true);
@@ -696,6 +999,20 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
     } finally {
       setUploadingVideo(false);
     }
+  };
+
+  const handleVideoFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await processVideoFile(file);
+  };
+
+  const handleDropVideo = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragOverVideo(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) await processVideoFile(file);
   };
 
   const handleRunAiCheck = async () => {
@@ -735,7 +1052,7 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
 
     setAiBusy(true);
     try {
-      const res = await fetch('/api/ai/verify-listing', {
+      const res = await apiFetch('/api/ai/verify-listing', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -760,7 +1077,7 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent, addAnotherOverride = false) => {
     e.preventDefault();
     setFormError(null);
 
@@ -841,6 +1158,19 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
       return;
     }
 
+    const legalCheck = checkLegalCompliance({
+      title: cleanTitle,
+      description: cleanDesc,
+      categoryName: category,
+      subcategoryName: subcategory || undefined,
+      tags: selectedDetailChips,
+      countryCode: homeCountry.code,
+    });
+    if (!legalCheck.allowed) {
+      setFormError(legalCheck.policyMessage);
+      return;
+    }
+
     const cleanStoreName = (storeName.trim() || userPublic.displayName || '').slice(
       0,
       BLUEPRINT_LIMITS.STORE_NAME_MAX
@@ -852,7 +1182,7 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
     }
 
     const baseVillage = villageName.trim() || activeCity.villages[0]?.name || '';
-    const trimmedIsland = islandName.trim();
+    const trimmedIsland = homeHasIslands ? islandName.trim() : '';
     const combinedArea = trimmedIsland
       ? baseVillage && baseVillage.toLowerCase() !== trimmedIsland.toLowerCase()
         ? `${baseVillage} (${trimmedIsland})`
@@ -860,7 +1190,7 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
       : baseVillage;
     const cleanVillage = combinedArea.slice(0, BLUEPRINT_LIMITS.VILLAGE_MAX);
 
-    const pendingUrl = customImageUrl.trim();
+    const pendingUrl = toSafeMediaUrl(customImageUrl, { allowImageDataUrl: false }) || '';
     const combinedImages = [...imageUrls];
     if (
       pendingUrl &&
@@ -870,8 +1200,9 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
       combinedImages.push(pendingUrl);
     }
     const finalImages = combinedImages
-      .map((u) => u.trim().slice(0, 500))
+      .map((u) => toSafeMediaUrl(u, { allowImageDataUrl: true }) || '')
       .filter(Boolean)
+      .map((u) => u.slice(0, 500))
       .slice(0, BLUEPRINT_LIMITS.MAX_IMAGES);
 
     const parsedVariants = variantsText
@@ -901,9 +1232,23 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
         low !== 'delivery-available'
       );
     });
+    const userEnteredKeywords = keywordsInput
+      .split(',')
+      .map((k) => k.trim().toLowerCase().slice(0, 40))
+      .filter(Boolean);
+
+    const finalHashtags = hashtagsList
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean)
+      .slice(0, BLUEPRINT_LIMITS.MAX_HASHTAGS);
+
+    const cleanBuyLink = (toSafeExternalUrl(buyLink) || '').slice(0, 500);
+    const safeVideoUrl = (toSafeMediaUrl(videoUrl) || '').slice(0, 500);
+
     const finalKeywords = Array.from(
       new Set(
         [
+          ...userEnteredKeywords,
           priceType,
           handoverMode,
           ...(makeModel.trim() ? [makeModel.trim().toLowerCase()] : []),
@@ -918,7 +1263,7 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
     setSubmitting(true);
     try {
       try {
-        const spamRes = await fetch('/api/listings/check-spam', {
+        const spamRes = await apiFetch('/api/listings/check-spam', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -974,6 +1319,7 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
         ),
         aiQualitySummary: (aiResult?.qualitySummary || '').slice(0, 240),
         seoKeywords: finalKeywords,
+        hashtags: finalHashtags,
         viewsCount: 0,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -991,14 +1337,22 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
       if (safeZoneLabel.trim()) {
         payload.safeZoneLabel = safeZoneLabel.trim().slice(0, 80);
       }
-      if (videoUrl.trim()) {
-        payload.videoUrl = videoUrl.trim().slice(0, 500);
+      if (safeVideoUrl) {
+        payload.videoUrl = safeVideoUrl;
+      }
+      if (cleanBuyLink) {
+        payload.buyLink = cleanBuyLink;
       }
 
       if (listingMode === 'store_product') {
         payload.codAvailable = codAvailable;
         payload.storeName = cleanStoreName;
         payload.stockQty = parsedStock;
+        if (activeSelectedShop) {
+          payload.shopId = activeSelectedShop.id;
+          payload.shopUsername = activeSelectedShop.shopUsername;
+          payload.storeName = activeSelectedShop.shopName;
+        }
       }
 
       if (makeModel.trim()) {
@@ -1027,29 +1381,109 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
         payload.fuelType = fuelType;
       }
 
+      // Attach Global Taxonomy v4 permanent IDs & structured dynamic attributes (non-destructive alongside legacy fields)
+      const taxMapped = mapLegacyCategoryToTaxonomy(category, cleanSubcategory || undefined);
+      const resolvedSchema = resolveListingFormSchema(taxMapped.categoryId, marketCountryCode);
+      payload.hubId = taxMapped.hubId;
+      payload.categoryId = taxMapped.categoryId;
+      if (taxMapped.subcategoryId) payload.subcategoryId = taxMapped.subcategoryId;
+      payload.schemaVersion = resolvedSchema.version;
+      const sanitizedAttrs: Record<string, string | number | boolean> = {};
+      for (const [k, v] of Object.entries(dynamicAttributes).slice(0, 24)) {
+        if (!/^[a-zA-Z0-9_]{1,40}$/.test(k)) continue;
+        if (v === '' || v === undefined || v === null) continue;
+        if (typeof v === 'string') sanitizedAttrs[k] = v.trim().slice(0, 120);
+        else if (typeof v === 'number' && Number.isFinite(v)) sanitizedAttrs[k] = v;
+        else if (typeof v === 'boolean') sanitizedAttrs[k] = v;
+      }
+      if (Object.keys(sanitizedAttrs).length > 0) {
+        payload.dynamicAttributes = sanitizedAttrs;
+      }
+      const parsedTaxArea = Number(taxAreaValue);
+      if (Number.isFinite(parsedTaxArea) && parsedTaxArea > 0 && parsedTaxArea <= 10000000) {
+        payload.areaValue = parsedTaxArea;
+        payload.areaUnit = taxAreaUnit;
+        if (!payload.areaSqFt) {
+          payload.areaSqFt = Math.max(1, Math.round(convertMeasurement(parsedTaxArea, taxAreaUnit, 'sqft')));
+        }
+      }
+
       await setDoc(doc(db, 'listings', listingId), payload);
+
+      // Notify subscribed followers of this user or shop
+      void notifySubscribersOnPublish({
+        id: listingId,
+        sellerId: user.uid,
+        sellerName: String(payload.sellerName),
+        sellerUsername: userPublic.username,
+        sellerVerified: Boolean(payload.sellerVerified),
+        listingMode,
+        vertical,
+        title: cleanTitle,
+        description: cleanDesc,
+        category,
+        subcategory: cleanSubcategory || undefined,
+        hubId: taxMapped.hubId,
+        categoryId: taxMapped.categoryId,
+        subcategoryId: taxMapped.subcategoryId,
+        dynamicAttributes: Object.keys(sanitizedAttrs).length > 0 ? sanitizedAttrs : undefined,
+        areaValue: Number.isFinite(parsedTaxArea) && parsedTaxArea > 0 ? parsedTaxArea : undefined,
+        areaUnit: Number.isFinite(parsedTaxArea) && parsedTaxArea > 0 ? taxAreaUnit : undefined,
+        schemaVersion: resolvedSchema.version,
+        condition,
+        price: numPrice,
+        currency,
+        countryCode: marketCountryCode,
+        state: String(payload.state),
+        city: String(payload.city),
+        village: cleanVillage,
+        lat: effectiveCoords.lat,
+        lng: effectiveCoords.lng,
+        imageUrls: finalImages,
+        videoUrl: safeVideoUrl || undefined,
+        buyLink: cleanBuyLink || undefined,
+        hashtags: finalHashtags,
+        seoKeywords: finalKeywords,
+        shopId: typeof payload.shopId === 'string' ? payload.shopId : undefined,
+        shopUsername: typeof payload.shopUsername === 'string' ? payload.shopUsername : undefined,
+        storeName: typeof payload.storeName === 'string' ? payload.storeName : undefined,
+        autoRelist,
+        status: 'pending_verification',
+        viewsCount: 0,
+      });
+
       try {
         window.localStorage.removeItem(SELL_DRAFT_STORAGE_KEY);
       } catch {
         // Ignore
       }
       setPendingDraft(null);
+      const shouldKeepOpen = keepOpenAfterSubmit || addAnotherOverride;
       showToast(
-        listingMode === 'store_product'
-          ? 'Store product submitted! Buyers can order with COD once verified.'
+        shouldKeepOpen
+          ? 'Published! Ready for your next item.'
+          : listingMode === 'store_product'
+          ? 'Shop product submitted! Subscribers notified & ready once verified.'
           : 'Ad submitted! It will go live in your local market once verified.'
       );
-      onSubmitted();
-      if (keepOpenAfterSubmit) {
+      if (shouldKeepOpen) {
         setTitle('');
         setDescription('');
         setPrice('');
         setAiResult(null);
         setVideoUrl('');
+        setHashtagsList([]);
+        setHashtagInput('');
+        setKeywordsInput('');
         setImageUrls([]);
+        setSelectedBrandName('');
+        setSelectedModelName('');
+        setSelectedDetailChips([]);
+        setTitleAutoBuilt(false);
         setCategoryManuallyLocked(false);
         setAutoMatched(false);
       } else {
+        onSubmitted();
         onClose();
       }
     } catch (err) {
@@ -1072,17 +1506,34 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
 
   const parsedNumericPrice = Number(price);
   const priceReady = Number.isFinite(parsedNumericPrice) && parsedNumericPrice > 0;
+  const mediaReady = imageUrls.length > 0 || Boolean(videoUrl.trim());
+  const titleReady = title.trim().length >= BLUEPRINT_LIMITS.TITLE_MIN;
+  const shopReady =
+    listingMode === 'classified_ad' ||
+    Boolean(activeSelectedShop) ||
+    storeName.trim().length >= 2;
+  const stepTwoReady = titleReady && shopReady;
+  const previewCoverUrl = imageUrls[0]
+    ? toSafeMediaUrl(imageUrls[0], { allowImageDataUrl: true })
+    : null;
+  const safeVideoPreviewUrl = videoUrl.trim() ? toSafeMediaUrl(videoUrl) : null;
+  const safePreviewBuyLink = buyLink.trim() ? toSafeExternalUrl(buyLink) : null;
 
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label="Sell on Bikay"
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 backdrop-blur-sm sm:items-center sm:p-6"
+      onPaste={handlePasteMedia}
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 backdrop-blur-sm sm:items-center sm:p-4 lg:p-6"
     >
-      <div className="bk-surface flex h-[100dvh] sm:h-auto sm:max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-none border-0 sm:border border-slate-200 dark:border-slate-800">
-        {/* Calm Header */}
-        <div className="shrink-0 border-b border-slate-200 dark:border-slate-800 px-5 py-4">
+      <div
+        className={`bk-surface flex h-[100dvh] sm:h-auto sm:max-h-[92dvh] w-full flex-col overflow-hidden rounded-none sm:rounded-2xl border-0 sm:border border-slate-200 dark:border-slate-800 transition-all ${
+          showCategoryPicker ? 'max-w-3xl' : 'max-w-5xl'
+        }`}
+      >
+        {/* Calm Header + Clear 3-Mode Top Switcher */}
+        <div className="shrink-0 border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 py-3.5 space-y-3">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               {showCategoryPicker ? (
@@ -1090,7 +1541,7 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                   type="button"
                   onClick={() => setShowCategoryPicker(false)}
                   aria-label="Back to post"
-                  className="bk-control flex h-9 w-9 items-center justify-center border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                  className="bk-control flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
                 >
                   <ArrowLeft className="h-4 w-4" />
                 </button>
@@ -1099,72 +1550,149 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                   type="button"
                   onClick={onClose}
                   aria-label="Close"
-                  className="bk-control flex h-9 w-9 items-center justify-center border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0 sm:hidden"
+                  className="bk-control flex h-11 w-11 items-center justify-center border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0 sm:hidden"
                 >
                   <ArrowLeft className="h-4 w-4" />
                 </button>
               )}
 
               <div className="min-w-0">
-                <h2 className="truncate font-display text-lg font-bold text-slate-900 dark:text-white">
+                <h2 className="truncate font-display text-base sm:text-lg font-bold text-slate-900 dark:text-white">
                   {showCategoryPicker
                     ? 'Choose Category'
                     : listingMode === 'store_product'
-                    ? `Add Store Product · ${homeCountry.name}`
-                    : `Sell in ${homeCountry.name}`}
+                    ? `Upload Shop Product · ${homeCountry.name}`
+                    : `Post Ad in ${homeCountry.name}`}
                 </h2>
                 <p className="truncate text-xs text-slate-500 dark:text-slate-400">
-                  {showCategoryPicker
-                    ? 'Search or tap a category — returns automatically'
-                    : 'Snap photos, enter title & price — the rest fills in automatically'}
+                  {showCategoryPicker ? (
+                    'Search or tap a category — returns automatically'
+                  ) : (
+                    <>
+                      <span className="sm:hidden">Photos · Details · Publish</span>
+                      <span className="hidden sm:inline">
+                        3 fast steps: Photos/Video → Details → Price &amp; Publish
+                      </span>
+                    </>
+                  )}
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
-              {!showCategoryPicker && adsPostingAllowed && storeCodAllowed && (
-                <div className="inline-flex rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-[#0B1211] p-0.5">
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close"
+              className="bk-control hidden sm:flex h-10 w-10 items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          {!showCategoryPicker && (
+            <div className="space-y-2">
+              <div
+                className={`grid gap-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100/80 dark:bg-[#0B1211] p-1 ${
+                  onSwitchToPromote && selfServeAdsAllowed
+                    ? 'grid-cols-3'
+                    : adsPostingAllowed && storeCodAllowed
+                    ? 'grid-cols-2'
+                    : 'grid-cols-1'
+                }`}
+              >
+                {adsPostingAllowed && (
                   <button
                     type="button"
                     onClick={() => setListingMode('classified_ad')}
-                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors min-h-[34px] ${
+                    className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors min-h-[44px] sm:min-h-[38px] ${
                       listingMode === 'classified_ad'
                         ? 'bg-white dark:bg-[#121C1B] text-[#0D4A47] dark:text-emerald-300 shadow-xs'
-                        : 'text-slate-600 dark:text-slate-400'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
-                    <Megaphone className="h-3.5 w-3.5 hidden sm:inline" />
-                    Ad Post
+                    <Megaphone className="h-3.5 w-3.5 shrink-0" />
+                    <span>Post Ad</span>
                   </button>
+                )}
+
+                {storeCodAllowed && (
                   <button
                     type="button"
                     onClick={switchToStoreMode}
-                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors min-h-[34px] ${
+                    className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors min-h-[44px] sm:min-h-[38px] ${
                       listingMode === 'store_product'
                         ? 'bg-white dark:bg-[#121C1B] text-[#0D4A47] dark:text-emerald-300 shadow-xs'
-                        : 'text-slate-600 dark:text-slate-400'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
-                    <Store className="h-3.5 w-3.5 hidden sm:inline" />
-                    Store Item
+                    <Store className="h-3.5 w-3.5 shrink-0" />
+                    <span>Shop Product</span>
                   </button>
-                </div>
-              )}
+                )}
 
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Close"
-                className="bk-control hidden sm:flex h-9 w-9 items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
-              >
-                <X className="h-4 w-4" />
-              </button>
+                {onSwitchToPromote && selfServeAdsAllowed && (
+                  <button
+                    type="button"
+                    onClick={onSwitchToPromote}
+                    className="flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors min-h-[44px] sm:min-h-[38px] text-[#C93B1C] dark:text-[#FF8A6B] hover:bg-white/80 dark:hover:bg-[#121C1B]/80"
+                  >
+                    <Flame className="h-3.5 w-3.5 shrink-0" />
+                    <span>Boost / Ad</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Guided 3-Step Readiness Strip */}
+              <div className="grid grid-cols-3 gap-1.5 sm:gap-2 text-[11px]">
+                <div
+                  className={`flex items-center justify-center sm:justify-start gap-1 rounded-lg border px-2 py-1.5 font-medium whitespace-nowrap ${
+                    mediaReady
+                      ? 'border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/70 dark:bg-emerald-950/25 text-emerald-800 dark:text-emerald-300'
+                      : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  <CheckCircle2
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      mediaReady ? 'text-emerald-600 dark:text-emerald-400' : 'opacity-40'
+                    }`}
+                  />
+                  <span>1. Media</span>
+                </div>
+                <div
+                  className={`flex items-center justify-center sm:justify-start gap-1 rounded-lg border px-2 py-1.5 font-medium whitespace-nowrap ${
+                    stepTwoReady
+                      ? 'border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/70 dark:bg-emerald-950/25 text-emerald-800 dark:text-emerald-300'
+                      : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  <CheckCircle2
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      stepTwoReady ? 'text-emerald-600 dark:text-emerald-400' : 'opacity-40'
+                    }`}
+                  />
+                  <span>2. {listingMode === 'store_product' ? 'Shop' : 'Details'}</span>
+                </div>
+                <div
+                  className={`flex items-center justify-center sm:justify-start gap-1 rounded-lg border px-2 py-1.5 font-medium whitespace-nowrap ${
+                    priceReady
+                      ? 'border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/70 dark:bg-emerald-950/25 text-emerald-800 dark:text-emerald-300'
+                      : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  <CheckCircle2
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      priceReady ? 'text-emerald-600 dark:text-emerald-400' : 'opacity-40'
+                    }`}
+                  />
+                  <span>3. Price</span>
+                </div>
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-1 flex-col overflow-hidden">
-          <div className="flex-1 overflow-y-auto space-y-5 p-5 sm:p-6">
+        <form onSubmit={(e) => void handleSubmit(e, false)} className="flex flex-1 flex-col overflow-hidden">
+          <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
             {pendingDraft && !showCategoryPicker && (
               <div className="bk-control flex flex-wrap items-center justify-between gap-2.5 border border-[#0D4A47]/25 dark:border-emerald-700/40 bg-[#0D4A47]/5 dark:bg-emerald-950/25 px-3.5 py-2.5 text-xs">
                 <div className="min-w-0">
@@ -1193,8 +1721,15 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
 
             {!user && (
               <div className="bk-control flex flex-wrap items-center justify-between gap-3 border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-3.5 text-xs text-amber-900 dark:text-amber-200">
-                <span>Sign in or create a free account to publish in {homeCountry.name}.</span>
+                <span>Sign in or create a free account to publish in {homeCountry.name} ({homeCountry.currency}).</span>
                 <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowLocationPicker(true)}
+                    className="bk-control min-h-[36px] border border-amber-400/70 bg-white/80 dark:bg-slate-900/60 px-3 py-1.5 font-semibold text-amber-900 dark:text-amber-100 hover:bg-white cursor-pointer"
+                  >
+                    Switch Country
+                  </button>
                   <button
                     type="button"
                     onClick={() => openAuthModal('login')}
@@ -1210,6 +1745,15 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                     Register Free
                   </button>
                 </div>
+              </div>
+            )}
+
+            {user && userPublic && browseCountry.code !== homeCountry.code && (
+              <div className="bk-control flex flex-wrap items-center gap-2 border border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/30 p-3 text-xs text-sky-900 dark:text-sky-200">
+                <Globe className="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" />
+                <span>
+                  You are browsing <strong>{browseCountry.name}</strong>. For buyer trust, new listings always publish to your registered country: <strong>{homeCountry.name} ({homeCountry.code})</strong>.
+                </span>
               </div>
             )}
 
@@ -1397,312 +1941,596 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                 )}
               </div>
             ) : (
-              /* ==================== MAIN 15-SECOND SNAP & SELL CANVAS ==================== */
-              <div className="space-y-5">
-                {/* Store Bar (Only shown when selling a Store Item) */}
-                {listingMode === 'store_product' && (
-                  <div className="bk-control grid grid-cols-1 gap-3 border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B1211] p-3.5 sm:grid-cols-12">
-                    <div className="sm:col-span-6">
-                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                        Store Name *
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        maxLength={BLUEPRINT_LIMITS.STORE_NAME_MAX}
-                        value={storeName}
-                        onChange={(e) => setStoreName(e.target.value)}
-                        placeholder="e.g. City Tech Store"
-                        className="bk-control mt-1 w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-2 text-xs text-slate-900 dark:text-slate-100 min-h-[40px]"
-                      />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                        Stock
-                      </label>
-                      <input
-                        type="number"
-                        min={1}
-                        max={10000}
-                        value={stockQty}
-                        onChange={(e) => setStockQty(e.target.value)}
-                        className="bk-control mt-1 w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-2 font-mono-tabular text-xs text-slate-900 dark:text-slate-100 min-h-[40px]"
-                      />
-                    </div>
-                    <div className="sm:col-span-4 flex items-end">
-                      <button
-                        type="button"
-                        onClick={() => setCodAvailable((v) => !v)}
-                        className={`bk-control w-full border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer min-h-[40px] ${
-                          codAvailable
-                            ? 'bk-active-primary'
-                            : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300'
-                        }`}
-                      >
-                        {codAvailable ? 'Cash on Delivery ✓' : 'Prepaid / Pickup Only'}
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {/* 0. ONE-TAP COUNTRY SHORTCUTS (Easiest start for mobile & desktop) */}
-                {countryShortcuts.length > 0 && (
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                        Quick Sell in {homeCountry.name}
+              /* ==================== GUIDED 1-2-3 SNAP, SHOP & SELL WORKSPACE ==================== */
+              <div className="lg:grid lg:grid-cols-12 lg:gap-6 items-start space-y-5 lg:space-y-0">
+                <div className="lg:col-span-8 space-y-5">
+                  {/* Clear Identity Mode Explanation */}
+                  {listingMode === 'classified_ad' ? (
+                    <div className="bk-control flex flex-wrap items-center justify-between gap-2 border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B1211] px-3.5 py-2.5 text-xs">
+                      <span className="text-slate-700 dark:text-slate-200">
+                        <strong className="font-semibold">Personal Ad Post</strong>
+                        {userPublic?.username ? ` · @${userPublic.username}` : ''} — Shows in Marketplace Ads Feed.
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => setShowCategoryPicker(true)}
-                        className="text-[11px] font-semibold bk-primary-text hover:underline cursor-pointer"
-                      >
-                        All Categories ›
-                      </button>
-                    </div>
-                    <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
-                      {countryShortcuts.map((sc) => {
-                        const active = vertical === sc.vertical && category === sc.category;
-                        return (
-                          <button
-                            key={sc.id}
-                            type="button"
-                            onClick={() => {
-                              if (listingMode === 'store_product' && sc.vertical === 'real_estate') {
-                                setListingMode('classified_ad');
-                              }
-                              setVertical(sc.vertical);
-                              setCategory(sc.category);
-                              const subs = getSubcategoriesForCategory(sc.category);
-                              setSubcategory(subs[0] || '');
-                              if (sc.defaultFuelType && sc.vertical === 'auto') {
-                                setFuelType(sc.defaultFuelType);
-                              }
-                              setCategoryManuallyLocked(true);
-                              setAutoMatched(false);
-                            }}
-                            className={`bk-control inline-flex items-center gap-2 border px-2.5 py-2 text-left whitespace-nowrap shrink-0 cursor-pointer transition-colors min-h-[44px] ${
-                              active
-                                ? 'bk-border-primary bg-[#0D4A47]/8 dark:bg-emerald-950/35 ring-1 ring-[var(--bk-primary)]/20'
-                                : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121C1B] bk-hover-primary'
-                            }`}
-                          >
-                            <BrandBadgeIcon
-                              iconKey={sc.iconKey}
-                              brandName={sc.label}
-                              brandColor={sc.color}
-                              size="sm"
-                            />
-                            <div className="min-w-0">
-                              <p className="text-xs font-bold text-slate-900 dark:text-white leading-tight">
-                                {sc.label}
-                              </p>
-                              <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-tight">
-                                {sc.easySub}
-                              </p>
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {/* 1. PHOTOS — Clean Dropzone / Camera Snap */}
-                <div
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    setIsDragOverPhotos(true);
-                  }}
-                  onDragLeave={() => setIsDragOverPhotos(false)}
-                  onDrop={(e) => void handleDropPhotos(e)}
-                  className={`rounded-2xl border-2 border-dashed p-4 transition-colors ${
-                    isDragOverPhotos
-                      ? 'border-[#0D4A47] bg-[#0D4A47]/5 dark:border-emerald-400'
-                      : 'border-slate-300 dark:border-slate-700 bg-slate-50/50 dark:bg-[#0B1211]'
-                  }`}
-                >
-                  {imageUrls.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center py-2 text-center space-y-3">
-                      <div className="flex flex-wrap items-center justify-center gap-2.5">
-                        <label
-                          className={`bk-control bk-btn-primary inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold cursor-pointer min-h-[44px] ${
-                            uploadingPhotos ? 'opacity-60 pointer-events-none' : ''
-                          }`}
-                        >
-                          {uploadingPhotos ? (
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                          ) : (
-                            <Camera className="h-4 w-4" />
-                          )}
-                          {uploadingPhotos ? 'Uploading...' : 'Take Photo'}
-                          <input
-                            type="file"
-                            accept="image/*"
-                            capture="environment"
-                            onChange={(e) => void handlePhotoFilesUpload(e)}
-                            className="hidden"
-                          />
-                        </label>
-
-                        <label
-                          className={`bk-control inline-flex items-center gap-2 border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-4 py-2.5 text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer min-h-[44px] ${
-                            uploadingPhotos ? 'opacity-60 pointer-events-none' : ''
-                          }`}
-                        >
-                          <Upload className="h-4 w-4" />
-                          Choose Photos
-                          <input
-                            type="file"
-                            accept="image/*"
-                            multiple
-                            onChange={(e) => void handlePhotoFilesUpload(e)}
-                            className="hidden"
-                          />
-                        </label>
-                      </div>
-
-                      <div className="flex flex-wrap items-center justify-center gap-3 text-[11px] text-slate-500 dark:text-slate-400">
-                        <span>Up to {BLUEPRINT_LIMITS.MAX_IMAGES} photos (or drag &amp; drop)</span>
-                        <span>·</span>
+                      {storeCodAllowed && (
                         <button
                           type="button"
-                          onClick={() => setShowPresetPhotos((v) => !v)}
-                          className="font-medium bk-primary-text hover:underline cursor-pointer"
+                          onClick={switchToStoreMode}
+                          className="font-semibold bk-primary-text hover:underline cursor-pointer whitespace-nowrap"
                         >
-                          {showPresetPhotos ? 'Hide sample photos' : 'Use a sample photo'}
+                          Upload to Shop instead →
                         </button>
-                      </div>
+                      )}
                     </div>
                   ) : (
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-                          Photos ({imageUrls.length}/{BLUEPRINT_LIMITS.MAX_IMAGES})
+                    <div className="bk-control flex flex-wrap items-center justify-between gap-2 border border-[#0D4A47]/25 dark:border-emerald-800/50 bg-[#0D4A47]/5 dark:bg-emerald-950/25 px-3.5 py-2.5 text-xs">
+                      <span className="text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 min-w-0">
+                        <Store className="h-4 w-4 bk-accent-text shrink-0" />
+                        <span className="truncate">
+                          <strong className="font-semibold">
+                            {activeSelectedShop
+                              ? `${activeSelectedShop.shopName} (@${activeSelectedShop.shopUsername})`
+                              : 'Shop Product Upload'}
+                          </strong>{' '}
+                          · Supports COD, Buy Link, Video &amp; 5 #Hashtags
                         </span>
-                        <div className="flex items-center gap-2">
-                          <label className="text-xs font-semibold bk-primary-text hover:underline cursor-pointer">
-                            Camera
-                            <input
-                              type="file"
-                              accept="image/*"
-                              capture="environment"
-                              onChange={(e) => void handlePhotoFilesUpload(e)}
-                              className="hidden"
-                            />
-                          </label>
-                          <span className="text-slate-300 dark:text-slate-700">·</span>
-                          <button
-                            type="button"
-                            onClick={() => setShowPresetPhotos((v) => !v)}
-                            className="text-xs font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
-                          >
-                            {showPresetPhotos ? 'Hide samples' : 'Samples'}
-                          </button>
-                        </div>
-                      </div>
+                      </span>
+                      <span className="font-mono-tabular text-[11px] font-semibold bk-primary-text shrink-0">
+                        {myShops.length}/{usageQuota.maxShops < 0 ? '∞' : usageQuota.maxShops} Shops
+                      </span>
+                    </div>
+                  )}
 
-                      <div className="grid grid-cols-5 gap-2">
-                        {imageUrls.map((url, idx) => (
-                          <div
-                            key={`${url}_${idx}`}
-                            className={`bk-control group relative overflow-hidden border-2 aspect-square ${
-                              idx === 0
-                                ? 'bk-active-accent'
-                                : 'border-slate-200 dark:border-slate-700'
-                            }`}
-                          >
-                            <img
-                              src={url}
-                              alt={`Upload ${idx + 1}`}
-                              referrerPolicy="no-referrer"
-                              className="h-full w-full object-cover"
+                  {/* 0. ONE-TAP COUNTRY SHORTCUTS */}
+                  {countryShortcuts.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          1-Tap Quick Start · {homeCountry.name}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setShowCategoryPicker(true)}
+                          className="text-[11px] font-semibold bk-primary-text hover:underline cursor-pointer"
+                        >
+                          All Categories ›
+                        </button>
+                      </div>
+                      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                        {countryShortcuts.map((sc) => {
+                          const active = vertical === sc.vertical && category === sc.category;
+                          return (
+                            <button
+                              key={sc.id}
+                              type="button"
+                              onClick={() => {
+                                if (listingMode === 'store_product' && sc.vertical === 'real_estate') {
+                                  setListingMode('classified_ad');
+                                }
+                                setVertical(sc.vertical);
+                                setCategory(sc.category);
+                                const subs = getSubcategoriesForCategory(sc.category, homeCountry.code);
+                                setSubcategory(subs[0] || '');
+                                if (sc.defaultFuelType && sc.vertical === 'auto') {
+                                  setFuelType(sc.defaultFuelType);
+                                }
+                                setCategoryManuallyLocked(true);
+                                setAutoMatched(false);
+                              }}
+                              className={`bk-control inline-flex items-center gap-2 border px-2.5 py-2 text-left whitespace-nowrap shrink-0 cursor-pointer transition-colors min-h-[44px] ${
+                                active
+                                  ? 'bk-border-primary bg-[#0D4A47]/8 dark:bg-emerald-950/35 ring-1 ring-[var(--bk-primary)]/20'
+                                  : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121C1B] bk-hover-primary'
+                              }`}
+                            >
+                              <BrandBadgeIcon
+                                iconKey={sc.iconKey}
+                                brandName={sc.label}
+                                brandColor={sc.color}
+                                size="sm"
+                              />
+                              <div className="min-w-0">
+                                <p className="text-xs font-bold text-slate-900 dark:text-white leading-tight">
+                                  {sc.label}
+                                </p>
+                                <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-tight">
+                                  {sc.easySub}
+                                </p>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* STEP 1 · PHOTOS & SHORT VIDEO */}
+                  <section className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="inline-flex items-center gap-1.5 font-display text-sm font-bold text-slate-900 dark:text-white">
+                        <Camera className="h-4 w-4 bk-primary-text shrink-0" />
+                        <span>Step 1 · Photos {videoAllowed ? '& Short Video' : ''}</span>
+                        {imageUrls.length > 0 && (
+                          <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        )}
+                      </h3>
+                      <span className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                        {imageUrls.length}/{BLUEPRINT_LIMITS.MAX_IMAGES} photos
+                      </span>
+                    </div>
+
+                    <div
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setIsDragOverPhotos(true);
+                      }}
+                      onDragLeave={() => setIsDragOverPhotos(false)}
+                      onDrop={(e) => void handleDropPhotos(e)}
+                      className={`rounded-2xl border-2 border-dashed p-4 transition-colors ${
+                        isDragOverPhotos
+                          ? 'border-[#0D4A47] bg-[#0D4A47]/8 dark:border-emerald-400 dark:bg-emerald-950/30'
+                          : 'border-slate-300 dark:border-slate-700 bg-slate-50/50 dark:bg-[#0B1211]'
+                      }`}
+                    >
+                      {uploadingPhotos && photoUploadProgress && (
+                        <div className="mb-3 space-y-1.5 rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/80 dark:bg-emerald-950/40 px-3 py-2">
+                          <div className="flex items-center justify-between text-xs font-semibold text-emerald-900 dark:text-emerald-200">
+                            <span className="inline-flex items-center gap-1.5">
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              Uploading photo {photoUploadProgress.current} of {photoUploadProgress.total}...
+                            </span>
+                            <span className="font-mono-tabular">
+                              {Math.round((photoUploadProgress.current / Math.max(1, photoUploadProgress.total)) * 100)}%
+                            </span>
+                          </div>
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-emerald-200/70 dark:bg-emerald-900/60">
+                            <div
+                              className="h-full bg-[#0D4A47] dark:bg-emerald-400 transition-all duration-200"
+                              style={{
+                                width: `${Math.round((photoUploadProgress.current / Math.max(1, photoUploadProgress.total)) * 100)}%`,
+                              }}
                             />
-                            <div className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-black/65 px-1.5 py-1 text-[10px] text-white">
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Hidden direct native camera & gallery inputs */}
+                      <input
+                        ref={nativePhotoCameraRef}
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        onChange={(e) => void handlePhotoFilesUpload(e)}
+                        className="hidden"
+                      />
+                      <input
+                        ref={photoGalleryRef}
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        onChange={(e) => void handlePhotoFilesUpload(e)}
+                        className="hidden"
+                      />
+
+                      {imageUrls.length === 0 ? (
+                        <div className="space-y-3">
+                          <div className="grid grid-cols-2 gap-2.5">
+                            <button
+                              type="button"
+                              disabled={uploadingPhotos}
+                              onClick={() => setLiveCaptureMode('photo')}
+                              className="bk-control bk-btn-primary flex flex-col items-center justify-center gap-1 px-3 py-3 text-center cursor-pointer min-h-[68px] disabled:opacity-60 active:scale-[0.98] transition-transform"
+                            >
+                              <div className="flex items-center gap-1.5 text-xs sm:text-sm font-bold whitespace-nowrap">
+                                {uploadingPhotos ? (
+                                  <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+                                ) : (
+                                  <Camera className="h-4 w-4 shrink-0" />
+                                )}
+                                <span>{uploadingPhotos ? 'Uploading...' : 'Take Photo'}</span>
+                              </div>
+                              <span className="text-[10px] font-medium opacity-85">
+                                Open live camera
+                              </span>
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={uploadingPhotos}
+                              onClick={() => photoGalleryRef.current?.click()}
+                              className="bk-control flex flex-col items-center justify-center gap-1 border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-3 text-center text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer min-h-[68px] disabled:opacity-60 active:scale-[0.98] transition-transform"
+                            >
+                              <div className="flex items-center gap-1.5 text-xs sm:text-sm font-bold whitespace-nowrap">
+                                <ImagePlus className="h-4 w-4 bk-primary-text shrink-0" />
+                                <span>Photo Gallery</span>
+                              </div>
+                              <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                                Pick up to {BLUEPRINT_LIMITS.MAX_IMAGES}
+                              </span>
+                            </button>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 px-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                            <span className="inline-flex items-center gap-1.5 font-medium">
+                              <span>
+                                0 / {BLUEPRINT_LIMITS.MAX_IMAGES} photos
+                              </span>
+                              <span className="hidden sm:inline-flex items-center gap-1 text-slate-400 dark:text-slate-500">
+                                · <ClipboardPaste className="h-3 w-3" /> Drag &amp; drop or Ctrl+V
+                              </span>
+                            </span>
+                            <div className="flex items-center gap-3">
                               <button
                                 type="button"
-                                onClick={() => {
-                                  if (idx === 0) return;
-                                  setImageUrls((prev) => [
-                                    prev[idx],
-                                    ...prev.filter((_, i) => i !== idx),
-                                  ]);
-                                }}
-                                className="font-semibold hover:underline cursor-pointer"
+                                onClick={() => setShowQuickPhotoUrl((v) => !v)}
+                                className="inline-flex items-center gap-1 font-semibold bk-primary-text hover:underline cursor-pointer"
                               >
-                                {idx === 0 ? 'Cover' : 'Cover'}
+                                <Link2 className="h-3.5 w-3.5" />
+                                Paste URL
                               </button>
                               <button
                                 type="button"
-                                aria-label="Remove photo"
-                                onClick={() =>
-                                  setImageUrls((prev) => prev.filter((_, i) => i !== idx))
-                                }
-                                className="text-red-300 hover:text-red-200 cursor-pointer"
+                                onClick={() => setShowPresetPhotos((v) => !v)}
+                                className="inline-flex items-center gap-1 font-semibold bk-primary-text hover:underline cursor-pointer"
                               >
-                                <Trash2 className="h-3 w-3" />
+                                <Sparkles className="h-3.5 w-3.5" />
+                                {showPresetPhotos ? 'Hide' : 'Samples'}
                               </button>
                             </div>
                           </div>
-                        ))}
+                        </div>
+                      ) : (
+                        <div className="space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100">
+                              <Star className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+                              Cover: Photo #1 ({imageUrls.length}/{BLUEPRINT_LIMITS.MAX_IMAGES})
+                            </span>
+                            <div className="flex flex-wrap items-center gap-2 text-xs">
+                              {imageUrls.length < BLUEPRINT_LIMITS.MAX_IMAGES && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => setLiveCaptureMode('photo')}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-[#0D4A47]/10 dark:bg-emerald-950/50 px-2 py-1 font-semibold bk-primary-text hover:bg-[#0D4A47]/15 cursor-pointer"
+                                  >
+                                    <Camera className="h-3.5 w-3.5" />
+                                    Camera
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => photoGalleryRef.current?.click()}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-2 py-1 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 cursor-pointer"
+                                  >
+                                    <ImagePlus className="h-3.5 w-3.5" />
+                                    Gallery
+                                  </button>
+                                </>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => setShowQuickPhotoUrl((v) => !v)}
+                                className="inline-flex items-center gap-1 font-medium text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white cursor-pointer"
+                              >
+                                <Link2 className="h-3.5 w-3.5" />
+                                URL
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setShowPresetPhotos((v) => !v)}
+                                className="inline-flex items-center gap-1 font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                              >
+                                <Sparkles className="h-3.5 w-3.5" />
+                                {showPresetPhotos ? 'Hide' : 'Samples'}
+                              </button>
+                            </div>
+                          </div>
 
-                        {imageUrls.length < BLUEPRINT_LIMITS.MAX_IMAGES && (
-                          <label className="bk-control flex aspect-square cursor-pointer flex-col items-center justify-center border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] text-slate-500 hover:border-[#0D4A47] hover:text-[#0D4A47] dark:hover:text-emerald-300">
-                            {uploadingPhotos ? (
-                              <Loader2 className="h-4 w-4 animate-spin" />
-                            ) : (
-                              <Plus className="h-5 w-5" />
+                          <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
+                            {imageUrls.map((url, idx) => {
+                              const safeImg = toSafeMediaUrl(url, { allowImageDataUrl: true }) || '';
+                              return (
+                                <div
+                                  key={`${url}_${idx}`}
+                                  className={`bk-control group relative overflow-hidden border-2 aspect-square ${
+                                    idx === 0
+                                      ? 'bk-active-accent'
+                                      : 'border-slate-200 dark:border-slate-700'
+                                  }`}
+                                >
+                                  <img
+                                    src={safeImg}
+                                    alt={`Upload ${idx + 1}`}
+                                    referrerPolicy="no-referrer"
+                                    className="h-full w-full object-cover"
+                                  />
+                                  <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-1 bg-black/75 px-1.5 py-1 text-[10px] text-white">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (idx === 0) return;
+                                        setImageUrls((prev) => [
+                                          prev[idx],
+                                          ...prev.filter((_, i) => i !== idx),
+                                        ]);
+                                      }}
+                                      className="inline-flex items-center gap-0.5 font-semibold hover:underline cursor-pointer"
+                                      title={idx === 0 ? 'Cover photo' : 'Make Cover photo'}
+                                    >
+                                      {idx === 0 && <Star className="h-2.5 w-2.5 fill-amber-400 text-amber-400" />}
+                                      {idx === 0 ? 'Cover' : 'Set #1'}
+                                    </button>
+                                    <div className="flex items-center gap-1">
+                                      {idx > 0 && (
+                                        <button
+                                          type="button"
+                                          aria-label="Move photo left"
+                                          onClick={() =>
+                                            setImageUrls((prev) => {
+                                              const next = [...prev];
+                                              [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+                                              return next;
+                                            })
+                                          }
+                                          className="hover:text-emerald-300 cursor-pointer"
+                                        >
+                                          <ArrowLeft className="h-3 w-3" />
+                                        </button>
+                                      )}
+                                      {idx < imageUrls.length - 1 && (
+                                        <button
+                                          type="button"
+                                          aria-label="Move photo right"
+                                          onClick={() =>
+                                            setImageUrls((prev) => {
+                                              const next = [...prev];
+                                              [next[idx + 1], next[idx]] = [next[idx], next[idx + 1]];
+                                              return next;
+                                            })
+                                          }
+                                          className="hover:text-emerald-300 cursor-pointer"
+                                        >
+                                          <ArrowRight className="h-3 w-3" />
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        aria-label="Remove photo"
+                                        onClick={() =>
+                                          setImageUrls((prev) => prev.filter((_, i) => i !== idx))
+                                        }
+                                        className="text-red-300 hover:text-red-200 cursor-pointer"
+                                      >
+                                        <Trash2 className="h-3 w-3" />
+                                      </button>
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })}
+
+                            {imageUrls.length < BLUEPRINT_LIMITS.MAX_IMAGES && (
+                              <button
+                                type="button"
+                                disabled={uploadingPhotos}
+                                onClick={() => photoGalleryRef.current?.click()}
+                                className="bk-control flex aspect-square cursor-pointer flex-col items-center justify-center border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] text-slate-500 hover:border-[#0D4A47] hover:text-[#0D4A47] dark:hover:text-emerald-300 disabled:opacity-60"
+                              >
+                                {uploadingPhotos ? (
+                                  <Loader2 className="h-4 w-4 animate-spin" />
+                                ) : (
+                                  <ImagePlus className="h-5 w-5" />
+                                )}
+                                <span className="mt-1 text-[10px] font-semibold">Add Photo</span>
+                              </button>
                             )}
-                            <span className="mt-0.5 text-[10px] font-medium">Add</span>
+                          </div>
+                        </div>
+                      )}
+
+                      {showQuickPhotoUrl && (
+                        <div className="mt-3 flex flex-col sm:flex-row gap-2 border-t border-slate-200/70 dark:border-slate-800 pt-3">
+                          <input
+                            type="url"
+                            maxLength={500}
+                            value={customImageUrl}
+                            onChange={(e) => setCustomImageUrl(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleAddCustomImageUrl();
+                              }
+                            }}
+                            placeholder="Paste https:// image URL"
+                            className="bk-control flex-1 border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-2 text-xs min-h-[40px]"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleAddCustomImageUrl}
+                            className="bk-control bk-btn-primary inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold cursor-pointer min-h-[40px]"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            Add Photo
+                          </button>
+                        </div>
+                      )}
+
+                      {showPresetPhotos && (
+                        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-200/70 dark:border-slate-800 pt-3">
+                          <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
+                            <Sparkles className="h-3 w-3" />
+                            Samples:
+                          </span>
+                          {PRESET_LISTING_IMAGES.map((preset) => (
+                            <button
+                              key={preset.url}
+                              type="button"
+                              onClick={() => {
+                                setImageUrls((prev) => {
+                                  if (prev.includes(preset.url)) {
+                                    return [preset.url, ...prev.filter((u) => u !== preset.url)];
+                                  }
+                                  return [preset.url, ...prev].slice(0, BLUEPRINT_LIMITS.MAX_IMAGES);
+                                });
+                                setShowPresetPhotos(false);
+                              }}
+                              className="bk-control h-10 w-10 overflow-hidden border border-slate-200 dark:border-slate-800 opacity-85 hover:opacity-100 cursor-pointer"
+                              title={preset.label}
+                            >
+                              <img
+                                src={preset.url}
+                                alt={preset.label}
+                                referrerPolicy="no-referrer"
+                                className="h-full w-full object-cover"
+                              />
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Inline Short Video Reel: Direct Live Recorder + Video Gallery */}
+                    {videoAllowed && (
+                      <div
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          setIsDragOverVideo(true);
+                        }}
+                        onDragLeave={() => setIsDragOverVideo(false)}
+                        onDrop={(e) => void handleDropVideo(e)}
+                        className={`bk-control border-2 border-dashed p-3 space-y-2.5 transition-colors ${
+                          isDragOverVideo
+                            ? 'border-[#0D4A47] bg-[#0D4A47]/8 dark:border-emerald-400 dark:bg-emerald-950/30'
+                            : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-[#0B1211]'
+                        }`}
+                      >
+                        {/* Hidden direct native video camera & video gallery inputs */}
+                        <input
+                          ref={nativeVideoCameraRef}
+                          type="file"
+                          accept="video/*"
+                          capture="environment"
+                          onChange={(e) => void handleVideoFileUpload(e)}
+                          className="hidden"
+                        />
+                        <input
+                          ref={videoGalleryRef}
+                          type="file"
+                          accept="video/*"
+                          onChange={(e) => void handleVideoFileUpload(e)}
+                          className="hidden"
+                        />
+
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100 min-w-0">
+                            <Film className="h-4 w-4 bk-accent-text shrink-0" />
+                            <span className="truncate">
+                              {listingMode === 'store_product'
+                                ? 'Product Video (Optional)'
+                                : 'Short Video (Optional)'}
+                            </span>
+                            {safeVideoPreviewUrl && (
+                              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                            )}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setShowVideoUrlInput((v) => !v)}
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold bk-primary-text hover:underline cursor-pointer shrink-0 whitespace-nowrap"
+                          >
+                            <Link2 className="h-3.5 w-3.5" />
+                            {showVideoUrlInput ? 'Hide link' : 'Paste link'}
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <button
+                            type="button"
+                            disabled={uploadingVideo}
+                            onClick={() => setLiveCaptureMode('video')}
+                            className="bk-control flex flex-col items-center justify-center gap-0.5 border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-2.5 text-center text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer min-h-[56px] disabled:opacity-60 active:scale-[0.98] transition-transform"
+                          >
+                            <div className="flex items-center gap-1.5 text-xs sm:text-sm font-bold whitespace-nowrap">
+                              <Video className="h-4 w-4 bk-accent-text shrink-0" />
+                              <span>Record Video</span>
+                            </div>
+                            <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                              Live up to 30s
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={uploadingVideo}
+                            onClick={() => videoGalleryRef.current?.click()}
+                            className="bk-control bk-btn-primary flex flex-col items-center justify-center gap-0.5 px-3 py-2.5 text-center cursor-pointer min-h-[56px] disabled:opacity-60 active:scale-[0.98] transition-transform"
+                          >
+                            <div className="flex items-center gap-1.5 text-xs sm:text-sm font-bold whitespace-nowrap">
+                              {uploadingVideo ? (
+                                <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+                              ) : (
+                                <Upload className="h-4 w-4 shrink-0" />
+                              )}
+                              <span>
+                                {uploadingVideo
+                                  ? 'Uploading...'
+                                  : videoUrl
+                                  ? 'Replace Video'
+                                  : 'Video Gallery'}
+                              </span>
+                            </div>
+                            <span className="text-[10px] font-medium opacity-85">
+                              {uploadingVideo ? 'Please wait' : 'Open phone videos'}
+                            </span>
+                          </button>
+                        </div>
+
+                        {(showVideoUrlInput || (videoUrl && !safeVideoPreviewUrl)) && (
+                          <div className="relative flex items-center pt-0.5">
+                            <Link2 className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-slate-400" />
                             <input
-                              type="file"
-                              accept="image/*"
-                              multiple
-                              onChange={(e) => void handlePhotoFilesUpload(e)}
-                              className="hidden"
+                              type="url"
+                              maxLength={500}
+                              value={videoUrl}
+                              onChange={(e) => setVideoUrl(e.target.value)}
+                              placeholder="Paste https:// video URL"
+                              className="bk-control w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] pl-8 pr-3 py-2 text-xs min-h-[40px]"
                             />
-                          </label>
+                          </div>
+                        )}
+
+                        {safeVideoPreviewUrl && (
+                          <div className="relative overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700 bg-black">
+                            <video
+                              src={safeVideoPreviewUrl}
+                              controls
+                              playsInline
+                              preload="metadata"
+                              className="max-h-44 w-full object-contain"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setVideoUrl('')}
+                              aria-label="Remove video"
+                              className="absolute right-2 top-2 rounded-lg bg-black/75 p-1.5 text-white hover:bg-black cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
                         )}
                       </div>
-                    </div>
-                  )}
+                    )}
+                  </section>
 
-                  {showPresetPhotos && (
-                    <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-200/70 dark:border-slate-800 pt-3">
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                        Samples:
-                      </span>
-                      {PRESET_LISTING_IMAGES.map((preset) => (
-                        <button
-                          key={preset.url}
-                          type="button"
-                          onClick={() => {
-                            setImageUrls((prev) => {
-                              if (prev.includes(preset.url)) {
-                                return [preset.url, ...prev.filter((u) => u !== preset.url)];
-                              }
-                              return [preset.url, ...prev].slice(0, BLUEPRINT_LIMITS.MAX_IMAGES);
-                            });
-                            setShowPresetPhotos(false);
-                          }}
-                          className="bk-control h-10 w-10 overflow-hidden border border-slate-200 dark:border-slate-800 opacity-85 hover:opacity-100 cursor-pointer"
-                          title={preset.label}
-                        >
-                          <img
-                            src={preset.url}
-                            alt={preset.label}
-                            referrerPolicy="no-referrer"
-                            className="h-full w-full object-cover"
-                          />
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* 2. TITLE + AUTO-MATCHED CATEGORY */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
+                  {/* STEP 2 · TITLE, AUTO-CATEGORY & SHOP DETAILS */}
+                  <div className="space-y-2 pt-1">
+                    <h3 className="inline-flex items-center gap-1.5 font-display text-sm font-bold text-slate-900 dark:text-white">
+                      <Tags className="h-4 w-4 bk-primary-text shrink-0" />
+                      <span>Step 2 · Title, Category {listingMode === 'store_product' ? '& Shop Info' : '& Details'}</span>
+                      {title.trim().length >= BLUEPRINT_LIMITS.TITLE_MIN && (
+                        <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      )}
+                    </h3>
+                    <div className="flex items-center justify-between gap-2">
                     <label
                       htmlFor="bk-sell-title"
                       className="block text-xs font-semibold text-slate-700 dark:text-slate-200"
@@ -2211,8 +3039,320 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                   );
                 })()}
 
-                {/* 3. PRICE & CONDITION */}
-                <div className="space-y-3">
+                {/* Schema-Driven Dynamic Fields (Country-Aware: PTA, Units, COE, Ownership, etc.) */}
+                {(() => {
+                  const taxMap = mapLegacyCategoryToTaxonomy(category, subcategory || undefined);
+                  const schema = resolveListingFormSchema(taxMap.categoryId, homeCountry.code);
+                  return (
+                    <DynamicSchemaFields
+                      fields={schema.fields}
+                      values={dynamicAttributes}
+                      onChange={(fieldId, val) =>
+                        setDynamicAttributes((prev) => ({ ...prev, [fieldId]: val }))
+                      }
+                      countryCode={homeCountry.code}
+                      areaValue={taxAreaValue}
+                      areaUnit={taxAreaUnit}
+                      onChangeArea={(val, unit) => {
+                        setTaxAreaValue(val);
+                        setTaxAreaUnit(unit);
+                        const num = Number(val);
+                        if (Number.isFinite(num) && num > 0 && vertical === 'real_estate') {
+                          setAreaSqFt(String(Math.round(convertMeasurement(num, unit, 'sqft'))));
+                        }
+                      }}
+                    />
+                  );
+                })()}
+
+                {/* Shop & Inventory Studio (Rendered cleanly in Step 2 after Title & Category) */}
+                {listingMode === 'store_product' && (
+                  <div className="bk-control space-y-3 border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B1211] p-3.5 sm:p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                          <Store className="h-4 w-4 bk-accent-text" />
+                          <span>Shop &amp; Stock Details</span>
+                          <span className="font-mono-tabular text-[11px] font-semibold bk-primary-text">
+                            ({myShops.length}/{usageQuota.maxShops < 0 ? '∞' : usageQuota.maxShops} Shops)
+                          </span>
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Choose which @shop owns this product, stock level, COD &amp; optional buy link.
+                        </p>
+                      </div>
+                      {user && usageQuota.canCreateShop && shopRegistrationAllowed && (
+                        <button
+                          type="button"
+                          onClick={() => setShowQuickShopBuilder((v) => !v)}
+                          className="bk-btn-primary inline-flex items-center gap-1 px-3 py-1.5 text-[11px] font-semibold cursor-pointer min-h-[38px]"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          <span>{showQuickShopBuilder ? 'Hide Form' : 'New Shop'}</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {showQuickShopBuilder && (
+                      <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#121C1B] p-3 space-y-2.5">
+                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                          <input
+                            type="text"
+                            maxLength={BLUEPRINT_LIMITS.STORE_NAME_MAX}
+                            value={quickShopName}
+                            onChange={(e) => setQuickShopName(e.target.value)}
+                            placeholder="New Shop Display Name"
+                            className="bk-inset rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs min-h-[40px]"
+                          />
+                          <div>
+                            <div className="bk-inset flex items-center rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 min-h-[40px]">
+                              <span className="text-xs font-bold text-slate-400">@</span>
+                              <input
+                                type="text"
+                                maxLength={BLUEPRINT_LIMITS.SHOP_USERNAME_MAX}
+                                value={quickShopUsername}
+                                onChange={(e) =>
+                                  setQuickShopUsername(
+                                    e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_').replace(/_+/g, '_')
+                                  )
+                                }
+                                placeholder="unique_shop_handle"
+                                className="w-full bg-transparent px-1 py-1.5 text-xs focus:outline-none"
+                              />
+                            </div>
+                            {quickShopUsername.trim() && (
+                              <p
+                                className={`mt-0.5 text-[10px] font-medium ${
+                                  quickShopStatus.checking
+                                    ? 'text-slate-400'
+                                    : quickShopStatus.available
+                                    ? 'text-emerald-600 dark:text-emerald-400'
+                                    : 'text-rose-600 dark:text-rose-400'
+                                }`}
+                              >
+                                {quickShopStatus.checking
+                                  ? 'Checking @shopusername...'
+                                  : quickShopStatus.available
+                                  ? 'Shop @username available!'
+                                  : quickShopStatus.reason || 'Unavailable'}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={quickShopCod}
+                              onChange={(e) => setQuickShopCod(e.target.checked)}
+                            />
+                            <span>Cash on Delivery Active</span>
+                          </label>
+                          <button
+                            type="button"
+                            disabled={creatingQuickShop || quickShopStatus.available === false}
+                            onClick={() => void handleCreateQuickShop()}
+                            className="bk-btn-accent px-3.5 py-1.5 text-xs font-semibold cursor-pointer min-h-[38px] disabled:opacity-60"
+                          >
+                            {creatingQuickShop ? 'Creating...' : 'Create & Select Shop'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+                      {myShops.length > 0 ? (
+                        <div className="sm:col-span-6">
+                          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                            Select Registered Shop *
+                          </label>
+                          <select
+                            value={activeSelectedShop?.id || ''}
+                            onChange={(e) => setSelectedShopId(e.target.value)}
+                            className="bk-control mt-1 w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-2 text-xs text-slate-900 dark:text-slate-100 min-h-[42px]"
+                          >
+                            {myShops.map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.shopName} (@{s.shopUsername})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      ) : (
+                        <div className="sm:col-span-6">
+                          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                            Shop Display Name *
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            maxLength={BLUEPRINT_LIMITS.STORE_NAME_MAX}
+                            value={storeName}
+                            onChange={(e) => setStoreName(e.target.value)}
+                            placeholder="e.g. City Tech Store (or tap New Shop)"
+                            className="bk-control mt-1 w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-2 text-xs text-slate-900 dark:text-slate-100 min-h-[42px]"
+                          />
+                        </div>
+                      )}
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                          Stock Qty
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={10000}
+                          value={stockQty}
+                          onChange={(e) => setStockQty(e.target.value)}
+                          className="bk-control mt-1 w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-2 font-mono-tabular text-xs text-slate-900 dark:text-slate-100 min-h-[42px]"
+                        />
+                      </div>
+                      <div className="sm:col-span-4 flex items-end">
+                        <button
+                          type="button"
+                          onClick={() => setCodAvailable((v) => !v)}
+                          className={`bk-control w-full border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer min-h-[42px] ${
+                            codAvailable
+                              ? 'bk-active-primary'
+                              : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                          }`}
+                        >
+                          {codAvailable ? 'Cash on Delivery ✓' : 'Prepaid / Pickup Only'}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                        <Link2 className="h-3.5 w-3.5 bk-accent-text" />
+                        <span>Direct Product Buy Link (Optional HTTPS)</span>
+                      </label>
+                      <input
+                        type="url"
+                        maxLength={500}
+                        value={buyLink}
+                        onChange={(e) => setBuyLink(e.target.value)}
+                        placeholder="https://yourshop.com/product/buy"
+                        className="bk-control mt-1 w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-2 text-xs min-h-[40px]"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                            <Hash className="h-3.5 w-3.5 bk-primary-text" />
+                            <span>Hashtags ({hashtagsList.length}/{BLUEPRINT_LIMITS.MAX_HASHTAGS})</span>
+                          </label>
+                          <button
+                            type="button"
+                            onClick={handleSuggestHashtags}
+                            className="text-[11px] font-semibold bk-primary-text hover:underline cursor-pointer"
+                          >
+                            Auto-Suggest 5
+                          </button>
+                        </div>
+                        <div className="flex gap-1.5">
+                          <input
+                            type="text"
+                            value={hashtagInput}
+                            disabled={hashtagsList.length >= BLUEPRINT_LIMITS.MAX_HASHTAGS}
+                            onChange={(e) => setHashtagInput(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ',') {
+                                e.preventDefault();
+                                handleAddHashtag();
+                              }
+                            }}
+                            placeholder="#wireless, #newarrival..."
+                            className="bk-control flex-1 border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-1.5 text-xs min-h-[40px] disabled:opacity-50"
+                          />
+                          <button
+                            type="button"
+                            disabled={hashtagsList.length >= BLUEPRINT_LIMITS.MAX_HASHTAGS}
+                            onClick={() => handleAddHashtag()}
+                            className="bk-control border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-50 min-h-[40px]"
+                          >
+                            Add
+                          </button>
+                        </div>
+                        {hashtagsList.length > 0 && (
+                          <div className="flex flex-wrap gap-1">
+                            {hashtagsList.map((tag) => (
+                              <button
+                                key={tag}
+                                type="button"
+                                onClick={() =>
+                                  setHashtagsList((prev) => prev.filter((t) => t !== tag))
+                                }
+                                className="inline-flex items-center gap-1 rounded-md border border-[#0D4A47]/25 bg-[#0D4A47]/8 px-2 py-0.5 text-[11px] font-semibold bk-primary-text cursor-pointer"
+                              >
+                                <span>{tag}</span>
+                                <X className="h-3 w-3" />
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                            Search Keywords
+                          </label>
+                          <button
+                            type="button"
+                            onClick={handleSuggestKeywords}
+                            className="text-[11px] font-semibold bk-primary-text hover:underline cursor-pointer"
+                          >
+                            Auto-Fill
+                          </button>
+                        </div>
+                        <input
+                          type="text"
+                          value={keywordsInput}
+                          onChange={(e) => setKeywordsInput(e.target.value)}
+                          placeholder="e.g. headphones, warranty, fast delivery"
+                          className="bk-control w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-1.5 text-xs min-h-[40px]"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                          Product Description <span className="font-normal text-slate-400">(Auto-writes if blank)</span>
+                        </label>
+                        <button
+                          type="button"
+                          onClick={handleAutoWriteDescription}
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold bk-primary-text hover:underline cursor-pointer"
+                        >
+                          <Wand2 className="h-3 w-3" />
+                          <span>Auto-Write</span>
+                        </button>
+                      </div>
+                      <textarea
+                        rows={2}
+                        maxLength={BLUEPRINT_LIMITS.DESCRIPTION_MAX}
+                        value={description}
+                        onChange={(e) => setDescription(e.target.value)}
+                        placeholder="Specs, warranty, delivery time & box contents (or tap Auto-Write)..."
+                        className="bk-control mt-1 w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {/* STEP 3 · PRICE, CONDITION & AREA */}
+                <div className="space-y-3 pt-1">
+                  <h3 className="inline-flex items-center gap-1.5 font-display text-sm font-bold text-slate-900 dark:text-white">
+                    <MapPin className="h-4 w-4 bk-primary-text shrink-0" />
+                    <span>Step 3 · Price, Condition &amp; Location</span>
+                    {priceReady && (
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    )}
+                  </h3>
                   <div className="grid grid-cols-12 gap-2.5 items-end">
                     <div className="col-span-7 sm:col-span-6">
                       <div className="flex items-center justify-between gap-2">
@@ -2349,13 +3489,22 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                     <div className="flex items-center gap-1.5 text-slate-800 dark:text-slate-100 min-w-0">
                       <Globe className="h-3.5 w-3.5 bk-accent-text shrink-0" />
                       <span className="truncate">
-                        <strong className="font-semibold">Area:</strong>{' '}
-                        {islandName ? `${islandName}, ` : ''}
+                        <strong className="font-semibold">Posting in {homeCountry.name} ({homeCountry.code}):</strong>{' '}
+                        {homeHasIslands && islandName ? `${islandName}, ` : ''}
                         {villageName ? `${villageName}, ` : ''}
                         {cityName || activeCity.name}, {activeState.name}
                       </span>
                     </div>
                     <div className="flex items-center gap-3 shrink-0">
+                      {!user && (
+                        <button
+                          type="button"
+                          onClick={() => setShowLocationPicker(true)}
+                          className="font-semibold bk-accent-text hover:underline cursor-pointer"
+                        >
+                          Country
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => setShowLocationEditor((v) => !v)}
@@ -2389,8 +3538,8 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                         stateName={stateName}
                         cityName={cityName}
                         villageName={villageName}
-                        showIslandField
-                        islandName={islandName}
+                        showIslandField={homeHasIslands}
+                        islandName={homeHasIslands ? islandName : ''}
                         onChangeState={(nextS) => {
                           setStateName(nextS);
                           setCustomCoords(null);
@@ -2590,29 +3739,6 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                         </button>
                       </div>
 
-                      {videoAllowed && (
-                        <div className="bk-control flex flex-wrap items-center justify-between gap-2 border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121C1B] p-3">
-                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
-                            <Film className="h-3.5 w-3.5 bk-accent-text" />
-                            Short Video Walkaround (MP4/WebM)
-                          </span>
-                          <label className="bk-control bk-hover-primary inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold bk-primary-text cursor-pointer min-h-[36px]">
-                            {uploadingVideo ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                              <Upload className="h-3.5 w-3.5" />
-                            )}
-                            {uploadingVideo ? 'Uploading...' : videoUrl ? 'Replace Video' : 'Upload Video'}
-                            <input
-                              type="file"
-                              accept="video/mp4,video/webm"
-                              onChange={(e) => void handleVideoFileUpload(e)}
-                              className="hidden"
-                            />
-                          </label>
-                        </div>
-                      )}
-
                       {aiAllowed && (
                         <div className="bk-control flex flex-wrap items-center justify-between gap-2 border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121C1B] p-3">
                           <div className="text-xs">
@@ -2644,6 +3770,87 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                     </div>
                   )}
                 </div>
+                </div>
+
+                {/* Desktop Live Feed Card Preview Sidebar */}
+                <aside className="hidden lg:block lg:col-span-4 lg:sticky lg:top-0 space-y-3">
+                  <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B1211] p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        Live Feed Preview
+                      </span>
+                      <span className="font-mono-tabular text-[11px] font-semibold bk-primary-text">
+                        {homeCountry.code}
+                      </span>
+                    </div>
+
+                    <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121C1B]">
+                      <div className="relative aspect-[4/3] w-full bg-slate-100 dark:bg-slate-900 flex items-center justify-center overflow-hidden">
+                        {previewCoverUrl ? (
+                          <img
+                            src={previewCoverUrl}
+                            alt="Listing cover preview"
+                            referrerPolicy="no-referrer"
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <div className="text-center px-4">
+                            <Camera className="mx-auto h-7 w-7 text-slate-400" />
+                            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                              Your cover photo appears here
+                            </p>
+                          </div>
+                        )}
+                        {safeVideoPreviewUrl && (
+                          <span className="absolute bottom-2 start-2 inline-flex items-center gap-1 rounded-md bg-slate-950/75 px-2 py-0.5 text-[10px] font-semibold text-white">
+                            <Film className="h-3 w-3" />
+                            <span>Video</span>
+                          </span>
+                        )}
+                      </div>
+                      <div className="p-3 space-y-1.5">
+                        <p className="truncate text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          {listingMode === 'store_product'
+                            ? `Shop Product · ${activeSelectedShop?.shopName || storeName || 'Your Shop'}${
+                                activeSelectedShop?.shopUsername ? ` (@${activeSelectedShop.shopUsername})` : ''
+                              }`
+                            : `Ad Post · ${userPublic?.username ? `@${userPublic.username}` : 'Your Profile'}`}
+                        </p>
+                        <p className="font-mono-tabular text-base font-bold text-slate-900 dark:text-white">
+                          {priceReady ? formatCurrency(parsedNumericPrice, currency, currency) : formatCurrency(pricePresets[1] || 0, currency, currency)}
+                        </p>
+                        <p className="line-clamp-2 font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                          {title.trim() || activeCategoryMeta.titlePlaceholder}
+                        </p>
+                        <p className="truncate font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                          {subcategory || category} · {cityName || activeCity.name}
+                        </p>
+                        {hashtagsList.length > 0 && (
+                          <p className="truncate text-[11px] font-medium bk-primary-text">
+                            {hashtagsList.slice(0, 3).join(' ')}
+                          </p>
+                        )}
+                        {listingMode === 'store_product' && (
+                          <div className="pt-1">
+                            <span
+                              className={`inline-flex w-full items-center justify-center rounded-lg px-2.5 py-1.5 text-[11px] font-semibold ${
+                                safePreviewBuyLink
+                                  ? 'bk-btn-accent'
+                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100'
+                              }`}
+                            >
+                              {safePreviewBuyLink ? 'Direct Buy Link' : codAvailable ? 'Add to Bag · COD' : 'Add to Bag'}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                      Description auto-fills if left blank, and approved followers get notified automatically on publish.
+                    </p>
+                  </div>
+                </aside>
               </div>
             )}
 
@@ -2666,8 +3873,8 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
             )}
           </div>
 
-          {/* Clean Footer Action Bar */}
-          <div className="flex flex-wrap shrink-0 items-center justify-between gap-3 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121C1B] px-5 py-3.5 pb-safe">
+          {/* Clean Sticky Footer Action Bar */}
+          <div className="flex flex-wrap shrink-0 items-center justify-between gap-2.5 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121C1B] px-4 sm:px-6 py-3 pb-safe">
             {showCategoryPicker ? (
               <button
                 type="button"
@@ -2678,37 +3885,87 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
               </button>
             ) : (
               <>
-                <label className="hidden sm:inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={keepOpenAfterSubmit}
-                    onChange={(e) => setKeepOpenAfterSubmit(e.target.checked)}
-                    className="h-4 w-4 rounded border-slate-300 text-[#0D4A47]"
-                  />
-                  Post another after
-                </label>
+                <div className="hidden md:flex flex-col gap-1">
+                  <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={keepOpenAfterSubmit}
+                      onChange={(e) => setKeepOpenAfterSubmit(e.target.checked)}
+                      className="h-4 w-4 rounded border-slate-300 text-[#0D4A47]"
+                    />
+                    Keep open for batch upload
+                  </label>
+                  <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 dark:text-emerald-300">
+                    <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate max-w-[300px]" title={LEGAL_ONLY_NOTICE}>
+                      Legal items, jobs &amp; services only.
+                    </span>
+                  </span>
+                </div>
 
-                <button
-                  type="submit"
-                  disabled={submitting || uploadingPhotos || uploadingVideo || !modeFeatureEnabled || quotaExhausted}
-                  className="bk-control bk-btn-accent ml-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 text-sm font-semibold disabled:opacity-60 cursor-pointer min-h-[44px] w-full sm:w-auto whitespace-nowrap"
-                >
-                  {(submitting || uploadingPhotos || uploadingVideo) && (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  )}
-                  {uploadingPhotos || uploadingVideo
-                    ? 'Uploading Media...'
-                    : submitting
-                    ? 'Publishing...'
-                    : listingMode === 'store_product'
-                    ? 'Publish Product'
-                    : 'Publish Ad'}
-                </button>
+                <div className="flex flex-1 sm:flex-initial items-center justify-end gap-2 w-full sm:w-auto">
+                  <button
+                    type="button"
+                    disabled={submitting || uploadingPhotos || uploadingVideo || !modeFeatureEnabled || quotaExhausted}
+                    onClick={(e) => void handleSubmit(e, true)}
+                    className="bk-control inline-flex items-center justify-center gap-1.5 border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0B1211] px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 bk-hover-primary disabled:opacity-60 cursor-pointer min-h-[44px] whitespace-nowrap"
+                  >
+                    <Plus className="h-4 w-4 shrink-0" />
+                    <span>Publish &amp; Next</span>
+                  </button>
+
+                  <button
+                    type="submit"
+                    disabled={submitting || uploadingPhotos || uploadingVideo || !modeFeatureEnabled || quotaExhausted}
+                    className="bk-control bk-btn-accent flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-5 sm:px-6 py-2.5 text-xs sm:text-sm font-semibold disabled:opacity-60 cursor-pointer min-h-[44px] whitespace-nowrap"
+                  >
+                    {(submitting || uploadingPhotos || uploadingVideo) ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <ArrowRight className="h-4 w-4 shrink-0 hidden sm:inline" />
+                    )}
+                    {uploadingPhotos || uploadingVideo
+                      ? 'Uploading Media...'
+                      : submitting
+                      ? 'Publishing...'
+                      : listingMode === 'store_product'
+                      ? 'Publish Product'
+                      : 'Publish Ad'}
+                  </button>
+                </div>
               </>
             )}
           </div>
         </form>
       </div>
+
+      <LiveMediaCaptureModal
+        isOpen={liveCaptureMode !== null}
+        mode={liveCaptureMode || 'photo'}
+        maxPhotos={Math.max(1, BLUEPRINT_LIMITS.MAX_IMAGES - imageUrls.length)}
+        maxVideoSeconds={30}
+        onClose={() => setLiveCaptureMode(null)}
+        onCapturePhotos={(files) => {
+          void processPhotoFiles(files);
+        }}
+        onCaptureVideo={(file) => {
+          void processVideoFile(file);
+        }}
+        onFallbackNativeCamera={(mode) => {
+          if (mode === 'video') {
+            nativeVideoCameraRef.current?.click();
+          } else {
+            nativePhotoCameraRef.current?.click();
+          }
+        }}
+        onOpenGallery={(mode) => {
+          if (mode === 'video') {
+            videoGalleryRef.current?.click();
+          } else {
+            photoGalleryRef.current?.click();
+          }
+        }}
+      />
     </div>
   );
 };

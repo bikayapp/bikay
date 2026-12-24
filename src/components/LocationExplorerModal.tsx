@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import {
   ALL_WORLD_COUNTRIES,
+  countryHasIslands,
   getCountriesByRegionGroup,
   getCountryGeoStats,
   getCountryIslands,
@@ -328,6 +329,40 @@ export const LocationExplorerModal: React.FC<LocationExplorerModalProps> = ({
               })}
             </div>
 
+            <div className="flex flex-wrap items-center gap-2">
+              <label htmlFor="location-all-countries-select" className="sr-only">
+                Choose any country worldwide
+              </label>
+              <select
+                id="location-all-countries-select"
+                value={country.code}
+                onChange={(e) => {
+                  const nextCode = e.target.value;
+                  if (nextCode && nextCode !== countryCode) {
+                    const cObj = getWorldCountry(nextCode);
+                    onChangeCountry(cObj.code);
+                    onChangeState('ALL');
+                    onChangeCity('ALL');
+                    onChangeVillage('ALL');
+                    onChangeIsland('ALL');
+                    onSetCoords({ lat: cObj.lat, lng: cObj.lng, label: cObj.name });
+                  }
+                }}
+                aria-label="Choose any country worldwide"
+                className="bk-control bk-inset border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100 min-h-[36px] flex-1 min-w-[200px] cursor-pointer"
+              >
+                {ALL_WORLD_COUNTRIES.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.name} ({c.code}) · {c.currency}
+                  </option>
+                ))}
+              </select>
+              <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                {geoStats.regionGroup} · {geoStats.statesCount} Provinces · {geoStats.citiesCount} Cities ·{' '}
+                {geoStats.villagesCount} Areas · {country.currency}
+              </span>
+            </div>
+
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
               {regionCountries.map((cObj) => {
                 const active = cObj.code === country.code;
@@ -357,11 +392,6 @@ export const LocationExplorerModal: React.FC<LocationExplorerModalProps> = ({
                 );
               })}
             </div>
-
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              {geoStats.regionGroup} · {geoStats.statesCount} Provinces · {geoStats.citiesCount} Cities ·{' '}
-              {geoStats.villagesCount} Areas · {geoStats.islandsCount} Islands · {country.currency}
-            </p>
 
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 rounded-full bk-btn-primary px-3.5 py-1.5 text-xs font-semibold">
@@ -540,7 +570,9 @@ export const LocationExplorerModal: React.FC<LocationExplorerModalProps> = ({
           {/* Full 5-Level Country -> Province -> City -> Village -> Island Selector */}
           <div className="border-t border-slate-200 dark:border-slate-800 pt-4">
             <p className="mb-2.5 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-              Select Any Country, Province, City, Village or Island
+              {countryHasIslands(countryCode)
+                ? 'Select Any Country, Province, City, Village or Island'
+                : 'Select Any Country, Province, City or Area'}
             </p>
             <CascadingLocationSelector
               mode="explore"
@@ -553,7 +585,7 @@ export const LocationExplorerModal: React.FC<LocationExplorerModalProps> = ({
               onChangeCity={onChangeCity}
               villageName={villageName}
               onChangeVillage={onChangeVillage}
-              showIslandField
+              showIslandField={countryHasIslands(countryCode)}
               islandName={islandName}
               onChangeIsland={onChangeIsland}
               onPickQuickMatch={(match) => {

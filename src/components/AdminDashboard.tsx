@@ -10,6 +10,7 @@ import {
   Building2,
   Car,
   CheckCircle2,
+  Clock,
   Cloud,
   Copy,
   Crown,
@@ -67,7 +68,9 @@ import {
   updateDoc,
   writeBatch,
 } from 'firebase/firestore';
+import { apiFetch } from '../lib/apiClient';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { toSafeMediaUrl } from '../lib/urlSafety';
 import {
   clearCapturedErrors,
   collectSupportDiagnostics,
@@ -116,8 +119,10 @@ import { AdminCountryControlsTab } from './AdminCountryControlsTab';
 import { AdminFeedSyndicationTab } from './AdminFeedSyndicationTab';
 import { AdminServiceProvidersTab } from './AdminServiceProvidersTab';
 import { AdminSupportReportsTab } from './AdminSupportReportsTab';
+import { AdminTaxonomyManager } from './AdminTaxonomyManager';
 import { AdminTeamManagementTab } from './AdminTeamManagementTab';
 import { AdminTemplatesTab } from './AdminTemplatesTab';
+import { ListingVisual } from './ListingVisual';
 import { ToggleSwitch } from './ToggleSwitch';
 import { VerificationTicksBadge, renderTickIcon } from './VerificationTicksBadge';
 
@@ -127,6 +132,7 @@ type AdminTab =
   | 'moderation'
   | 'support'
   | 'catalog'
+  | 'taxonomy'
   | 'feeds'
   | 'ads'
   | 'users'
@@ -239,6 +245,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     adminToggleUserWallet,
     adminAdjustUserWallet,
     adminSetUserWalletLimit,
+    isFeatureEnabled,
     isFeatureEnabledForUser,
     setUserFeatureToggle,
     resetUserFeatureToggles,
@@ -246,6 +253,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     seedDefaultTicksToFirestore,
     seedDefaultPlansToFirestore,
     refreshAdMetrics,
+    extendAdvertisementCampaign,
     profileClaims,
     showToast,
   } = useBikay();
@@ -302,12 +310,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [userSearch, setUserSearch] = useState('');
   const [userCountry, setUserCountry] = useState<string>('ALL');
   const [userFilterVerified, setUserFilterVerified] = useState(false);
+  const [userTypeFilter, setUserTypeFilter] = useState<
+    'all' | 'verified' | 'stores' | 'team' | 'unclaimed'
+  >('all');
+  const [userSort, setUserSort] = useState<'default' | 'sales' | 'rating' | 'name'>('default');
+  const [confirmRemoveModUid, setConfirmRemoveModUid] = useState<string | null>(null);
+  const [confirmReleaseHandle, setConfirmReleaseHandle] = useState<string | null>(null);
   const [editingMemberUid, setEditingMemberUid] = useState<string | null>(null);
   const [memberTicksDraft, setMemberTicksDraft] = useState<string[]>([]);
   const [memberTeamRoleDraft, setMemberTeamRoleDraft] = useState('');
   const [memberPlanDraft, setMemberPlanDraft] = useState('free');
   const [memberMaxAdsDraft, setMemberMaxAdsDraft] = useState('');
   const [memberMaxStoreDraft, setMemberMaxStoreDraft] = useState('');
+  const [memberMaxShopsDraft, setMemberMaxShopsDraft] = useState('');
   const [walletAdjustDelta, setWalletAdjustDelta] = useState('1000');
   const [walletAdjustNote, setWalletAdjustNote] = useState('');
   const [memberDailyLimitDraft, setMemberDailyLimitDraft] = useState('');
@@ -337,6 +352,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [reservingHandle, setReservingHandle] = useState(false);
   const [showBuiltinHandles, setShowBuiltinHandles] = useState(false);
   const [auditSearch, setAuditSearch] = useState('');
+  const [auditActionFilter, setAuditActionFilter] = useState<string>('ALL');
 
   // Governance tab: Ticks, Membership Plans & Geo Feature Controls
   const [seedingTicks, setSeedingTicks] = useState(false);
@@ -358,6 +374,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [planColorDraft, setPlanColorDraft] = useState('#0D4A47');
   const [planMaxAdsDraft, setPlanMaxAdsDraft] = useState('50');
   const [planMaxStoreDraft, setPlanMaxStoreDraft] = useState('5000');
+  const [planMaxShopsDraft, setPlanMaxShopsDraft] = useState('1');
   const [planTickDraft, setPlanTickDraft] = useState('');
   const [planFeaturesDraft, setPlanFeaturesDraft] = useState('');
 
@@ -501,16 +518,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const filteredUsers = useMemo(() => {
     const q = userSearch.trim().toLowerCase().replace(/^@/, '');
-    return adminAllUsers.filter((u) => {
+    const teamUidSet = new Set(adminRecords.map((r) => r.uid));
+    const list = adminAllUsers.filter((u) => {
       if (userFilterVerified && u.verificationStatus !== 'verified') return false;
+      if (userTypeFilter === 'verified' && u.verificationStatus !== 'verified') return false;
+      if (userTypeFilter === 'stores' && !u.hasStore) return false;
+      if (userTypeFilter === 'team' && !teamUidSet.has(u.uid)) return false;
+      if (userTypeFilter === 'unclaimed' && !u.isUnclaimedProfile) return false;
       if (userCountry !== 'ALL' && u.countryCode !== userCountry) return false;
       if (q) {
-        const hay = `${u.displayName} ${u.username || ''} ${u.city || ''} ${u.state || ''} ${u.countryCode} ${u.uid}`.toLowerCase();
+        const hay = `${u.displayName} ${u.username || ''} ${u.storeName || ''} ${u.city || ''} ${u.state || ''} ${u.countryCode} ${u.uid}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [adminAllUsers, userSearch, userCountry, userFilterVerified]);
+    if (userSort === 'sales') {
+      return [...list].sort((a, b) => (b.completedSales || 0) - (a.completedSales || 0));
+    }
+    if (userSort === 'rating') {
+      return [...list].sort((a, b) => (b.ratingAvg || 0) - (a.ratingAvg || 0));
+    }
+    if (userSort === 'name') {
+      return [...list].sort((a, b) => a.displayName.localeCompare(b.displayName));
+    }
+    return list;
+  }, [adminAllUsers, adminRecords, userSearch, userCountry, userFilterVerified, userTypeFilter, userSort]);
 
   const filteredOrders = useMemo(() => {
     const q = orderSearch.trim().toLowerCase();
@@ -645,6 +677,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         });
       }
 
+      void logAdminAction({
+        action: 'moderate_listing',
+        targetType: 'listing',
+        targetId: listing.id,
+        summary: `Marked listing "${listing.title.slice(0, 48)}" as ${decision}`,
+        countryCode: listing.countryCode,
+      });
       showToast(
         decision === 'active'
           ? 'Listing approved and published live'
@@ -662,18 +701,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (pendingModerationListings.length === 0) return;
     setBulkApproving(true);
     try {
-      const batch = writeBatch(db);
-      for (const item of pendingModerationListings) {
-        batch.update(doc(db, 'listings', item.id), {
-          status: 'active',
-          moderationNote: 'Batch-verified by Bikay moderation team.',
-          updatedAt: serverTimestamp(),
-        });
+      for (let i = 0; i < pendingModerationListings.length; i += 400) {
+        const chunk = pendingModerationListings.slice(i, i + 400);
+        const batch = writeBatch(db);
+        for (const item of chunk) {
+          batch.update(doc(db, 'listings', item.id), {
+            status: 'active',
+            moderationNote: 'Batch-verified by Bikay moderation team.',
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
       }
-      await batch.commit();
 
       await Promise.all(
-        pendingModerationListings.map((item) =>
+        pendingModerationListings.slice(0, 50).map((item) =>
           createNotification({
             userId: item.sellerId,
             type: 'listing_approved',
@@ -683,6 +725,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           })
         )
       );
+      void logAdminAction({
+        action: 'bulk_approve',
+        targetType: 'listing',
+        targetId: `${pendingModerationListings.length}_listings`,
+        summary: `Batch-approved ${pendingModerationListings.length} pending listing(s)`,
+      });
       showToast(`Approved ${pendingModerationListings.length} pending listings`);
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, 'listings');
@@ -694,7 +742,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handleRunAiReview = async (item: Listing) => {
     setAiCheckingId(item.id);
     try {
-      const res = await fetch('/api/ai/verify-listing', {
+      const res = await apiFetch('/api/ai/verify-listing', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -758,6 +806,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         boostExpiresAt: currentlyBoosted ? 0 : Date.now() + 7 * 24 * 60 * 60 * 1000,
         updatedAt: serverTimestamp(),
       });
+      void logAdminAction({
+        action: 'boost_listing',
+        targetType: 'listing',
+        targetId: item.id,
+        summary: `${currentlyBoosted ? 'Removed boost from' : 'Boosted (7d)'} "${item.title.slice(0, 48)}"`,
+        countryCode: item.countryCode,
+      });
       showToast(
         currentlyBoosted
           ? 'Removed listing boost'
@@ -775,17 +830,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (pendingAds.length === 0) return;
     setBulkApprovingAds(true);
     try {
-      const batch = writeBatch(db);
-      for (const ad of pendingAds) {
-        const ref = doc(db, 'advertisements', ad.id);
-        batch.update(ref, {
-          status: 'active',
-          updatedAt: serverTimestamp(),
-        });
+      for (let i = 0; i < pendingAds.length; i += 400) {
+        const chunk = pendingAds.slice(i, i + 400);
+        const batch = writeBatch(db);
+        for (const ad of chunk) {
+          batch.update(doc(db, 'advertisements', ad.id), {
+            status: 'active',
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
       }
-      await batch.commit();
       await Promise.all(
-        pendingAds.map((ad) =>
+        pendingAds.slice(0, 50).map((ad) =>
           createNotification({
             userId: ad.ownerId,
             type: 'listing_approved',
@@ -795,6 +852,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           })
         )
       );
+      void logAdminAction({
+        action: 'moderate_ad',
+        targetType: 'ad',
+        targetId: `${pendingAds.length}_ads`,
+        summary: `Batch-approved ${pendingAds.length} pending ad campaign(s)`,
+      });
       showToast(`Approved ${pendingAds.length} pending ad campaign(s)!`);
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, 'advertisements');
@@ -805,9 +868,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const handleDeleteListing = async (listingId: string) => {
     setBusyId(listingId);
+    const target = adminAllListings.find((l) => l.id === listingId);
     try {
       await deleteDoc(doc(db, 'listings', listingId));
       setConfirmDeleteId(null);
+      void logAdminAction({
+        action: 'delete_listing',
+        targetType: 'listing',
+        targetId: listingId,
+        summary: `Deleted listing "${target?.title?.slice(0, 48) || listingId}"`,
+        countryCode: target?.countryCode,
+      });
       showToast('Listing permanently removed');
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `listings/${listingId}`);
@@ -941,6 +1012,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     try {
       if (alreadyMod) {
         await deleteDoc(doc(db, 'admins', member.uid));
+        setConfirmRemoveModUid(null);
         void logAdminAction({
           action: 'admin_role',
           targetType: 'admin',
@@ -952,15 +1024,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       } else {
         await setDoc(doc(db, 'admins', member.uid), {
           uid: member.uid,
-          email: `${member.uid}@bikay.app`,
+          email: `${member.username || member.uid.slice(0, 12)}@bikay.app`,
           role: 'moderator',
+          displayName: member.displayName || 'Team Moderator',
+          teamDepartment: 'moderation',
+          assignedCountries: member.countryCode ? [member.countryCode] : ['ALL'],
+          permissions: ['moderation', 'catalog'],
+          active: true,
           createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
         });
         void logAdminAction({
           action: 'admin_role',
           targetType: 'admin',
           targetId: member.uid,
-          summary: `Granted moderator role to ${member.displayName}`,
+          summary: `Granted moderator role (Moderation & Catalog, ${member.countryCode || 'ALL'}) to ${member.displayName}`,
           countryCode: member.countryCode,
         });
         showToast(`Granted moderator role to ${member.displayName}`);
@@ -1022,6 +1100,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           linkTarget: 'activity',
         }),
       ]);
+      void logAdminAction({
+        action: 'resolve_dispute',
+        targetType: 'order',
+        targetId: order.id,
+        summary: `Finalized order ${order.verificationCode} (${nextStatus})`,
+      });
       showToast(`Order ${order.verificationCode} marked ${nextStatus}`);
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `orders/${order.id}`);
@@ -1030,9 +1114,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
-  const handleExportCsv = (type: 'listings' | 'orders' | 'users') => {
+  const copyAdminText = async (val: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(val);
+      showToast(`Copied ${label}`);
+    } catch {
+      showToast(`${label}: ${val}`);
+    }
+  };
+
+  const handleExportCsv = (type: 'listings' | 'orders' | 'users' | 'audit') => {
     let rows: string[][] = [];
-    let filename = `bikay_${type}_${new Date().toISOString().slice(0, 10)}.csv`;
+    const filename = `bikay_${type}_${new Date().toISOString().slice(0, 10)}.csv`;
     const esc = (val: unknown) => `"${String(val ?? '').replace(/"/g, '""')}"`;
 
     if (type === 'listings') {
@@ -1066,16 +1159,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           o.verificationCode,
         ]),
       ];
+    } else if (type === 'audit') {
+      rows = [
+        ['Log ID', 'Actor UID', 'Actor Name', 'Actor Role', 'Action', 'Target Type', 'Target ID', 'Country', 'Summary'],
+        ...adminAuditLogs.map((a) => [
+          a.id,
+          a.actorUid,
+          a.actorName,
+          a.actorRole,
+          a.action,
+          a.targetType,
+          a.targetId,
+          a.countryCode || '',
+          a.summary,
+        ]),
+      ];
     } else {
       rows = [
-        ['UID', 'Display Name', 'Country', 'State', 'City', 'Verification', 'Rating Avg', 'Sales'],
+        ['UID', 'Display Name', 'Username', 'Country', 'State', 'City', 'Verification', 'Plan', 'Rating Avg', 'Sales'],
         ...adminAllUsers.map((u) => [
           u.uid,
           u.displayName,
+          u.username || '',
           u.countryCode,
           u.state || '',
           u.city || '',
           u.verificationStatus,
+          u.subscriptionTier || 'free',
           String(u.ratingAvg),
           String(u.completedSales),
         ]),
@@ -1176,6 +1286,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         delete copy[ad.id];
         return copy;
       });
+      void logAdminAction({
+        action: 'moderate_ad',
+        targetType: 'ad',
+        targetId: ad.id,
+        summary: `Updated ad "${ad.title.slice(0, 48)}" status to ${nextStatus}`,
+        countryCode: ad.countryCode,
+      });
       showToast(`Ad campaign marked ${nextStatus.replace('_', ' ')}`);
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `advertisements/${ad.id}`);
@@ -1186,9 +1303,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const handleDeleteAd = async (adId: string) => {
     setBusyId(`ad_${adId}`);
+    const foundAd = adminAllAds.find((a) => a.id === adId);
     try {
       await deleteDoc(doc(db, 'advertisements', adId));
       setConfirmDeleteAdId(null);
+      void logAdminAction({
+        action: 'moderate_ad',
+        targetType: 'ad',
+        targetId: adId,
+        summary: `Deleted ad campaign "${foundAd?.title?.slice(0, 48) || adId}"`,
+        countryCode: foundAd?.countryCode,
+      });
       showToast('Ad campaign deleted');
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `advertisements/${adId}`);
@@ -1363,6 +1488,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         ? String(member.customMaxStoreProducts)
         : ''
     );
+    setMemberMaxShopsDraft(
+      typeof member.customMaxShops === 'number' ? String(member.customMaxShops) : ''
+    );
     const existingWal = adminAllWallets.find((w) => w.uid === member.uid);
     setMemberDailyLimitDraft(
       typeof existingWal?.dailyLimitUsd === 'number' ? String(existingWal.dailyLimitUsd) : ''
@@ -1377,6 +1505,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       memberMaxAdsDraft.trim() !== '' ? Number(memberMaxAdsDraft.trim()) : null;
     const parsedMaxStore =
       memberMaxStoreDraft.trim() !== '' ? Number(memberMaxStoreDraft.trim()) : null;
+    const parsedMaxShops =
+      memberMaxShopsDraft.trim() !== '' ? Number(memberMaxShopsDraft.trim()) : null;
 
     const payload: Record<string, unknown> = {
       grantedTicks: cleanTicks,
@@ -1409,6 +1539,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       payload.customMaxStoreProducts = Math.round(parsedMaxStore);
     } else {
       payload.customMaxStoreProducts = deleteField();
+    }
+
+    if (
+      parsedMaxShops !== null &&
+      Number.isFinite(parsedMaxShops) &&
+      parsedMaxShops >= -1 &&
+      parsedMaxShops <= 1000
+    ) {
+      payload.customMaxShops = Math.round(parsedMaxShops);
+    } else {
+      payload.customMaxShops = deleteField();
     }
 
     try {
@@ -1536,6 +1677,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setPlanColorDraft(plan.badgeColor || '#0D4A47');
       setPlanMaxAdsDraft(String(plan.maxAdPosts));
       setPlanMaxStoreDraft(String(plan.maxStoreProducts));
+      setPlanMaxShopsDraft(String(typeof plan.maxShops === 'number' ? plan.maxShops : 1));
       setPlanTickDraft(plan.grantedTickId || '');
       setPlanFeaturesDraft((plan.features || []).join('\n'));
       setShowNewPlanForm(true);
@@ -1547,8 +1689,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setPlanColorDraft('#0D4A47');
       setPlanMaxAdsDraft('50');
       setPlanMaxStoreDraft('5000');
+      setPlanMaxShopsDraft('5');
       setPlanTickDraft('');
-      setPlanFeaturesDraft('Up to 50 Ads Posts\nUp to 5,000 COD Store Products');
+      setPlanFeaturesDraft('Up to 50 Ads Posts\nUp to 5,000 COD Store Products\nUp to 5 Registered Shops');
       setShowNewPlanForm((v) => !v);
     }
   };
@@ -1569,6 +1712,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
     const maxAdNum = Math.max(-1, Math.min(100000, Math.round(Number(planMaxAdsDraft) || 0)));
     const maxStoreNum = Math.max(-1, Math.min(1000000, Math.round(Number(planMaxStoreDraft) || 0)));
+    const maxShopsNum = Math.max(-1, Math.min(1000, Math.round(Number(planMaxShopsDraft) || 1)));
     const priceNum = Math.max(0, Math.min(100000, Number(planPriceDraft) || 0));
     const featuresArr = planFeaturesDraft
       .split('\n')
@@ -1586,6 +1730,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         badgeColor: planColorDraft.slice(0, 16) || '#0D4A47',
         maxAdPosts: maxAdNum,
         maxStoreProducts: maxStoreNum,
+        maxShops: maxShopsNum,
         grantedTickId: planTickDraft.slice(0, 40),
         features: featuresArr,
         active: existingPlan ? existingPlan.active : true,
@@ -1614,6 +1759,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         badgeColor: (plan.badgeColor || '#0D4A47').slice(0, 16),
         maxAdPosts: plan.maxAdPosts,
         maxStoreProducts: plan.maxStoreProducts,
+        maxShops: typeof plan.maxShops === 'number' ? plan.maxShops : 1,
         grantedTickId: (plan.grantedTickId || '').slice(0, 40),
         features: (plan.features || []).slice(0, 10).map((f) => f.slice(0, 120)),
         active: !plan.active,
@@ -2138,7 +2284,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     // 5. Spam & Listing Safety Filter API
     try {
       const t0 = performance.now();
-      const res = await fetch('/api/listings/check-spam', {
+      const res = await apiFetch('/api/listings/check-spam', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -2271,6 +2417,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       badge: openDisputesCount > 0 ? openDisputesCount : adminAllOrders.length,
     },
     { id: 'catalog', label: 'Catalog Manager', group: 'growth', icon: Package, badge: adminAllListings.length },
+    { id: 'taxonomy', label: 'Global Taxonomy & Countries', group: 'growth', icon: Globe },
     {
       id: 'feeds',
       label: 'Feed Importer & Claims',
@@ -2288,10 +2435,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     { id: 'users', label: 'KYC, Ticks & Users', group: 'growth', icon: Users, badge: pendingUsers.length },
     {
       id: 'country_controls',
-      label: 'Global & User Switches',
+      label: 'Pages, Online/Offline & Switches',
       group: 'rules',
       icon: Globe,
-      badge: featureToggleRules.length,
+      badge: FEATURE_CATALOG.filter((f) => !isFeatureEnabled(f.key)).length || featureToggleRules.length,
     },
     {
       id: 'team',
@@ -2352,10 +2499,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     support: 'tickets help abuse reports spam bugs contact messages',
     orders: 'escrow payouts cod disputes refunds orders verification code',
     catalog: 'products real estate auto cars property items inventory search',
+    taxonomy: 'taxonomy hubs categories subcategories product types countries schemas filters migration versions iso',
     feeds: 'import feed rss xml json shopify csv bulk directory unclaimed claim profile transfer',
     ads: 'sponsored banners interstitial ad spaces promote boost ctr',
     users: 'members kyc ticks verification badges wallet balance adjust login account switch impersonate register id reserve username handle',
-    country_controls: 'switches toggles features country global pause enable wallet cod maps ai',
+    country_controls: 'switches toggles features functions tools options settings pages online offline maintenance country global pause enable wallet cod maps ai',
     team: 'moderators roles permissions staff invite access scopes',
     governance: 'ticks badges membership plans pricing limits free pro vip',
     templates: 'design theme branding logo colors fonts layout card style hero',
@@ -2424,11 +2572,32 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            {(() => {
+              const siteOnlineNow = isFeatureEnabled('platform_online_status');
+              const pausedNow = FEATURE_CATALOG.filter((f) => !isFeatureEnabled(f.key)).length;
+              return (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('country_controls')}
+                  className={`bk-control inline-flex items-center gap-1.5 border px-3.5 py-2.5 text-xs font-semibold whitespace-nowrap shrink-0 min-h-[44px] cursor-pointer transition-colors ${
+                    siteOnlineNow
+                      ? 'border-emerald-300 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100/80'
+                      : 'border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-200 hover:bg-rose-100'
+                  }`}
+                >
+                  <Power className="h-3.5 w-3.5 shrink-0" />
+                  <span>{siteOnlineNow ? 'Site Online' : 'Site Offline'}</span>
+                  {pausedNow > 0 && (
+                    <span className="font-mono-tabular opacity-85">· {pausedNow} OFF</span>
+                  )}
+                </button>
+              );
+            })()}
             {onSwitchToTeamDashboard && (
               <button
                 type="button"
                 onClick={onSwitchToTeamDashboard}
-                className="bk-control bk-active-primary inline-flex items-center gap-1.5 border px-3.5 py-2.5 text-xs font-semibold whitespace-nowrap shrink-0 min-h-[42px] cursor-pointer transition-colors"
+                className="bk-control bk-active-primary inline-flex items-center gap-1.5 border px-3.5 py-2.5 text-xs font-semibold whitespace-nowrap shrink-0 min-h-[44px] cursor-pointer transition-colors"
               >
                 <Users className="h-3.5 w-3.5 shrink-0" />
                 Open Team Dashboard
@@ -2438,7 +2607,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenCreateAd()}
-                className="bk-btn-accent inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold whitespace-nowrap shrink-0 min-h-[42px] cursor-pointer transition-colors"
+                className="bk-btn-accent inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold whitespace-nowrap shrink-0 min-h-[44px] cursor-pointer transition-colors"
               >
                 <Plus className="h-3.5 w-3.5 shrink-0" />
                 Create Ad Campaign
@@ -2447,7 +2616,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <button
               type="button"
               onClick={() => handleExportCsv('listings')}
-              className="bk-control inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 min-h-[42px] cursor-pointer transition-colors"
+              className="bk-control inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 min-h-[44px] cursor-pointer transition-colors"
             >
               <Download className="h-3.5 w-3.5 shrink-0" />
               Export CSV
@@ -2463,7 +2632,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   setSeeding(false);
                 }
               }}
-              className="bk-btn-primary inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold whitespace-nowrap shrink-0 min-h-[42px] cursor-pointer transition-colors"
+              className="bk-btn-primary inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold whitespace-nowrap shrink-0 min-h-[44px] cursor-pointer transition-colors"
             >
               {seeding ? (
                 <Loader2 className="h-4 w-4 animate-spin shrink-0" />
@@ -3116,9 +3285,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <button
                       type="button"
                       onClick={() => setActiveTab('country_controls')}
-                      className="bk-control border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                      className="bk-control border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap min-h-[40px] cursor-pointer"
                     >
-                      Feature Switches
+                      Pages &amp; Switches ({FEATURE_CATALOG.length})
                     </button>
                     <button
                       type="button"
@@ -3232,9 +3401,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <button
                         type="button"
                         onClick={() => setActiveTab('country_controls')}
-                        className="bk-control inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
+                        className="bk-control inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 min-h-[44px] cursor-pointer"
                       >
-                        Global &amp; User Switches ({FEATURE_CATALOG.length})
+                        Pages &amp; Switches ({FEATURE_CATALOG.length})
                       </button>
                       <button
                         type="button"
@@ -3484,14 +3653,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 >
                   <div className="flex flex-wrap items-start justify-between gap-4">
                     <div className="flex items-start gap-3.5 min-w-0 flex-1">
-                      {item.imageUrls[0] && (
-                        <img
-                          src={item.imageUrls[0]}
-                          alt={item.title}
-                          referrerPolicy="no-referrer"
-                          className="h-20 w-24 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                      <div className="h-20 w-24 overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700 shrink-0">
+                        <ListingVisual
+                          imageUrls={item.imageUrls}
+                          title={item.title}
+                          category={item.category}
+                          className="h-full w-full object-cover"
                         />
-                      )}
+                      </div>
                       <div className="space-y-1 min-w-0 flex-1">
                         <p className="font-mono-tabular text-xs text-slate-500 dark:text-slate-400">
                           {item.vertical.replace('_', ' ')} · {item.category} · {item.condition} ·{' '}
@@ -3696,31 +3865,51 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     key={item.id}
                     className="bk-surface flex flex-wrap items-center justify-between gap-4 border border-slate-200 dark:border-slate-800 p-4"
                   >
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <p className="font-mono-tabular text-xs text-slate-500 dark:text-slate-400">
-                        {item.status.replace('_', ' ')} · {item.vertical.replace('_', ' ')} · {item.category} · {item.city} ({item.countryCode}) · {item.viewsCount} views
-                      </p>
-                      <h3 className="truncate font-display text-sm sm:text-base font-semibold text-slate-900 dark:text-white">
-                        {item.title}
-                      </h3>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
-                        Seller:{' '}
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onViewProfile?.({
-                              userId: item.sellerId,
-                              displayName: item.sellerName,
-                              verified: item.sellerVerified,
-                              countryCode: item.countryCode,
-                            })
-                          }
-                          className="font-semibold bk-primary-text hover:underline cursor-pointer"
-                        >
-                          {item.sellerName}
-                        </button>{' '}
-                        {item.sellerVerified ? '· Verified' : '· Unverified'}
-                      </p>
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <div className="h-12 w-12 overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700 shrink-0">
+                        <ListingVisual
+                          imageUrls={item.imageUrls}
+                          title={item.title}
+                          category={item.category}
+                          className="h-full w-full object-cover"
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <p className="font-mono-tabular text-xs text-slate-500 dark:text-slate-400">
+                          {item.status.replace('_', ' ')} · {item.vertical.replace('_', ' ')} · {item.category} · {item.city} ({item.countryCode}) · {item.viewsCount} views
+                        </p>
+                        <h3 className="truncate font-display text-sm sm:text-base font-semibold text-slate-900 dark:text-white">
+                          {item.title}
+                        </h3>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-1.5">
+                          <span>
+                            Seller:{' '}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onViewProfile?.({
+                                  userId: item.sellerId,
+                                  displayName: item.sellerName,
+                                  verified: item.sellerVerified,
+                                  countryCode: item.countryCode,
+                                })
+                              }
+                              className="font-semibold bk-primary-text hover:underline cursor-pointer"
+                            >
+                              {item.sellerName}
+                            </button>{' '}
+                            {item.sellerVerified ? '· Verified' : '· Unverified'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void copyAdminText(item.id, 'Listing ID')}
+                            className="inline-flex items-center gap-0.5 font-mono-tabular text-[11px] hover:underline cursor-pointer"
+                          >
+                            · {item.id.slice(0, 8)}...
+                            <Copy className="h-2.5 w-2.5" />
+                          </button>
+                        </p>
+                      </div>
                     </div>
 
                     <div className="flex items-center gap-3">
@@ -4142,6 +4331,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             )}
                             {onOpenCreateAd && (
                               <>
+                                <button
+                                  type="button"
+                                  disabled={busyId === `ad_${ad.id}`}
+                                  onClick={async () => {
+                                    setBusyId(`ad_${ad.id}`);
+                                    try {
+                                      await extendAdvertisementCampaign(ad, 7);
+                                    } finally {
+                                      setBusyId(null);
+                                    }
+                                  }}
+                                  className="bk-control inline-flex items-center gap-1 border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-xs font-semibold bk-accent-text hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+                                >
+                                  <Clock className="h-3.5 w-3.5" />
+                                  +7d Extend
+                                </button>
                                 <button
                                   type="button"
                                   onClick={() => onOpenCreateAd(undefined, ad)}
@@ -4867,14 +5072,36 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               Login
                             </button>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => void releaseReservedUsername(item.username)}
-                            aria-label={`Release @${item.username}`}
-                            className="rounded-md border border-red-200 dark:border-red-900 px-2 py-1 text-[10px] font-semibold text-red-600 dark:text-red-400 cursor-pointer"
-                          >
-                            Release
-                          </button>
+                          {confirmReleaseHandle === item.username ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void releaseReservedUsername(item.username);
+                                  setConfirmReleaseHandle(null);
+                                }}
+                                className="rounded-md bg-red-600 px-2 py-1 text-[10px] font-semibold text-white cursor-pointer"
+                              >
+                                Confirm
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmReleaseHandle(null)}
+                                className="rounded-md border border-slate-300 dark:border-slate-700 px-2 py-1 text-[10px] cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmReleaseHandle(item.username)}
+                              aria-label={`Release @${item.username}`}
+                              className="rounded-md border border-red-200 dark:border-red-900 px-2 py-1 text-[10px] font-semibold text-red-600 dark:text-red-400 cursor-pointer"
+                            >
+                              Release
+                            </button>
+                          )}
                         </div>
                       </div>
                     ))}
@@ -4940,8 +5167,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           : `Tick: ${req.tickType || 'identity_tick'}`}
                       </span>
                     </div>
-                    <p className="mt-1 font-mono-tabular text-xs text-slate-500 dark:text-slate-400">
-                      {req.documentType.replace('_', ' ')} · ****{req.documentLast4} · {req.countryCode}
+                    <p className="mt-1 font-mono-tabular text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-1.5">
+                      <span>
+                        {req.documentType.replace('_', ' ')} · ****{req.documentLast4} · {req.countryCode}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void copyAdminText(req.userId, 'Applicant UID')}
+                        className="inline-flex items-center gap-0.5 hover:underline cursor-pointer"
+                      >
+                        · UID: {req.userId.slice(0, 10)}...
+                        <Copy className="h-2.5 w-2.5" />
+                      </button>
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -4981,14 +5218,62 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <Users className="h-5 w-5 bk-primary-text" />
                 Registered Marketplace Members ({filteredUsers.length})
               </h2>
-              <button
-                type="button"
-                onClick={() => handleExportCsv('users')}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-medium cursor-pointer"
-              >
-                <Download className="h-3.5 w-3.5" />
-                Export Users CSV
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={userSort}
+                  onChange={(e) => setUserSort(e.target.value as 'default' | 'sales' | 'rating' | 'name')}
+                  aria-label="Sort marketplace members"
+                  className="rounded-xl border border-slate-300 dark:border-slate-700 bk-surface px-3 py-1.5 text-xs font-medium cursor-pointer"
+                >
+                  <option value="default">Sort: Default</option>
+                  <option value="sales">Most Completed Sales</option>
+                  <option value="rating">Highest Rating</option>
+                  <option value="name">Name (A–Z)</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => handleExportCsv('users')}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-medium cursor-pointer"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Export Users CSV
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { id: 'all' as const, label: `All (${adminAllUsers.length})` },
+                {
+                  id: 'verified' as const,
+                  label: `Verified (${adminAllUsers.filter((u) => u.verificationStatus === 'verified').length})`,
+                },
+                {
+                  id: 'stores' as const,
+                  label: `Stores (${adminAllUsers.filter((u) => u.hasStore).length})`,
+                },
+                {
+                  id: 'team' as const,
+                  label: `Admin Team (${adminRecords.length})`,
+                },
+                {
+                  id: 'unclaimed' as const,
+                  label: `Unclaimed Directory (${adminAllUsers.filter((u) => u.isUnclaimedProfile).length})`,
+                },
+              ].map((chip) => (
+                <button
+                  key={chip.id}
+                  type="button"
+                  onClick={() => setUserTypeFilter(chip.id)}
+                  className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                    userTypeFilter === chip.id
+                      ? 'bk-active-primary'
+                      : 'border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {chip.label}
+                </button>
+              ))}
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
@@ -4998,7 +5283,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   type="search"
                   value={userSearch}
                   onChange={(e) => setUserSearch(e.target.value)}
-                  placeholder="Search member name, city, state, country..."
+                  placeholder="Search member name, @handle, store, city, UID..."
                   className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bk-surface pl-9 pr-3 py-2 text-xs sm:text-sm"
                 />
               </div>
@@ -5076,27 +5361,40 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             maxVisible={5}
                           />
                         </div>
-                        <p className="font-mono-tabular text-xs text-slate-500 dark:text-slate-400">
-                          {member.username ? `@${member.username} · ` : ''}
-                          ID: {member.uid.slice(0, 14)}
-                          {member.uid.length > 14 ? '...' : ''} · {member.countryCode} ·{' '}
-                          {member.city || 'No city'}
-                          {member.island ? ` · Island: ${member.island}` : ''} · Plan:{' '}
-                          {member.subscriptionTier || 'free'} · Rating {member.ratingAvg.toFixed(1)} ·{' '}
-                          {member.completedSales} sales {isMod ? '· Moderator' : ''} · Wallet:{' '}
-                          {(memberWal?.balance ?? 0).toLocaleString()} {memberWalCurrency} (
-                          {memberWalletFrozen
-                            ? 'Frozen'
-                            : memberWalletEffectiveOn
-                            ? 'ON'
-                            : 'OFF'}
-                          )
-                          {typeof member.customMaxAdPosts === 'number'
-                            ? ` · Custom Ads Cap: ${member.customMaxAdPosts < 0 ? 'Unlim' : member.customMaxAdPosts}`
-                            : ''}
-                          {typeof member.customMaxStoreProducts === 'number'
-                            ? ` · Custom COD Cap: ${member.customMaxStoreProducts < 0 ? 'Unlim' : member.customMaxStoreProducts}`
-                            : ''}
+                        <p className="font-mono-tabular text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                          <span>{member.username ? `@${member.username} · ` : ''}</span>
+                          <button
+                            type="button"
+                            onClick={() => void copyAdminText(member.uid, 'User UID')}
+                            title="Copy Full User UID"
+                            className="inline-flex items-center gap-1 hover:underline cursor-pointer"
+                          >
+                            ID: {member.uid.slice(0, 14)}
+                            {member.uid.length > 14 ? '...' : ''}
+                            <Copy className="h-2.5 w-2.5" />
+                          </button>
+                          <span>
+                            · {member.countryCode} · {member.city || 'No city'}
+                            {member.island ? ` · Island: ${member.island}` : ''} · Plan:{' '}
+                            {member.subscriptionTier || 'free'} · Rating {member.ratingAvg.toFixed(1)} ·{' '}
+                            {member.completedSales} sales {isMod ? '· Team Staff' : ''} · Wallet:{' '}
+                            {(memberWal?.balance ?? 0).toLocaleString()} {memberWalCurrency} (
+                            {memberWalletFrozen
+                              ? 'Frozen'
+                              : memberWalletEffectiveOn
+                              ? 'ON'
+                              : 'OFF'}
+                            )
+                            {typeof member.customMaxAdPosts === 'number'
+                              ? ` · Custom Ads Cap: ${member.customMaxAdPosts < 0 ? 'Unlim' : member.customMaxAdPosts}`
+                              : ''}
+                            {typeof member.customMaxStoreProducts === 'number'
+                              ? ` · Custom COD Cap: ${member.customMaxStoreProducts < 0 ? 'Unlim' : member.customMaxStoreProducts}`
+                              : ''}
+                            {typeof member.customMaxShops === 'number'
+                              ? ` · Custom Shops Cap: ${member.customMaxShops < 0 ? 'Unlim' : member.customMaxShops}`
+                              : ''}
+                          </span>
                         </p>
                       </div>
 
@@ -5172,18 +5470,54 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         >
                           {member.verificationStatus === 'verified' ? 'Revoke KYC' : 'Verify KYC'}
                         </button>
-                        <button
-                          type="button"
-                          disabled={busyId === `role_${member.uid}`}
-                          onClick={() => void handleToggleModeratorRole(member)}
-                          className={`rounded-xl px-3 py-1.5 text-xs font-semibold cursor-pointer ${
-                            isMod
-                              ? 'border border-amber-300 text-amber-700 dark:border-amber-700 dark:text-amber-300'
-                              : 'bk-primary-soft'
-                          }`}
-                        >
-                          {isMod ? 'Remove Mod' : 'Make Mod'}
-                        </button>
+                        {isMod ? (
+                          confirmRemoveModUid === member.uid ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={busyId === `role_${member.uid}`}
+                                onClick={() => void handleToggleModeratorRole(member)}
+                                className="rounded-xl bg-amber-600 px-2.5 py-1.5 text-xs font-semibold text-white cursor-pointer"
+                              >
+                                Confirm Revoke
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmRemoveModUid(null)}
+                                className="rounded-xl border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-xs cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setActiveTab('team')}
+                                className="rounded-xl border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                              >
+                                Team Rules
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busyId === `role_${member.uid}`}
+                                onClick={() => setConfirmRemoveModUid(member.uid)}
+                                className="rounded-xl border border-amber-300 px-3 py-1.5 text-xs font-semibold text-amber-700 dark:border-amber-700 dark:text-amber-300 cursor-pointer"
+                              >
+                                Remove Mod
+                              </button>
+                            </div>
+                          )
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={busyId === `role_${member.uid}`}
+                            onClick={() => void handleToggleModeratorRole(member)}
+                            className="rounded-xl px-3 py-1.5 text-xs font-semibold cursor-pointer bk-primary-soft"
+                          >
+                            Make Mod
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -5224,7 +5558,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
                           <div>
                             <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
                               Official Team Title
@@ -5278,6 +5612,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               max={1000000}
                               value={memberMaxStoreDraft}
                               onChange={(e) => setMemberMaxStoreDraft(e.target.value)}
+                              placeholder="Plan default"
+                              className="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bk-surface px-3 py-2 font-mono-tabular text-xs"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                              Custom Shops Cap (-1=Unlim, blank=plan)
+                            </label>
+                            <input
+                              type="number"
+                              min={-1}
+                              max={1000}
+                              value={memberMaxShopsDraft}
+                              onChange={(e) => setMemberMaxShopsDraft(e.target.value)}
                               placeholder="Plan default"
                               className="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bk-surface px-3 py-2 font-mono-tabular text-xs"
                             />
@@ -5538,17 +5886,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 </div>
                               </div>
 
-                              {/* Per-User Universal 29-Control Switchboard */}
+                              {/* Per-User Universal Switchboard */}
                               <div className="rounded-xl border border-slate-200 dark:border-slate-800 bk-surface p-3.5 space-y-3">
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                   <div>
                                     <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-white">
                                       <Sliders className="h-3.5 w-3.5 bk-accent-text" />
-                                      Per-User Feature, Function, Tool &amp; Setting Controls (
+                                      Per-User Page, Feature, Function, Tool &amp; Setting Controls (
                                       {FEATURE_CATALOG.length} Switches)
                                     </p>
                                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                                      Turn any capability ON or OFF strictly for {member.displayName}.{' '}
+                                      Turn any page, feature, or setting ON or OFF strictly for {member.displayName}.{' '}
                                       <span className="font-mono-tabular font-semibold">
                                         {userOverridesCount} user override(s) active
                                       </span>
@@ -5567,7 +5915,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                           setBusyId(null);
                                         }
                                       }}
-                                      className="inline-flex items-center gap-1 rounded-lg bk-btn-primary px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer"
+                                      className="inline-flex items-center gap-1 rounded-lg bk-btn-primary px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer min-h-[36px]"
                                     >
                                       <Power className="h-3 w-3" />
                                       Enable All
@@ -5587,7 +5935,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                           setBusyId(null);
                                         }
                                       }}
-                                      className="rounded-lg border border-amber-300 dark:border-amber-800 px-2.5 py-1.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300 cursor-pointer"
+                                      className="rounded-lg border border-amber-300 dark:border-amber-800 px-2.5 py-1.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300 cursor-pointer min-h-[36px]"
                                     >
                                       Safe Read-Only
                                     </button>
@@ -5602,7 +5950,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                           setBusyId(null);
                                         }
                                       }}
-                                      className="rounded-lg border border-rose-300 dark:border-rose-800 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300 cursor-pointer"
+                                      className="rounded-lg border border-rose-300 dark:border-rose-800 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300 cursor-pointer min-h-[36px]"
                                     >
                                       Disable All
                                     </button>
@@ -5617,7 +5965,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                           setBusyId(null);
                                         }
                                       }}
-                                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-300 cursor-pointer"
+                                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-300 cursor-pointer min-h-[36px]"
                                     >
                                       <RotateCcw className="h-3 w-3" />
                                       Reset
@@ -5626,10 +5974,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 </div>
 
                                 <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+                                  <div className="flex items-center gap-1 overflow-x-auto pb-0.5 no-scrollbar">
                                     {(
                                       [
                                         'ALL',
+                                        'Pages & Site Status',
                                         'Commerce & Verticals',
                                         'Payments & Wallet',
                                         'Ads & Media',
@@ -5706,7 +6055,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                               setBusyId(null);
                                             }
                                           }}
-                                          className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[30px] ${
+                                          className={`inline-flex items-center justify-center gap-1 rounded-lg px-3 py-1.5 text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[36px] min-w-[64px] ${
                                             enabled
                                               ? 'bk-active-primary'
                                               : 'border border-rose-300 dark:border-rose-800 bk-surface text-rose-700 dark:text-rose-300'
@@ -6042,7 +6391,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 onSubmit={(e) => void handleSavePlan(e)}
                 className="rounded-xl border border-slate-200 dark:border-slate-700 bk-inset p-4 space-y-3"
               >
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
                       Plan Name {editingPlanId ? `(${editingPlanId})` : ''}
@@ -6095,6 +6444,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       max={1000000}
                       value={planMaxStoreDraft}
                       onChange={(e) => setPlanMaxStoreDraft(e.target.value)}
+                      className="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bk-surface px-3 py-2 font-mono-tabular text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      Max Registered Shops (-1 = Unlim)
+                    </label>
+                    <input
+                      type="number"
+                      min={-1}
+                      max={1000}
+                      value={planMaxShopsDraft}
+                      onChange={(e) => setPlanMaxShopsDraft(e.target.value)}
                       className="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bk-surface px-3 py-2 font-mono-tabular text-xs"
                     />
                   </div>
@@ -6195,8 +6557,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </div>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">{pl.tagline}</p>
                     <p className="font-mono-tabular text-[11px] font-semibold text-slate-800 dark:text-slate-200 pt-1">
-                      Ads: {pl.maxAdPosts < 0 ? 'Unlimited' : pl.maxAdPosts} · COD:{' '}
-                      {pl.maxStoreProducts < 0 ? 'Unlimited' : pl.maxStoreProducts.toLocaleString()}
+                      Shops: {typeof pl.maxShops === 'number' ? (pl.maxShops < 0 ? 'Unlim' : pl.maxShops) : 1} · Ads:{' '}
+                      {pl.maxAdPosts < 0 ? 'Unlim' : pl.maxAdPosts} · COD:{' '}
+                      {pl.maxStoreProducts < 0 ? 'Unlim' : pl.maxStoreProducts.toLocaleString()}
                     </p>
                     {pl.grantedTickId && (
                       <p className="text-[11px] bk-primary-text">
@@ -6236,6 +6599,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       {/* TAB: COUNTRY-WISE MASTER ON/OFF SWITCHBOARD */}
       {activeTab === 'country_controls' && <AdminCountryControlsTab />}
+
+      {/* TAB: GLOBAL TAXONOMY, HUBS, 193 COUNTRIES & SCHEMAS */}
+      {activeTab === 'taxonomy' && <AdminTaxonomyManager />}
 
       {/* TAB: ADMIN TEAM ROSTER, DEPARTMENTS & PERMISSIONS */}
       {activeTab === 'team' && (
@@ -6349,15 +6715,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         {order.courierName || 'Courier'} · {order.trackingNumber || 'No waybill'}
                       </p>
                     )}
-                    {order.handoverPhotoUrl && (
+                    {toSafeMediaUrl(order.handoverPhotoUrl) && (
                       <a
-                        href={order.handoverPhotoUrl}
+                        href={toSafeMediaUrl(order.handoverPhotoUrl)!}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="mt-1.5 inline-flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bk-inset p-1.5 pr-3 text-xs font-medium bk-primary-text hover:underline"
                       >
                         <img
-                          src={order.handoverPhotoUrl}
+                          src={toSafeMediaUrl(order.handoverPhotoUrl)!}
                           alt="Escrow handover proof"
                           referrerPolicy="no-referrer"
                           className="h-10 w-10 rounded-lg object-cover"
@@ -6955,6 +7321,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <span>Download Escrow Orders CSV ({adminAllOrders.length})</span>
                 <Download className="h-4 w-4 bk-primary-text" />
               </button>
+              <button
+                type="button"
+                onClick={() => handleExportCsv('audit')}
+                className="flex w-full items-center justify-between rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2.5 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <span>Download Admin Audit Log CSV ({adminAuditLogs.length})</span>
+                <Download className="h-4 w-4 bk-primary-text" />
+              </button>
             </div>
 
             <div className="border-t border-slate-100 dark:border-slate-800 pt-4 space-y-2 text-xs text-slate-500 dark:text-slate-400">
@@ -6980,21 +7354,45 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   Tamper-proof ledger of every moderator approval, KYC change, ad review, dispute action, account login, and username reservation.
                 </p>
               </div>
-              <div className="relative w-full sm:w-72">
-                <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
-                <input
-                  type="search"
-                  value={auditSearch}
-                  onChange={(e) => setAuditSearch(e.target.value)}
-                  placeholder="Filter by staff, action, ID..."
-                  className="bk-control bk-inset w-full border border-slate-300 dark:border-slate-700 pl-8 pr-3 py-1.5 text-xs"
-                />
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={auditActionFilter}
+                  onChange={(e) => setAuditActionFilter(e.target.value)}
+                  aria-label="Filter audit log by action type"
+                  className="bk-control bk-inset border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-medium cursor-pointer"
+                >
+                  <option value="ALL">All Action Types</option>
+                  <option value="moderate_listing">Listing Moderation</option>
+                  <option value="bulk_approve">Bulk Approvals</option>
+                  <option value="delete_listing">Listing Deletions</option>
+                  <option value="kyc_decision">KYC &amp; Verifications</option>
+                  <option value="moderate_ad">Ad Reviews</option>
+                  <option value="boost_listing">Boost Toggles</option>
+                  <option value="resolve_dispute">Escrow &amp; Disputes</option>
+                  <option value="admin_role">Admin Team &amp; Roles</option>
+                  <option value="account_impersonation">Account Login</option>
+                  <option value="account_create">Account Created</option>
+                  <option value="username_reserve">Reserved Handles</option>
+                  <option value="wallet_adjust">Wallet Adjustments</option>
+                  <option value="team_notice">Notices &amp; Broadcasts</option>
+                </select>
+                <div className="relative w-full sm:w-64">
+                  <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+                  <input
+                    type="search"
+                    value={auditSearch}
+                    onChange={(e) => setAuditSearch(e.target.value)}
+                    placeholder="Filter by staff, action, ID..."
+                    className="bk-control bk-inset w-full border border-slate-300 dark:border-slate-700 pl-8 pr-3 py-1.5 text-xs"
+                  />
+                </div>
               </div>
             </div>
 
             {(() => {
               const q = auditSearch.trim().toLowerCase();
               const filteredLogs = adminAuditLogs.filter((entry) => {
+                if (auditActionFilter !== 'ALL' && entry.action !== auditActionFilter) return false;
                 if (!q) return true;
                 return `${entry.actorName} ${entry.actorRole} ${entry.action} ${entry.summary} ${entry.targetId} ${entry.countryCode || ''}`
                   .toLowerCase()
@@ -7003,7 +7401,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               if (filteredLogs.length === 0) {
                 return (
                   <p className="rounded-xl border border-dashed border-slate-200 dark:border-slate-800 p-6 text-center text-xs text-slate-500">
-                    No activity events recorded yet. Actions taken by Team Members and Super Admin appear here automatically.
+                    No activity events match your filter yet. Actions taken by Team Members and Super Admin appear here automatically.
                   </p>
                 );
               }

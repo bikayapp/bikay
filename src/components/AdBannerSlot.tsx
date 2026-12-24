@@ -18,6 +18,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { motion } from 'motion/react';
+import { toSafeExternalUrl } from '../lib/urlSafety';
 import { formatCurrency } from '../data/localization';
 import { useBikay } from '../context/BikayContext';
 import type {
@@ -38,6 +39,7 @@ interface AdBannerSlotProps {
   adSizeOverride?: AdStandardSize;
   allowedFormats?: AdFormat[];
   onSelectListing?: (listing: Listing) => void;
+  onOpenShop?: (target: { shopId?: string; shopUsername?: string; ownerId?: string }) => void;
   onOpenCreateAd?: () => void;
 }
 
@@ -55,16 +57,6 @@ const SIZE_CONTAINER_MAP: Record<AdStandardSize, string> = {
   full_page_interstitial: 'w-full',
 };
 
-const FORMAT_LABELS: Record<AdFormat, string> = {
-  picture: 'Picture Ad',
-  video: 'Video Ad',
-  animation: 'Animated Ad',
-  text_post: 'Text Post Ad',
-  product_ad: 'Store Product Ad',
-  classified_ad: 'Classified Boost',
-  future_interactive: 'Interactive Spotlight',
-};
-
 /**
  * Multi-format, IAB-standard & mobile-adaptive Sponsored Advertisement slot.
  * Renders picture, HTML5 video (with audio toggle & Data Saver support), animated cards,
@@ -74,10 +66,10 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
   placement,
   activeVertical,
   spaceId,
-  spaceName,
   adSizeOverride,
   allowedFormats,
   onSelectListing,
+  onOpenShop,
   onOpenCreateAd,
 }) => {
   const {
@@ -89,7 +81,6 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
     toggleShowAds,
     hideAdLocally,
     trackAdEvent,
-    adMetrics,
     openReportModal,
     showToast,
     isFeatureEnabled,
@@ -103,6 +94,7 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
   const [videoMuted, setVideoMuted] = useState(true);
   const [copiedPromo, setCopiedPromo] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const lastTrackedAdIdRef = useRef<string | null>(null);
 
   const candidates: Advertisement[] = useMemo(() => {
     if (!showAds || !adsEnabled) return [];
@@ -179,14 +171,19 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
   const matchedAd: Advertisement | null =
     candidates.length > 0 ? candidates[rotationIdx % candidates.length] : null;
 
+  const matchedAdId = matchedAd?.id ?? null;
   useEffect(() => {
+    if (!matchedAdId) {
+      lastTrackedAdIdRef.current = null;
+      return;
+    }
+    if (lastTrackedAdIdRef.current === matchedAdId) return;
+    lastTrackedAdIdRef.current = matchedAdId;
     setImgFailed(false);
     setCopiedPromo(false);
     setMenuOpen(false);
-    if (matchedAd) {
-      void trackAdEvent(matchedAd.id, 'impression');
-    }
-  }, [matchedAd, trackAdEvent]);
+    void trackAdEvent(matchedAdId, 'impression');
+  }, [matchedAdId, trackAdEvent]);
 
   if (!matchedAd) return null;
 
@@ -203,7 +200,36 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
   const linkedListing = matchedAd.linkedListingId
     ? listings.find((l) => l.id === matchedAd.linkedListingId) || null
     : null;
-  const stats = adMetrics[matchedAd.id];
+
+  const parseShopQuery = (rawUrl?: string): { shopUsername?: string; shopId?: string } | null => {
+    if (!rawUrl) return null;
+    const trimmed = rawUrl.trim();
+    const match = trimmed.match(/(?:^|\/|\?|&)shop=([^&#]+)/i);
+    if (!match?.[1]) return null;
+    const decoded = decodeURIComponent(match[1]).trim().replace(/^@+/, '').toLowerCase();
+    if (!decoded) return null;
+    return decoded.startsWith('shop_') ? { shopId: decoded } : { shopUsername: decoded };
+  };
+
+  const parseListingQuery = (rawUrl?: string): string | null => {
+    if (!rawUrl) return null;
+    const match = rawUrl.trim().match(/(?:^|\/|\?|&)listing=([^&#]+)/i);
+    return match?.[1] ? decodeURIComponent(match[1]).trim() : null;
+  };
+
+  const shopTarget = parseShopQuery(matchedAd.targetUrl);
+  const queryListingId = parseListingQuery(matchedAd.targetUrl);
+  const targetListingFromUrl =
+    !linkedListing && queryListingId
+      ? listings.find((l) => l.id === queryListingId) || null
+      : null;
+  const effectiveLinkedListing = linkedListing || targetListingFromUrl;
+  const safeExternalAdUrl = toSafeExternalUrl(matchedAd.targetUrl);
+  const isExternalAnchor =
+    !effectiveLinkedListing &&
+    !shopTarget &&
+    matchedAd.targetUrl !== '#promote' &&
+    Boolean(safeExternalAdUrl);
 
   const handleActionClick = () => {
     void trackAdEvent(matchedAd.id, 'click');
@@ -213,13 +239,13 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
       return;
     }
 
-    if (linkedListing && onSelectListing) {
-      onSelectListing(linkedListing);
+    if (effectiveLinkedListing && onSelectListing) {
+      onSelectListing(effectiveLinkedListing);
       return;
     }
 
-    if (matchedAd.targetUrl && /^https?:\/\//i.test(matchedAd.targetUrl)) {
-      window.open(matchedAd.targetUrl, '_blank', 'noopener,noreferrer');
+    if (shopTarget && onOpenShop) {
+      onOpenShop(shopTarget);
       return;
     }
 
@@ -396,31 +422,17 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
 
           <div className="min-w-0 flex-1 space-y-1">
             {!isCompactMobileStrip && (
-              <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400">
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
                 <span className="font-semibold bk-accent-text">Sponsored</span>
                 <span aria-hidden="true">·</span>
-                <span>{matchedAd.sponsorName}</span>
-                <span aria-hidden="true">·</span>
-                <span>{FORMAT_LABELS[effectiveFormat]}</span>
-                {spaceName && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span className="hidden md:inline">{spaceName}</span>
-                  </>
-                )}
+                <span className="truncate max-w-[180px]">{matchedAd.sponsorName}</span>
                 {geoDisplay && (
                   <>
                     <span aria-hidden="true">·</span>
-                    <span className="inline-flex items-center gap-0.5">
+                    <span className="inline-flex items-center gap-0.5 shrink-0">
                       <MapPin className="h-2.5 w-2.5 bk-accent-text" />
                       {geoDisplay}
                     </span>
-                  </>
-                )}
-                {stats && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span>{stats.impressions.toLocaleString()} views</span>
                   </>
                 )}
               </div>
@@ -496,17 +508,33 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
               : ''
           }`}
         >
-          <button
-            type="button"
-            onClick={handleActionClick}
-            style={{ backgroundColor: accentColor }}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-xl font-semibold text-white hover:opacity-90 transition-opacity whitespace-nowrap shrink-0 cursor-pointer ${
-              isCompactMobileStrip ? 'px-2.5 py-1.5 text-[11px]' : 'px-4 py-2.5 text-xs'
-            } ${isVerticalRail ? 'flex-1' : ''}`}
-          >
-            <span>{matchedAd.ctaLabel}</span>
-            <ArrowUpRight className="h-3.5 w-3.5" />
-          </button>
+          {isExternalAnchor && safeExternalAdUrl ? (
+            <a
+              href={safeExternalAdUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => void trackAdEvent(matchedAd.id, 'click')}
+              style={{ backgroundColor: accentColor }}
+              className={`inline-flex items-center justify-center gap-1.5 rounded-xl font-semibold text-white hover:opacity-90 transition-opacity whitespace-nowrap shrink-0 cursor-pointer ${
+                isCompactMobileStrip ? 'px-2.5 py-1.5 text-[11px]' : 'px-4 py-2.5 text-xs'
+              } ${isVerticalRail ? 'flex-1' : ''}`}
+            >
+              <span>{matchedAd.ctaLabel}</span>
+              <ArrowUpRight className="h-3.5 w-3.5" />
+            </a>
+          ) : (
+            <button
+              type="button"
+              onClick={handleActionClick}
+              style={{ backgroundColor: accentColor }}
+              className={`inline-flex items-center justify-center gap-1.5 rounded-xl font-semibold text-white hover:opacity-90 transition-opacity whitespace-nowrap shrink-0 cursor-pointer ${
+                isCompactMobileStrip ? 'px-2.5 py-1.5 text-[11px]' : 'px-4 py-2.5 text-xs'
+              } ${isVerticalRail ? 'flex-1' : ''}`}
+            >
+              <span>{matchedAd.ctaLabel}</span>
+              <ArrowUpRight className="h-3.5 w-3.5" />
+            </button>
+          )}
 
           {candidates.length > 1 && !isCompactMobileStrip && (
             <div className="inline-flex items-center rounded-xl border border-slate-200 dark:border-slate-700 bk-inset">
@@ -533,21 +561,6 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
               </button>
             </div>
           )}
-
-          {onOpenCreateAd &&
-            matchedAd.targetUrl !== '#promote' &&
-            !isCompactMobileStrip &&
-            !isVerticalRail && (
-              <button
-                type="button"
-                onClick={onOpenCreateAd}
-                className="inline-flex items-center gap-1 rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <Megaphone className="h-3.5 w-3.5 bk-accent-text" />
-                <span className="hidden sm:inline">Advertise</span>
-                <span className="sm:hidden">Boost</span>
-              </button>
-            )}
 
           <div ref={menuRef} className="relative">
             <button
@@ -642,6 +655,7 @@ interface DynamicAdZoneProps {
   pageLocation: AdPageLocation;
   activeVertical: MarketplaceVertical | 'all';
   onSelectListing?: (listing: Listing) => void;
+  onOpenShop?: (target: { shopId?: string; shopUsername?: string; ownerId?: string }) => void;
   onOpenCreateAd?: () => void;
   className?: string;
 }
@@ -653,6 +667,7 @@ export const DynamicAdZone: React.FC<DynamicAdZoneProps> = ({
   pageLocation,
   activeVertical,
   onSelectListing,
+  onOpenShop,
   onOpenCreateAd,
   className = '',
 }) => {
@@ -681,6 +696,7 @@ export const DynamicAdZone: React.FC<DynamicAdZoneProps> = ({
           adSizeOverride={space.adSize}
           allowedFormats={space.allowedFormats}
           onSelectListing={onSelectListing}
+          onOpenShop={onOpenShop}
           onOpenCreateAd={onOpenCreateAd}
         />
       ))}

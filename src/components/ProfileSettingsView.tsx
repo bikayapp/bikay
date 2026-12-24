@@ -35,6 +35,8 @@ import {
   Plus,
   QrCode,
   RotateCcw,
+  Search,
+  Share2,
   Shield,
   ShieldAlert,
   ShieldCheck,
@@ -52,16 +54,21 @@ import {
   Video,
   Wallet,
   Wifi,
+  X,
 } from 'lucide-react';
-import { deleteDoc, doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import { doc, deleteDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import { apiFetch } from '../lib/apiClient';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { compressAndUploadImage, uploadProfileShortVideo } from '../lib/imageUploader';
+import { computePrivacySafetyScore } from '../lib/privacySafety';
 import {
   getCountryMarketToolkit,
   getStoredUnitSystem,
   setStoredUnitSystem,
   type PreferredUnitSystem,
 } from '../data/countryMarketPresets';
+import { countryHasIslands } from '../data/worldLocations';
+import { toSafeMediaUrl } from '../lib/urlSafety';
 import { CURRENCIES, formatCurrency, formatCurrencyOptionLabel, LANGUAGES } from '../data/localization';
 import { useBikay, type PinnedLocationFilter } from '../context/BikayContext';
 import {
@@ -77,10 +84,12 @@ import {
   type ListingMode,
   type ListingStatus,
   type ProfilePrivacySettings,
+  type Shop,
   type SocialLinksMap,
   type SubscriptionPlan,
 } from '../types/marketplace';
 import { CascadingLocationSelector } from './CascadingLocationSelector';
+import { ListingVisual } from './ListingVisual';
 import {
   AVATAR_MOTION_OPTIONS,
   COVER_ANIMATION_OPTIONS,
@@ -109,16 +118,20 @@ interface ProfileSettingsViewProps {
     displayName?: string;
     verified?: boolean;
     countryCode?: string;
+    username?: string;
   }) => void;
   onOpenCreateAd?: (
     listing?: Listing,
     editingAd?: Advertisement,
-    duplicateFromAd?: Advertisement
+    duplicateFromAd?: Advertisement,
+    options?: { prefillShop?: Shop; initialGoal?: 'boost' | 'campaign' }
   ) => void;
   onPreviewAd?: (ad: Advertisement) => void;
   onOpenActivity?: (target: 'my_ads' | 'orders' | 'saved' | 'packages' | 'alerts') => void;
   onNavigateExplore?: () => void;
   onNavigateAdmin?: () => void;
+  onOpenShop?: (target: { shopId?: string; shopUsername?: string; ownerId?: string }) => void;
+  onNavigateShops?: () => void;
 }
 
 type ProfileTab =
@@ -142,10 +155,15 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
   onPreviewAd,
   onOpenActivity,
   onNavigateAdmin,
+  onOpenShop,
+  onNavigateShops,
 }) => {
   const {
     user,
     isAdmin,
+    myShops,
+    extendAdvertisementCampaign,
+    getTargetSocialStats,
     isUsernameReservedOrTaken,
     checkUsernameAvailabilityRemote,
     workspaceRole,
@@ -188,6 +206,7 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
     pinnedFilters,
     togglePinFilter,
     clearPinnedShortcuts,
+    clearBrowsingHistory,
     verificationRequests,
     tickDefinitions,
     subscriptionPlans,
@@ -253,6 +272,7 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
 
   const [myListingFilter, setMyListingFilter] = useState<ListingStatus | 'all'>('all');
   const [myModeFilter, setMyModeFilter] = useState<'all' | ListingMode>('all');
+  const [myListingSearch, setMyListingSearch] = useState('');
   const [openListingMenuId, setOpenListingMenuId] = useState<string | null>(null);
 
   const [selectedTickType, setSelectedTickType] = useState<string>('identity_tick');
@@ -372,14 +392,28 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
         .filter((l): l is Listing => Boolean(l)),
     [savedListingIds, listings]
   );
+  const myListingCounts = useMemo(() => {
+    let storeCount = 0;
+    let adCount = 0;
+    for (const l of myListings) {
+      if (l.listingMode === 'store_product') storeCount += 1;
+      else adCount += 1;
+    }
+    return { all: myListings.length, store: storeCount, ad: adCount };
+  }, [myListings]);
   const filteredMyListings = useMemo(() => {
+    const q = myListingSearch.trim().toLowerCase();
     return myListings.filter((l) => {
       if (myListingFilter !== 'all' && l.status !== myListingFilter) return false;
       const mode: ListingMode = l.listingMode === 'store_product' ? 'store_product' : 'classified_ad';
       if (myModeFilter !== 'all' && mode !== myModeFilter) return false;
+      if (q) {
+        const hay = `${l.title} ${l.category} ${l.city} ${l.status}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
       return true;
     });
-  }, [myListings, myListingFilter, myModeFilter]);
+  }, [myListings, myListingFilter, myModeFilter, myListingSearch]);
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -439,13 +473,13 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
           displayName.trim().slice(0, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX) || 'Bikay Member',
         username: cleanUsername,
         usernameChangeCount: nextChangeCount,
-        avatarUrl: avatarUrl.trim().slice(0, 500),
+        avatarUrl: (toSafeMediaUrl(avatarUrl, { allowImageDataUrl: true }) || '').slice(0, 500),
         avatarStyle,
         avatarFit,
-        coverUrl: coverUrl.trim().slice(0, 500),
+        coverUrl: (toSafeMediaUrl(coverUrl, { allowImageDataUrl: true }) || '').slice(0, 500),
         coverFocus,
         coverAnimation,
-        profileVideoUrl: profileVideoUrl.trim().slice(0, 500),
+        profileVideoUrl: (toSafeMediaUrl(profileVideoUrl) || '').slice(0, 500),
         bio: bio.trim().slice(0, BLUEPRINT_LIMITS.BIO_MAX),
         about: trimmedAbout.slice(0, BLUEPRINT_LIMITS.ABOUT_MAX),
         socialLinks: cleanSocials,
@@ -463,7 +497,7 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
         state: activeState.name.slice(0, BLUEPRINT_LIMITS.STATE_MAX),
         city: (city.trim() || activeCity.name).slice(0, BLUEPRINT_LIMITS.CITY_MAX),
         village: village.trim().slice(0, BLUEPRINT_LIMITS.VILLAGE_MAX),
-        island: island.trim().slice(0, 80),
+        island: countryHasIslands(homeCountry.code) ? island.trim().slice(0, 80) : '',
         preferredLanguage: language,
         preferredCurrency: currency,
         updatedAt: serverTimestamp(),
@@ -596,7 +630,7 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
     }
     setOtpSending(true);
     try {
-      const res = await fetch('/api/auth/send-phone-otp', {
+      const res = await apiFetch('/api/auth/send-phone-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ phone: cleanPhone }),
@@ -625,7 +659,7 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
     if (!user || !otpChallengeToken) return;
     setOtpVerifying(true);
     try {
-      const res = await fetch('/api/auth/verify-phone-otp', {
+      const res = await apiFetch('/api/auth/verify-phone-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ challengeToken: otpChallengeToken, code: otpCodeInput.trim() }),
@@ -793,7 +827,7 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
       }
 
       let checkoutReference = '';
-      const intentRes = await fetch('/api/payments/create-checkout-intent', {
+      const intentRes = await apiFetch('/api/payments/create-checkout-intent', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -871,20 +905,45 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
   };
 
   const handleCopyProfileCard = async () => {
-    const summary = `${displayName || user?.displayName || 'Bikay Member'} · ${activeCity.name}, ${activeState.name}, ${homeCountry.name} · ${userPublic?.verificationStatus === 'verified' ? 'Verified Seller' : 'Local Member'} on Bikay`;
+    const locParts = [
+      countryHasIslands(homeCountry.code) ? island : '',
+      activeCity.name,
+      activeState.name,
+      homeCountry.name,
+    ].filter(Boolean);
+    const summary = `${displayName || user?.displayName || 'Bikay Member'}${
+      userPublic?.username ? ` (@${userPublic.username})` : ''
+    } · ${locParts.join(', ')} · ${
+      userPublic?.verificationStatus === 'verified' ? 'Verified Seller' : 'Local Member'
+    } on Bikay\n${storefrontDirectUrl}`;
     try {
       await navigator.clipboard.writeText(summary);
-      showToast('Seller profile card copied to clipboard');
+      showToast('Seller profile card & link copied');
     } catch {
-      showToast('Profile summary ready');
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = summary;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        showToast('Seller profile card & link copied');
+      } catch {
+        showToast('Could not copy profile summary');
+      }
     }
   };
 
   const handleDownloadAccountExport = () => {
     if (!user) return;
     const payload = {
+      schemaVersion: '1.0',
       exportedAt: new Date().toISOString(),
       publicProfile: userPublic,
+      privacySettings,
       privateSettings: userPrivate,
       myListings,
       orders,
@@ -910,29 +969,55 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
 
   if (!user) {
     return (
-      <div className="mx-auto max-w-3xl px-4 py-16 text-center">
-        <div className="bk-surface border border-slate-200 dark:border-slate-800 p-10 space-y-5">
-          <UserCheck className="mx-auto h-10 w-10 bk-primary-text" />
-          <h2 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
-            Your Bikay Profile &amp; Cross-Device Sync
-          </h2>
-          <p className="text-sm text-slate-600 dark:text-slate-300">
-            Sign in or create a free account to auto-detect your home country and synchronize your profile, verification badge, listings, currency, language, and saved items everywhere.
-          </p>
+      <div className="mx-auto max-w-3xl px-4 py-12 sm:py-16 text-center">
+        <div className="bk-surface border border-slate-200 dark:border-slate-800 p-6 sm:p-10 space-y-6">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 dark:bg-emerald-950/50">
+            <ShieldCheck className="h-6 w-6 bk-primary-text" />
+          </div>
+          <div className="space-y-2">
+            <h2 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
+              Your Bikay Account, Shop &amp; Privacy Hub
+            </h2>
+            <p className="text-sm text-slate-600 dark:text-slate-300 max-w-xl mx-auto">
+              Create a free account in seconds to post ads, open your own shop, chat safely, and keep full control over your privacy across mobile and desktop.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-left">
+            {[
+              { icon: Search, title: 'Explore Free', desc: 'Browse local ads & shops' },
+              { icon: Plus, title: 'Post in 15s', desc: 'Live camera & gallery' },
+              { icon: Store, title: 'Open a Shop', desc: 'Storefront, COD & QR' },
+              { icon: Lock, title: 'Private & Safe', desc: 'Masked area & PIN lock' },
+            ].map((step) => {
+              const IconComp = step.icon;
+              return (
+                <div
+                  key={step.title}
+                  className="bk-inset rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-1"
+                >
+                  <IconComp className="h-4 w-4 bk-primary-text" />
+                  <p className="text-xs font-bold text-slate-900 dark:text-white">{step.title}</p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">{step.desc}</p>
+                </div>
+              );
+            })}
+          </div>
+
           <div className="flex flex-wrap items-center justify-center gap-3">
             <button
               type="button"
-              onClick={() => openAuthModal('login')}
-              className="bk-btn-primary min-h-[44px] px-6 py-3 text-sm font-semibold cursor-pointer"
+              onClick={() => openAuthModal('register')}
+              className="bk-btn-accent min-h-[46px] px-6 py-3 text-sm font-semibold cursor-pointer"
             >
-              Sign In
+              Create Free Account
             </button>
             <button
               type="button"
-              onClick={() => openAuthModal('register')}
-              className="bk-btn-accent min-h-[44px] px-6 py-3 text-sm font-semibold cursor-pointer"
+              onClick={() => openAuthModal('login')}
+              className="bk-btn-primary min-h-[46px] px-6 py-3 text-sm font-semibold cursor-pointer"
             >
-              Create Free Account
+              Sign In
             </button>
             <PWAInstallButton />
           </div>
@@ -1033,39 +1118,61 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
           coverFocus={coverFocus}
           coverAnimation={coverAnimation}
           dataSaverMode={dataSaverMode}
-          heightClass="h-40 sm:h-52 lg:h-56"
+          heightClass="h-28 sm:h-40 lg:h-48"
         >
-          <div className="absolute inset-x-0 top-0 flex flex-wrap items-center justify-between gap-2 p-3 sm:p-4">
-            <div className="flex items-center gap-2">
-              <RoleSwitcher compact />
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <div className="absolute inset-x-0 top-0 flex items-center justify-end gap-2 p-3 sm:p-4">
+            <button
+              type="button"
+              onClick={() => setActiveTab('profile')}
+              aria-label="Customize cover and media"
+              title="Customize Cover & Media"
+              className="bk-control inline-flex items-center gap-1.5 bg-black/55 hover:bg-black/75 backdrop-blur-sm border border-white/20 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-white cursor-pointer min-h-[38px]"
+            >
+              <Camera className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden sm:inline">Customize Cover &amp; Media</span>
+              <span className="sm:hidden">Cover</span>
+            </button>
+            {onOpenActivity && (
               <button
                 type="button"
-                onClick={() => setActiveTab('profile')}
-                className="bk-control inline-flex items-center gap-1.5 bg-black/55 hover:bg-black/75 backdrop-blur-sm border border-white/20 px-3 py-1.5 text-xs font-semibold text-white cursor-pointer min-h-[38px]"
+                onClick={() => onOpenActivity('alerts')}
+                aria-label="Notifications and alerts"
+                title="Notifications"
+                className="bk-control relative inline-flex h-[38px] w-[38px] items-center justify-center bg-black/55 hover:bg-black/75 backdrop-blur-sm border border-white/20 text-white cursor-pointer shrink-0"
               >
-                <Camera className="h-3.5 w-3.5" />
-                <span>Customize Cover &amp; Media</span>
+                <Bell className="h-4 w-4" />
+                {unreadNotificationCount > 0 && (
+                  <span
+                    className="absolute -end-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 font-mono-tabular text-[9px] font-bold text-white"
+                    style={{ backgroundColor: 'var(--bk-accent)' }}
+                  >
+                    {unreadNotificationCount > 9 ? '9+' : unreadNotificationCount}
+                  </span>
+                )}
               </button>
-              {onOpenActivity && (
-                <button
-                  type="button"
-                  onClick={() => onOpenActivity('alerts')}
-                  aria-label="Notifications and alerts"
-                  className="bk-control relative inline-flex h-[38px] w-[38px] items-center justify-center bg-black/55 hover:bg-black/75 backdrop-blur-sm border border-white/20 text-white cursor-pointer shrink-0"
-                >
-                  <Bell className="h-4 w-4" />
-                  {unreadNotificationCount > 0 && (
-                    <span
-                      className="absolute -end-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 font-mono-tabular text-[9px] font-bold text-white"
-                      style={{ backgroundColor: 'var(--bk-accent)' }}
-                    >
-                      {unreadNotificationCount > 9 ? '9+' : unreadNotificationCount}
-                    </span>
-                  )}
-                </button>
-              )}
+            )}
+          </div>
+        </ProfileCoverBackdrop>
+
+        <div className="p-4 sm:p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+            <div className="-mt-14 sm:-mt-16 relative z-10 shrink-0 self-start">
+              <ProfileAvatar
+                src={activeAvatarSrc}
+                name={displayName || 'B'}
+                styleMode={avatarStyle}
+                fitMode={avatarFit}
+                sizeClass="h-20 w-20 sm:h-24 sm:w-24 ring-4 ring-white dark:ring-[#121C1B]"
+                roundedClass="rounded-2xl"
+                showPresenceDot={privacySettings.showOnlineStatus !== false}
+                presenceTier={privacySettings.showOnlineStatus !== false ? 'online' : 'offline'}
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+              <div className="w-full sm:w-auto">
+                <RoleSwitcher compact fullWidth />
+              </div>
               {onViewProfile && (
                 <button
                   type="button"
@@ -1075,11 +1182,12 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
                       displayName: userPublic?.displayName || user.displayName || 'Member',
                       verified: userPublic?.verificationStatus === 'verified',
                       countryCode: userPublic?.countryCode || homeCountry.code,
+                      username: userPublic?.username,
                     })
                   }
-                  className="bk-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]"
+                  className="bk-btn-primary inline-flex flex-1 sm:flex-none items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[40px]"
                 >
-                  <Eye className="h-3.5 w-3.5" />
+                  <Eye className="h-3.5 w-3.5 shrink-0" />
                   <span>Public View</span>
                 </button>
               )}
@@ -1087,31 +1195,17 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowStoreQr(true)}
-                  className="bk-control inline-flex items-center gap-1.5 bg-black/55 hover:bg-black/75 backdrop-blur-sm border border-white/20 px-3 py-1.5 text-xs font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]"
+                  className="bk-control bk-inset inline-flex flex-1 sm:flex-none items-center justify-center gap-1.5 border border-slate-200 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 bk-hover-primary whitespace-nowrap shrink-0 cursor-pointer min-h-[40px]"
                 >
-                  <QrCode className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Store QR</span>
+                  <QrCode className="h-3.5 w-3.5 shrink-0" />
+                  <span>Store QR</span>
                 </button>
               )}
             </div>
           </div>
-        </ProfileCoverBackdrop>
 
-        <div className="p-5 sm:p-6 space-y-5">
           <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
             <div className="flex flex-col sm:flex-row sm:items-start gap-4 min-w-0 flex-1">
-              <div className="-mt-14 sm:-mt-16 relative z-10 shrink-0 self-start">
-                <ProfileAvatar
-                  src={activeAvatarSrc}
-                  name={displayName || 'B'}
-                  styleMode={avatarStyle}
-                  fitMode={avatarFit}
-                  sizeClass="h-20 w-20 sm:h-24 sm:w-24"
-                  roundedClass="rounded-2xl"
-                  showPresenceDot={privacySettings.showOnlineStatus !== false}
-                  presenceTier={privacySettings.showOnlineStatus !== false ? 'online' : 'offline'}
-                />
-              </div>
               <div className="min-w-0 flex-1 space-y-1.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-900 dark:text-white truncate">
@@ -1154,7 +1248,7 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
                   />
                 </div>
                 <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-                  {user.email} · {[island, activeCity.name, activeState.name, homeCountry.name].filter(Boolean).join(', ')}
+                  {user.email} · {[countryHasIslands(homeCountry.code) ? island : '', activeCity.name, activeState.name, homeCountry.name].filter(Boolean).join(', ')}
                   {!isBuyerRole ? ` · ${effectivePlan.name}` : ' · Buyer Account'}
                   {` · Username changes: ${userPublic?.usernameChangeCount || 0}`}
                   {isAdmin ? ' · Admin' : ''}
@@ -1195,7 +1289,7 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
                   </div>
                 )}
 
-                {Object.keys(socialLinks).length > 0 && (
+                {Object.values(socialLinks).some((v) => Boolean(v && v.trim())) && (
                   <div className="pt-2">
                     <SocialMediaLinksBar socialLinks={socialLinks} showLabels compact />
                   </div>
@@ -1863,6 +1957,9 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
                   </p>
                 );
               })()}
+              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                Personal profile (@username) is for Classified Ads, liking, saving &amp; following. Shops use their own separate @shopusername.
+              </p>
             </div>
 
             <div>
@@ -2084,6 +2181,82 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
               </button>
             </div>
           )}
+
+          {/* Multi-Shop Portfolio Summary (Free: 1 · Pro: 5 · Gold: 10) */}
+          <div className="bk-inset rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                  <Store className="h-4 w-4 bk-primary-text" />
+                  <span>My Registered Shops (Separate @shopusername Handles)</span>
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Used {usageQuota.activeShopsCount} / {usageQuota.maxShops < 0 ? 'Unlimited' : usageQuota.maxShops} shop slots · Free: 1 · Pro: 5 · Gold: 10
+                </p>
+              </div>
+              {onNavigateShops && (
+                <button
+                  type="button"
+                  onClick={onNavigateShops}
+                  className="bk-btn-primary px-3 py-1.5 text-xs font-semibold cursor-pointer min-h-[34px]"
+                >
+                  {myShops.length === 0 ? 'Register Free Shop →' : 'Manage All Shops →'}
+                </button>
+              )}
+            </div>
+
+            {myShops.length > 0 && (
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {myShops.map((shop) => {
+                  const sStats = getTargetSocialStats('shop', shop.id);
+                  const shopProdCount = myListings.filter((l) => l.shopId === shop.id).length;
+                  return (
+                    <div
+                      key={shop.id}
+                      className="bk-surface flex items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-700 p-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-bold text-slate-900 dark:text-white">
+                          {shop.shopName}
+                        </p>
+                        <p className="truncate text-[11px] font-semibold bk-primary-text">
+                          @{shop.shopUsername} · {shopProdCount} products · {sStats.followersCount} followers
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {onOpenCreateAd && (selfServeAdsEnabled || isAdmin) && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenCreateAd(undefined, undefined, undefined, { prefillShop: shop })
+                            }
+                            className="bk-btn-accent px-2.5 py-1 text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+                          >
+                            Sponsor
+                          </button>
+                        )}
+                        {onOpenShop && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenShop({
+                                shopId: shop.id,
+                                shopUsername: shop.shopUsername,
+                                ownerId: shop.ownerId,
+                              })
+                            }
+                            className="bk-control border border-slate-200 dark:border-slate-700 px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                          >
+                            Open
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
 
           {/* Short Bio & Extended About */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -2517,7 +2690,7 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
                   : targetState.cities[0]?.villages[0]?.name || ''
               );
             }}
-            showIslandField
+            showIslandField={countryHasIslands(homeCountry.code)}
             islandName={island}
             onChangeIsland={setIsland}
           />
@@ -2618,9 +2791,9 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
               <div className="flex flex-wrap items-center gap-1.5">
                 {[
-                  { id: 'all' as const, label: 'All Items' },
-                  { id: 'store_product' as const, label: 'Store Products (COD)' },
-                  { id: 'classified_ad' as const, label: 'Ads Posts (Used & New)' },
+                  { id: 'all' as const, label: 'All Items', count: myListingCounts.all },
+                  { id: 'store_product' as const, label: 'Store Products (COD)', count: myListingCounts.store },
+                  { id: 'classified_ad' as const, label: 'Ads Posts (Used & New)', count: myListingCounts.ad },
                 ].map((opt) => (
                   <button
                     key={opt.id}
@@ -2632,7 +2805,8 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
                         : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
                     }`}
                   >
-                    {opt.label}
+                    {opt.label}{' '}
+                    <span className="font-mono-tabular opacity-80">({opt.count})</span>
                   </button>
                 ))}
               </div>
@@ -2647,9 +2821,45 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
               )}
             </div>
 
+            {myListings.length > 0 && (
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
+                <input
+                  type="search"
+                  value={myListingSearch}
+                  onChange={(e) => setMyListingSearch(e.target.value)}
+                  placeholder="Search your products or ads by title, category, or city..."
+                  className="bk-control bk-inset w-full border border-slate-300 dark:border-slate-700 pl-9 pr-9 py-2.5 text-xs sm:text-sm min-h-[42px]"
+                />
+                {myListingSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setMyListingSearch('')}
+                    aria-label="Clear inventory search"
+                    className="absolute right-2.5 top-2.5 p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+            )}
+
             {filteredMyListings.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center text-sm text-slate-500 dark:text-slate-400">
-                No listings found under this filter.
+              <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center text-sm text-slate-500 dark:text-slate-400 space-y-3">
+                <p>No listings found under this filter.</p>
+                {(myListingSearch || myListingFilter !== 'all' || myModeFilter !== 'all') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMyListingSearch('');
+                      setMyListingFilter('all');
+                      setMyModeFilter('all');
+                    }}
+                    className="bk-btn-primary px-4 py-2 text-xs font-semibold cursor-pointer"
+                  >
+                    Clear Filters
+                  </button>
+                )}
               </div>
             ) : (
               <div className="space-y-3">
@@ -2661,19 +2871,46 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
                       key={item.id}
                       className="bk-inset flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 dark:border-slate-800 p-4"
                     >
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <p className="font-mono-tabular text-xs text-slate-500 dark:text-slate-400">
-                          {isStore
-                            ? `Store Product${item.codAvailable ? ' · COD' : ''}${
-                                item.stockQty ? ` · ${item.stockQty} stock` : ''
-                              }`
-                            : 'Classified Ad'}
-                          {' · '}
-                          {item.status.replace('_', ' ')} · {item.category} · {item.city} · {item.viewsCount} views
-                        </p>
-                        <h3 className="truncate font-display text-sm sm:text-base font-semibold text-slate-900 dark:text-white">
-                          {item.title}
-                        </h3>
+                      <div className="flex min-w-0 flex-1 items-center gap-3">
+                        <div className="h-12 w-14 shrink-0 overflow-hidden rounded-xl bg-slate-100 dark:bg-slate-800">
+                          <ListingVisual
+                            imageUrls={item.imageUrls}
+                            title={item.title}
+                            category={item.category}
+                            dataSaver={dataSaverMode}
+                          />
+                        </div>
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <p className="font-mono-tabular text-xs text-slate-500 dark:text-slate-400">
+                            {isStore
+                              ? `Store Product${item.codAvailable ? ' · COD' : ''}${
+                                  typeof item.stockQty === 'number'
+                                    ? item.stockQty === 0
+                                      ? ' · Out of stock'
+                                      : ` · ${item.stockQty} stock`
+                                    : ''
+                                }`
+                              : 'Classified Ad'}
+                            {' · '}
+                            <span
+                              className={
+                                item.status === 'active'
+                                  ? 'font-semibold text-emerald-600 dark:text-emerald-400'
+                                  : item.status === 'rejected'
+                                  ? 'font-semibold text-rose-600 dark:text-rose-400'
+                                  : item.status === 'pending_verification'
+                                  ? 'font-semibold text-amber-600 dark:text-amber-400'
+                                  : ''
+                              }
+                            >
+                              {item.status.replace('_', ' ')}
+                            </span>{' '}
+                            · {item.category} · {item.city} · {item.viewsCount} views
+                          </p>
+                          <h3 className="truncate font-display text-sm sm:text-base font-semibold text-slate-900 dark:text-white">
+                            {item.title}
+                          </h3>
+                        </div>
                       </div>
 
                       <div className="flex items-center gap-3">
@@ -2711,6 +2948,22 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
                                   Open Listing
                                 </button>
                               )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+                                  const shareUrl = `${origin}/?listing=${encodeURIComponent(item.id)}`;
+                                  void navigator.clipboard?.writeText(shareUrl).then(
+                                    () => showToast('Listing link copied to clipboard'),
+                                    () => showToast('Listing link ready to share')
+                                  );
+                                  setOpenListingMenuId(null);
+                                }}
+                                className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                              >
+                                <Share2 className="h-3.5 w-3.5" />
+                                Copy Share Link
+                              </button>
                               {onOpenCreateAd &&
                                 (selfServeAdsEnabled || isAdmin) &&
                                 item.status === 'active' && (
@@ -2861,20 +3114,32 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
           <div className={`grid grid-cols-1 gap-6 ${!isBuyerRole && (selfServeAdsEnabled || isAdmin || myAds.length > 0) ? 'md:grid-cols-2' : ''}`}>
             {!isBuyerRole && (selfServeAdsEnabled || isAdmin || myAds.length > 0) && (
             <section className="bk-surface border border-slate-200 dark:border-slate-800 p-6 space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="inline-flex items-center gap-2 font-display text-base font-semibold text-slate-900 dark:text-white">
                   <Megaphone className="h-4 w-4 bk-accent-text" />
                   My Promoted Ads ({myAds.length})
                 </h3>
                 {onOpenCreateAd && (selfServeAdsEnabled || isAdmin) && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenCreateAd()}
-                    className="bk-btn-primary inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold cursor-pointer"
-                  >
-                    <Plus className="h-3 w-3" />
-                    Promote
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenCreateAd(undefined, undefined, undefined, { initialGoal: 'boost' })
+                      }
+                      className="bk-btn-accent inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                    >
+                      <Sparkles className="h-3 w-3" />
+                      Boost Listing
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenCreateAd()}
+                      className="bk-btn-primary inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                    >
+                      <Plus className="h-3 w-3" />
+                      Promo Ad
+                    </button>
+                  </div>
                 )}
               </div>
               {myAds.length === 0 ? (
@@ -2908,7 +3173,14 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
                             </p>
                           )}
                         </div>
-                        <div className="flex items-center gap-2.5 shrink-0">
+                        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => void extendAdvertisementCampaign(ad, 7)}
+                            className="text-xs font-semibold bk-accent-text hover:underline cursor-pointer whitespace-nowrap"
+                          >
+                            +7d Extend
+                          </button>
                           {onPreviewAd && (
                             <button
                               type="button"
@@ -3732,8 +4004,105 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
       )}
 
       {/* TAB 5: PRIVACY, SECURITY, SAFETY & ACCOUNT DATA */}
-      {activeTab === 'privacy' && (
+      {activeTab === 'privacy' && (() => {
+        const shield = computePrivacySafetyScore({
+          emailVerified: Boolean(user.emailVerified),
+          requireMeetupPin,
+          loginAlerts,
+          twoStepEmailLock,
+          locationLevel: privacySettings.showLocationLevel || 'full',
+          allowDirectMessages: privacySettings.allowDirectMessages || 'everyone',
+        });
+
+        const handleShieldQuickFix = (itemId: string) => {
+          if (itemId === 'login_alerts') setLoginAlerts(true);
+          else if (itemId === 'two_step') setTwoStepEmailLock(true);
+          else if (itemId === 'meetup_pin') setRequireMeetupPin(true);
+          else if (itemId === 'location_privacy') {
+            setPrivacySettings((p) => ({ ...p, showLocationLevel: 'city_only' }));
+          } else if (itemId === 'chat_access') {
+            setPrivacySettings((p) => ({ ...p, allowDirectMessages: 'verified_only' }));
+          } else if (itemId === 'email_verified') {
+            openAuthModal('login');
+          }
+        };
+
+        return (
         <div className="space-y-6">
+          {/* Privacy & Safety Shield Score Card */}
+          <div className="bk-surface border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div
+                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ${
+                    shield.tier === 'Strong'
+                      ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                      : shield.tier === 'Good'
+                      ? 'bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300'
+                      : 'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
+                  }`}
+                >
+                  <ShieldCheck className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="font-display text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+                    Safety Shield: {shield.tier} ({shield.passedCount}/{shield.totalCount})
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Tap any item below to strengthen your privacy, then save your settings.
+                  </p>
+                </div>
+              </div>
+              <span className="font-mono-tabular text-sm font-bold bk-primary-text">
+                {shield.percent}%
+              </span>
+            </div>
+
+            <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+              <div
+                className={`h-full rounded-full transition-all duration-300 ${
+                  shield.tier === 'Strong'
+                    ? 'bg-emerald-500'
+                    : shield.tier === 'Good'
+                    ? 'bg-sky-500'
+                    : 'bg-amber-500'
+                }`}
+                style={{ width: `${shield.percent}%` }}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+              {shield.items.map((item) => (
+                <div
+                  key={item.id}
+                  className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+                    item.passed
+                      ? 'border-emerald-200/80 dark:border-emerald-900/60 bg-emerald-50/60 dark:bg-emerald-950/20 text-emerald-900 dark:text-emerald-200'
+                      : 'border-slate-200 dark:border-slate-800 bk-inset text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1.5 font-medium truncate">
+                    <CheckCircle2
+                      className={`h-3.5 w-3.5 shrink-0 ${
+                        item.passed ? 'text-emerald-600 dark:text-emerald-400' : 'opacity-30'
+                      }`}
+                    />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  {!item.passed && item.actionLabel && (
+                    <button
+                      type="button"
+                      onClick={() => handleShieldQuickFix(item.id)}
+                      className="text-[11px] font-bold bk-primary-text hover:underline cursor-pointer shrink-0 whitespace-nowrap"
+                    >
+                      {item.actionLabel}
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             {/* Visibility & Chat Privacy Controls */}
             <div className="bk-surface border border-slate-200 dark:border-slate-800 p-6 space-y-4">
@@ -3782,12 +4151,22 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
                 />
 
                 <ToggleSwitch
+                  checked={Boolean(privacySettings.showPhoneNumber)}
+                  onChange={() =>
+                    setPrivacySettings((p) => ({ ...p, showPhoneNumber: !p.showPhoneNumber }))
+                  }
+                  label="Allow Verified Buyers to Request Phone Contact"
+                  description="Your number stays protected on private records — turn OFF to keep all communication strictly inside in-app chat."
+                  icon={<Phone className="h-4 w-4 text-emerald-600" />}
+                />
+
+                <ToggleSwitch
                   checked={Boolean(privacySettings.hideFromSearch)}
                   onChange={() =>
                     setPrivacySettings((p) => ({ ...p, hideFromSearch: !p.hideFromSearch }))
                   }
-                  label="Hide Profile from Public Directory Suggestions"
-                  description="Only people with your direct link or active chat can view your profile card."
+                  label="Hide Profile & Shop from Public Directory Suggestions"
+                  description="Only people with your direct link, exact @handle, or active chat can find you."
                   icon={<Eye className="h-4 w-4 text-slate-500" />}
                 />
 
@@ -3980,6 +4359,15 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
 
               <button
                 type="button"
+                onClick={clearBrowsingHistory}
+                className="flex w-full items-center justify-between rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-3 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer min-h-[44px]"
+              >
+                <span>Clear Browsing History &amp; Unfinished Draft</span>
+                <Trash2 className="h-4 w-4 text-slate-500" />
+              </button>
+
+              <button
+                type="button"
                 onClick={handleClearPinnedLocalCache}
                 className="flex w-full items-center justify-between rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-3 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer min-h-[44px]"
               >
@@ -4018,7 +4406,8 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
         </div>
       </div>
 

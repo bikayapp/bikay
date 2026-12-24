@@ -4,11 +4,15 @@ import {
   ArrowLeft,
   ArrowUpRight,
   Calendar,
+  Camera,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
   Film,
+  Flame,
+  Gift,
+  ImagePlus,
   Layers,
   LifeBuoy,
   Loader2,
@@ -21,6 +25,8 @@ import {
   Store,
   Tag,
   Upload,
+  Video,
+  Wallet,
   X,
   Zap,
 } from 'lucide-react';
@@ -28,8 +34,10 @@ import { doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { db, OperationType } from '../lib/firebase';
 import { compressAndUploadImage, uploadMediaFile } from '../lib/imageUploader';
 import { recordSupportBreadcrumb } from '../lib/supportDiagnostics';
+import { toSafeExternalUrl, toSafeMediaUrl } from '../lib/urlSafety';
 import { PRESET_LISTING_IMAGES } from '../data/catalogSeed';
 import { formatCurrency } from '../data/localization';
+import { ALL_WORLD_COUNTRIES } from '../data/worldLocations';
 import { useBikay } from '../context/BikayContext';
 import {
   AD_FORMAT_OPTIONS,
@@ -42,12 +50,16 @@ import {
   type AdStatus,
   type AdVerticalScope,
   type Advertisement,
+  type BoostTier,
   type Listing,
+  type Shop,
 } from '../types/marketplace';
 
 interface CreateAdModalProps {
   onClose: () => void;
   prefillListing?: Listing | null;
+  prefillShop?: Shop | null;
+  initialGoal?: 'boost' | 'campaign';
   editingAd?: Advertisement | null;
   duplicateFromAd?: Advertisement | null;
 }
@@ -223,6 +235,8 @@ function dateInputToMs(val: string, endOfDay = false): number | undefined {
 export const CreateAdModal: React.FC<CreateAdModalProps> = ({
   onClose,
   prefillListing,
+  prefillShop,
+  initialGoal,
   editingAd,
   duplicateFromAd,
 }) => {
@@ -233,7 +247,11 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
     homeCountry,
     currency,
     myListings,
+    myShops,
+    wallet,
+    isWalletEnabled,
     adSpaces,
+    boostListingWithPackage,
     openAuthModal,
     openSupportCenter,
     isFeatureEnabled,
@@ -249,33 +267,70 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
 
   const seedSource = editingAd || duplicateFromAd || null;
 
+  const [goalMode, setGoalMode] = useState<'campaign' | 'boost'>(
+    seedSource || prefillShop ? 'campaign' : initialGoal || 'campaign'
+  );
+  const [selectedBoostListingId, setSelectedBoostListingId] = useState<string>(
+    prefillListing?.id || myListings.find((l) => l.status === 'active')?.id || ''
+  );
+  const [selectedBoostTier, setSelectedBoostTier] = useState<Exclude<BoostTier, 'none'> | 'free_48h'>(
+    !userPublic?.freeFirstBoostUsed ? 'free_48h' : 'featured_7d'
+  );
+  const [payBoostWithWallet, setPayBoostWithWallet] = useState<boolean>(false);
+  const [selectedShopId, setSelectedShopId] = useState<string>(prefillShop?.id || '');
+
   const [builderMode, setBuilderMode] = useState<'quick' | 'studio'>(
     isAdmin || Boolean(seedSource?.spaceId) ? 'studio' : 'quick'
   );
   const [showMoreOptions, setShowMoreOptions] = useState(
-    Boolean(seedSource?.promoBadge || seedSource?.startsAtMs || seedSource?.videoUrl || seedSource?.textHighlights?.length)
+    Boolean(
+      seedSource?.promoBadge ||
+        seedSource?.startsAtMs ||
+        seedSource?.videoUrl ||
+        seedSource?.textHighlights?.length ||
+        prefillShop
+    )
   );
 
   const [sponsorName, setSponsorName] = useState(
-    seedSource?.sponsorName || userPublic?.storeName || userPublic?.displayName || user?.displayName || ''
+    seedSource?.sponsorName ||
+      prefillShop?.shopName ||
+      userPublic?.storeName ||
+      userPublic?.displayName ||
+      user?.displayName ||
+      ''
   );
   const [title, setTitle] = useState(
     editingAd
       ? editingAd.title
       : duplicateFromAd
       ? `${duplicateFromAd.title.slice(0, 92)} (Copy)`
+      : prefillShop
+      ? `Shop ${prefillShop.shopName} (@${prefillShop.shopUsername}) — ${prefillShop.category}`.slice(0, 100)
       : prefillListing
       ? `Featured: ${prefillListing.title.slice(0, 88)}`
       : ''
   );
   const [tagline, setTagline] = useState(
     seedSource?.tagline ||
-      (prefillListing
+      (prefillShop
+        ? `${prefillShop.tagline || prefillShop.description || `Explore ${prefillShop.category} products in ${prefillShop.city || homeCountry.name}.`} ${prefillShop.codEnabled ? 'Cash on Delivery & Escrow Protection.' : 'Direct Bikay Storefront.'}`.slice(
+            0,
+            220
+          )
+        : prefillListing
         ? `${prefillListing.category} in ${prefillListing.city}, ${prefillListing.state} — Verified local handover & Bikay Escrow protection.`
         : '')
   );
   const [ctaLabel, setCtaLabel] = useState(
-    seedSource?.ctaLabel || (prefillListing ? (prefillListing.codAvailable ? 'Order COD' : 'View Listing') : 'Shop Now')
+    seedSource?.ctaLabel ||
+      (prefillShop
+        ? 'Explore Shop'
+        : prefillListing
+        ? prefillListing.codAvailable
+          ? 'Order COD'
+          : 'View Listing'
+        : 'Shop Now')
   );
   const [budgetTier, setBudgetTier] = useState<AdBudgetTier>(
     seedSource?.budgetTier || 'city_spotlight'
@@ -285,7 +340,7 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
   );
   const [adFormat, setAdFormat] = useState<AdFormat>(
     seedSource?.adFormat ||
-      (prefillListing?.listingMode === 'store_product'
+      (prefillShop || prefillListing?.listingMode === 'store_product'
         ? 'product_ad'
         : prefillListing
         ? 'classified_ad'
@@ -297,20 +352,23 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
     seedSource?.placement || 'feed_spotlight'
   );
   const [targetVertical, setTargetVertical] = useState<AdVerticalScope>(
-    seedSource?.targetVertical || prefillListing?.vertical || 'all'
+    seedSource?.targetVertical || (prefillShop ? 'products' : prefillListing?.vertical || 'all')
   );
   const [countryCode, setCountryCode] = useState<string>(
-    seedSource?.countryCode || homeCountry.code
+    seedSource?.countryCode || prefillShop?.countryCode || homeCountry.code
   );
   const [targetCity, setTargetCity] = useState<string>(
-    seedSource?.targetCity || prefillListing?.city || userPublic?.city || ''
+    seedSource?.targetCity || prefillShop?.city || prefillListing?.city || userPublic?.city || ''
   );
   const [linkedListingId, setLinkedListingId] = useState<string>(
     seedSource?.linkedListingId || prefillListing?.id || ''
   );
-  const [targetUrl, setTargetUrl] = useState<string>(seedSource?.targetUrl || '');
+  const [targetUrl, setTargetUrl] = useState<string>(
+    seedSource?.targetUrl ||
+      (prefillShop ? `/?shop=${encodeURIComponent(prefillShop.shopUsername)}` : '')
+  );
   const [imageUrl, setImageUrl] = useState<string>(
-    seedSource?.imageUrl || prefillListing?.imageUrls[0] || ''
+    seedSource?.imageUrl || prefillShop?.coverUrl || prefillShop?.logoUrl || prefillListing?.imageUrls[0] || ''
   );
   const [videoUrl, setVideoUrl] = useState<string>(
     seedSource?.videoUrl || prefillListing?.videoUrl || ''
@@ -396,6 +454,14 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
     return { days: null as number | null, totalUsd: null as number | null, daily };
   }, [startDate, endDate, dailyBudgetUsd]);
 
+  const campaignStepReady = {
+    target: Boolean(linkedListingId || selectedShopId || sponsorName.trim()),
+    reach: Boolean(budgetTier && placement),
+    creative: sponsorName.trim().length >= 1 && title.trim().length >= 3 && tagline.trim().length >= 5,
+  };
+  const safePreviewImageUrl = toSafeMediaUrl(imageUrl) || '';
+  const safePreviewVideoUrl = toSafeMediaUrl(videoUrl) || '';
+
   const applyTemplate = (tpl: CampaignTemplate) => {
     setAdFormat(tpl.adFormat);
     setPlacement(tpl.placement);
@@ -412,6 +478,8 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
   const syncFromListing = (listingId: string, forceOverwrite = false) => {
     const found = myListings.find((l) => l.id === listingId);
     if (!found) return;
+    setSelectedShopId('');
+    setTargetUrl('');
     setLinkedListingId(found.id);
     setTargetVertical(found.vertical);
     setTargetCity(found.city);
@@ -436,6 +504,152 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
     if (!seedSource) {
       setAdFormat(found.listingMode === 'store_product' ? 'product_ad' : 'classified_ad');
       setCtaLabel(found.codAvailable ? 'Order COD' : 'View Listing');
+    }
+  };
+
+  const syncFromShop = (shop: Shop) => {
+    setSelectedShopId(shop.id);
+    setLinkedListingId('');
+    setSponsorName(shop.shopName.slice(0, 80));
+    setTargetUrl(`/?shop=${encodeURIComponent(shop.shopUsername)}`);
+    setTargetVertical('products');
+    setTargetCity(shop.city || userPublic?.city || '');
+    setLocationLabel(`${shop.city || homeCountry.name} · @${shop.shopUsername}`.slice(0, 80));
+    setTitle(`Shop ${shop.shopName} (@${shop.shopUsername}) — ${shop.category}`.slice(0, 100));
+    setTagline(
+      `${shop.tagline || shop.description || `Explore ${shop.category} products in ${shop.city || homeCountry.name}.`} ${
+        shop.codEnabled ? 'Cash on Delivery & Escrow Protection.' : 'Direct Bikay Storefront.'
+      }`.slice(0, 220)
+    );
+    if (shop.coverUrl || shop.logoUrl) {
+      setImageUrl((shop.coverUrl || shop.logoUrl || '').slice(0, 500));
+    }
+    setAdFormat('product_ad');
+    setCtaLabel('Explore Shop');
+    setShowMoreOptions(true);
+    showToast(`Pre-filled Sponsored Ad for @${shop.shopUsername}`);
+  };
+
+  const handleSmartAutoWrite = () => {
+    const selectedListing = myListings.find((l) => l.id === linkedListingId);
+    const selectedShop = myShops.find((s) => s.id === selectedShopId);
+    if (selectedListing) {
+      setTitle(`${selectedListing.title.slice(0, 68)} — Best Deal in ${selectedListing.city}`.slice(0, 100));
+      setTagline(
+        `${selectedListing.category} at ${formatCurrency(selectedListing.price, selectedListing.currency, currency)}. Verified seller in ${selectedListing.city} with ${
+          selectedListing.codAvailable ? 'Cash on Delivery & Bikay Escrow.' : 'Escrow Buyer Protection.'
+        }`.slice(0, 220)
+      );
+      setHighlightsText(
+        [
+          selectedListing.codAvailable ? 'Cash on Delivery Available' : 'Escrow Buyer Protection',
+          `Fast Meetup in ${selectedListing.city}`,
+          selectedListing.condition === 'New' ? 'Brand New Condition' : 'Verified Condition',
+        ].join('\n')
+      );
+      if (!promoBadge.trim()) setPromoBadge(selectedListing.codAvailable ? 'COD READY' : 'TOP DEAL');
+      showToast('Smart Ad Copy generated from your listing');
+      return;
+    }
+    if (selectedShop) {
+      setTitle(`Visit ${selectedShop.shopName} (@${selectedShop.shopUsername}) Official Shop`.slice(0, 100));
+      setTagline(
+        `Browse fresh ${selectedShop.category} arrivals & short product videos in ${selectedShop.city || homeCountry.name}. ${
+          selectedShop.codEnabled ? 'Same-city COD & Escrow.' : 'Protected Checkout.'
+        }`.slice(0, 220)
+      );
+      setHighlightsText(
+        [
+          `Verified Shop @${selectedShop.shopUsername}`,
+          selectedShop.localDeliveryFee === 0 ? 'Free Local Delivery' : 'Tracked City Delivery',
+          'Direct Shop Chat & Deals',
+        ].join('\n')
+      );
+      if (!promoBadge.trim()) setPromoBadge('OFFICIAL SHOP');
+      showToast('Smart Ad Copy generated from your shop');
+      return;
+    }
+    const cleanBrand = sponsorName.trim() || userPublic?.displayName || 'Verified Seller';
+    const cleanCity = targetCity.trim() || userPublic?.city || homeCountry.name;
+    setTitle(`${cleanBrand} — Featured Deals & Verified Products in ${cleanCity}`.slice(0, 100));
+    setTagline(
+      `Direct local offers from ${cleanBrand} in ${cleanCity}. Fast replies, verified listing quality, and safe Bikay Escrow protection.`.slice(
+        0,
+        220
+      )
+    );
+    setHighlightsText(['Verified Local Seller', 'Bikay Escrow Protected', `Fast Support in ${cleanCity}`].join('\n'));
+    showToast('Smart Ad Copy generated');
+  };
+
+  const BOOST_TIERS: {
+    id: Exclude<BoostTier, 'none'> | 'free_48h';
+    label: string;
+    priceUsd: number;
+    days: number;
+    badge: string;
+    desc: string;
+  }[] = [
+    ...(!userPublic?.freeFirstBoostUsed
+      ? [
+          {
+            id: 'free_48h' as const,
+            label: 'Free 48h Urgent Gift',
+            priceUsd: 0,
+            days: 2,
+            badge: 'Free Gift',
+            desc: 'Instant Urgent pin for 48 hours at $0',
+          },
+        ]
+      : []),
+    {
+      id: 'urgent',
+      label: 'Urgent · 2 Days',
+      priceUsd: 2,
+      days: 2,
+      badge: 'Fast Sale',
+      desc: 'Urgent tag + priority local sorting for 48h',
+    },
+    {
+      id: 'featured_7d',
+      label: 'Featured · 7 Days',
+      priceUsd: 5,
+      days: 7,
+      badge: 'Most Popular',
+      desc: 'Featured rank boost across search & category feeds',
+    },
+    {
+      id: 'spotlight_30d',
+      label: 'Spotlight · 30 Days',
+      priceUsd: 12,
+      days: 30,
+      badge: 'Max Reach',
+      desc: 'Highest search weight + Spotlight showcase for 30 days',
+    },
+  ];
+
+  const handleActivateDirectBoost = async () => {
+    setFormError(null);
+    const activeTarget = activeListingsForPromo.find((l) => l.id === selectedBoostListingId);
+    if (!activeTarget) {
+      setFormError('Select an active listing or shop product to boost.');
+      return;
+    }
+    const chosenTier = BOOST_TIERS.find((t) => t.id === selectedBoostTier) || BOOST_TIERS[0];
+    setSubmitting(true);
+    try {
+      const ok = await boostListingWithPackage({
+        listing: activeTarget,
+        tier: chosenTier.id,
+        amountUsd: chosenTier.priceUsd,
+        days: chosenTier.days,
+        payWithWallet: chosenTier.priceUsd > 0 && payBoostWithWallet,
+      });
+      if (ok) {
+        onClose();
+      }
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -502,6 +716,32 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
       return;
     }
 
+    const trimmedTargetUrl = targetUrl.trim();
+    const trimmedImageUrl = imageUrl.trim();
+    const trimmedVideoUrl = videoUrl.trim();
+
+    const safeTargetUrl = trimmedTargetUrl ? toSafeExternalUrl(trimmedTargetUrl) : undefined;
+    if (trimmedTargetUrl && !safeTargetUrl) {
+      const msg = 'Destination link must start with https://, http://, or /';
+      setFormError(msg);
+      showToast(msg);
+      return;
+    }
+    const safeImageUrl = trimmedImageUrl ? toSafeMediaUrl(trimmedImageUrl) : undefined;
+    if (trimmedImageUrl && !safeImageUrl) {
+      const msg = 'Banner image URL must start with https://, http://, or /';
+      setFormError(msg);
+      showToast(msg);
+      return;
+    }
+    const safeVideoUrl = trimmedVideoUrl ? toSafeMediaUrl(trimmedVideoUrl) : undefined;
+    if (trimmedVideoUrl && !safeVideoUrl) {
+      const msg = 'Video URL must start with https://, http://, or /';
+      setFormError(msg);
+      showToast(msg);
+      return;
+    }
+
     const parsedDailyBudget = Number(dailyBudgetUsd);
     const safeDailyBudget =
       Number.isFinite(parsedDailyBudget) && parsedDailyBudget >= 0
@@ -537,10 +777,10 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
         updatedAt: serverTimestamp(),
       };
 
-      if (targetUrl.trim()) payload.targetUrl = targetUrl.trim().slice(0, 300);
+      if (safeTargetUrl) payload.targetUrl = safeTargetUrl.slice(0, 300);
       if (linkedListingId.trim()) payload.linkedListingId = linkedListingId.trim().slice(0, 128);
-      if (imageUrl.trim()) payload.imageUrl = imageUrl.trim().slice(0, 500);
-      if (videoUrl.trim()) payload.videoUrl = videoUrl.trim().slice(0, 500);
+      if (safeImageUrl) payload.imageUrl = safeImageUrl.slice(0, 500);
+      if (safeVideoUrl) payload.videoUrl = safeVideoUrl.slice(0, 500);
       if (spaceId.trim()) payload.spaceId = spaceId.trim().slice(0, 128);
       if (locationLabel.trim()) payload.locationLabel = locationLabel.trim().slice(0, 80);
       if (promoBadge.trim()) payload.promoBadge = promoBadge.trim().slice(0, 36);
@@ -605,17 +845,17 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="max-h-[94dvh] w-full max-w-3xl overflow-y-auto rounded-t-3xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121C1B]"
+        className="flex h-[100dvh] sm:h-auto sm:max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden sm:rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121C1B] shadow-2xl"
       >
-        {/* Sticky Header + Easy vs Pro Studio Mode Switcher */}
-        <div className="sticky top-0 z-10 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#121C1B]/95 backdrop-blur-md px-5 py-3.5 space-y-2.5">
+        {/* Fixed Header + Easy vs Pro Studio Mode Switcher */}
+        <div className="shrink-0 z-10 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#121C1B]/95 backdrop-blur-md px-4 sm:px-5 py-3 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
               <button
                 type="button"
                 onClick={onClose}
                 aria-label="Back"
-                className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 px-2.5 text-xs font-semibold sm:hidden cursor-pointer shrink-0"
+                className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 px-3 text-xs font-semibold text-slate-700 dark:text-slate-200 sm:hidden cursor-pointer shrink-0"
               >
                 <ArrowLeft className="h-4 w-4" />
                 Back
@@ -627,7 +867,7 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
                     ? 'Edit Ad Campaign'
                     : duplicateFromAd
                     ? 'Duplicate Ad Campaign'
-                    : 'Boost & Promote in 3 Easy Steps'}
+                    : 'Boost & Promote Studio'}
                 </h2>
                 <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
                   {isAdmin
@@ -638,74 +878,362 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              <div className="hidden sm:inline-flex items-center rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F8F9F8] dark:bg-[#0B1211] p-0.5 text-[11px]">
-                <button
-                  type="button"
-                  onClick={() => setBuilderMode('quick')}
-                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-semibold whitespace-nowrap cursor-pointer ${
-                    builderMode === 'quick'
-                      ? 'bg-[#0D4A47] text-white'
-                      : 'text-slate-600 dark:text-slate-300'
-                  }`}
-                >
-                  <Zap className="h-3 w-3" />
-                  Easy Boost
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBuilderMode('studio')}
-                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-semibold whitespace-nowrap cursor-pointer ${
-                    builderMode === 'studio'
-                      ? 'bg-[#0D4A47] text-white'
-                      : 'text-slate-600 dark:text-slate-300'
-                  }`}
-                >
-                  <SlidersHorizontal className="h-3 w-3" />
-                  Pro Studio
-                </button>
-              </div>
+              {goalMode === 'campaign' && (
+                <div className="hidden sm:inline-flex items-center rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F8F9F8] dark:bg-[#0B1211] p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setBuilderMode('quick')}
+                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-semibold whitespace-nowrap cursor-pointer ${
+                      builderMode === 'quick'
+                        ? 'bg-[#0D4A47] text-white'
+                        : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    <Zap className="h-3 w-3" />
+                    Easy Boost
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBuilderMode('studio')}
+                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-semibold whitespace-nowrap cursor-pointer ${
+                      builderMode === 'studio'
+                        ? 'bg-[#0D4A47] text-white'
+                        : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    <SlidersHorizontal className="h-3 w-3" />
+                    Pro Studio
+                  </button>
+                </div>
+              )}
 
               <button
                 type="button"
                 onClick={onClose}
                 aria-label="Close ad builder"
-                className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                className="flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
           </div>
 
-          {/* Mobile Mode Toggle */}
-          <div className="flex sm:hidden items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F8F9F8] dark:bg-[#0B1211] p-1">
-            <button
-              type="button"
-              onClick={() => setBuilderMode('quick')}
-              className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold cursor-pointer ${
-                builderMode === 'quick'
-                  ? 'bg-[#0D4A47] text-white'
-                  : 'text-slate-600 dark:text-slate-300'
-              }`}
-            >
-              <Zap className="h-3.5 w-3.5" />
-              Easy 3-Step Boost
-            </button>
-            <button
-              type="button"
-              onClick={() => setBuilderMode('studio')}
-              className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold cursor-pointer ${
-                builderMode === 'studio'
-                  ? 'bg-[#0D4A47] text-white'
-                  : 'text-slate-600 dark:text-slate-300'
-              }`}
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-              Pro Ad Studio
-            </button>
+          {/* Goal Mode Bar: 1-Click Post Boost vs Sponsored Ad Campaign */}
+          {!seedSource && (
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setGoalMode('boost')}
+                className={`flex min-h-[44px] items-center gap-2 rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer ${
+                  goalMode === 'boost'
+                    ? 'border-[#FF5A36] bg-[#FF5A36]/10 dark:bg-[#FF5A36]/15'
+                    : 'border-slate-200 dark:border-slate-700 bg-[#F8F9F8] dark:bg-[#0B1211]'
+                }`}
+              >
+                <Flame className="h-4 w-4 text-[#FF5A36] shrink-0" />
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-bold text-slate-900 dark:text-white">
+                    1-Click Post Boost
+                  </p>
+                  <p className="hidden sm:block truncate text-[10px] text-slate-500 dark:text-slate-400">
+                    Pin an active item to top ($0–$12)
+                  </p>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setGoalMode('campaign')}
+                className={`flex min-h-[44px] items-center gap-2 rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer ${
+                  goalMode === 'campaign'
+                    ? 'border-[#0D4A47] dark:border-emerald-400 bg-[#0D4A47]/10 dark:bg-emerald-950/30'
+                    : 'border-slate-200 dark:border-slate-700 bg-[#F8F9F8] dark:bg-[#0B1211]'
+                }`}
+              >
+                <Megaphone className="h-4 w-4 text-[#0D4A47] dark:text-emerald-300 shrink-0" />
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-bold text-slate-900 dark:text-white">
+                    Sponsored Ad / Shop
+                  </p>
+                  <p className="hidden sm:block truncate text-[10px] text-slate-500 dark:text-slate-400">
+                    Promote a product, @shop, or custom ad
+                  </p>
+                </div>
+              </button>
+            </div>
+          )}
+
+          {/* Compact Step Readiness Strip + Mobile Mode Toggle */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium">
+              {goalMode === 'boost' && !seedSource ? (
+                <>
+                  <span
+                    className={`inline-flex items-center gap-1 ${
+                      selectedBoostListingId
+                        ? 'text-emerald-700 dark:text-emerald-300 font-semibold'
+                        : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    1. Item {selectedBoostListingId ? '✓' : ''}
+                  </span>
+                  <span className="text-slate-300 dark:text-slate-600">·</span>
+                  <span className="text-emerald-700 dark:text-emerald-300 font-semibold">
+                    2. Boost Tier ✓
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span
+                    className={`inline-flex items-center gap-1 ${
+                      campaignStepReady.target
+                        ? 'text-emerald-700 dark:text-emerald-300 font-semibold'
+                        : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    1. Target {campaignStepReady.target ? '✓' : ''}
+                  </span>
+                  <span className="text-slate-300 dark:text-slate-600">·</span>
+                  <span
+                    className={`inline-flex items-center gap-1 ${
+                      campaignStepReady.reach
+                        ? 'text-emerald-700 dark:text-emerald-300 font-semibold'
+                        : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    2. Package {campaignStepReady.reach ? '✓' : ''}
+                  </span>
+                  <span className="text-slate-300 dark:text-slate-600">·</span>
+                  <span
+                    className={`inline-flex items-center gap-1 ${
+                      campaignStepReady.creative
+                        ? 'text-emerald-700 dark:text-emerald-300 font-semibold'
+                        : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    3. Copy &amp; Preview {campaignStepReady.creative ? '✓' : ''}
+                  </span>
+                </>
+              )}
+            </div>
+
+            {goalMode === 'campaign' && (
+              <div className="flex sm:hidden items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F8F9F8] dark:bg-[#0B1211] p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setBuilderMode('quick')}
+                  className={`inline-flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 font-semibold cursor-pointer ${
+                    builderMode === 'quick'
+                      ? 'bg-[#0D4A47] text-white'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <Zap className="h-3 w-3" />
+                  Easy
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBuilderMode('studio')}
+                  className={`inline-flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 font-semibold cursor-pointer ${
+                    builderMode === 'studio'
+                      ? 'bg-[#0D4A47] text-white'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <SlidersHorizontal className="h-3 w-3" />
+                  Studio
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="p-5 sm:p-6 space-y-5">
+        {goalMode === 'boost' && !seedSource ? (
+          <div className="flex flex-1 flex-col overflow-hidden">
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
+            {formError && (
+              <div className="flex items-center gap-2 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 p-3 text-xs text-rose-700 dark:text-rose-300">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{formError}</span>
+              </div>
+            )}
+
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8F9F8] dark:bg-[#0B1211] p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                  1. Pick Your Active Listing or Shop Product
+                </h3>
+                <span className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                  {activeListingsForPromo.filter((l) => l.status === 'active').length} active
+                </span>
+              </div>
+              {activeListingsForPromo.filter((l) => l.status === 'active').length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-5 text-center space-y-2">
+                  <p className="text-xs text-slate-600 dark:text-slate-300">
+                    You need at least 1 active listing or shop product to boost to the top. You can still launch a Sponsored Banner / Shop Ad instead!
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setGoalMode('campaign')}
+                    className="bk-btn-primary min-h-[44px] px-4 py-2 text-xs font-semibold cursor-pointer"
+                  >
+                    Switch to Sponsored Campaign
+                  </button>
+                </div>
+              ) : (
+                <div className="flex gap-2.5 overflow-x-auto no-scrollbar pb-1">
+                  {activeListingsForPromo
+                    .filter((l) => l.status === 'active')
+                    .map((item) => {
+                      const chosen = selectedBoostListingId === item.id;
+                      const boostedNow =
+                        item.boostTier &&
+                        item.boostTier !== 'none' &&
+                        (!item.boostExpiresAt || item.boostExpiresAt > Date.now());
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => setSelectedBoostListingId(item.id)}
+                          className={`flex min-w-[220px] max-w-[245px] shrink-0 items-center gap-2.5 rounded-xl border p-2.5 text-left transition-colors cursor-pointer ${
+                            chosen
+                              ? 'border-[#FF5A36] bg-white dark:bg-[#121C1B] ring-2 ring-[#FF5A36]/25'
+                              : 'border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-[#121C1B]/60'
+                          }`}
+                        >
+                          <img
+                            src={toSafeMediaUrl(item.imageUrls[0]) || '/assets/aistudio/placeholder.png'}
+                            alt={item.title}
+                            referrerPolicy="no-referrer"
+                            className="h-11 w-11 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-xs font-bold text-slate-900 dark:text-white">
+                              {item.title}
+                            </p>
+                            <p className="truncate font-mono-tabular text-[11px] font-semibold text-[#0D4A47] dark:text-emerald-300">
+                              {formatCurrency(item.price, item.currency, currency)} · {item.city}
+                            </p>
+                            {boostedNow && (
+                              <p className="text-[10px] font-semibold text-[#FF5A36]">
+                                Active: {item.boostTier?.replace(/_/g, ' ')}
+                              </p>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8F9F8] dark:bg-[#0B1211] p-4 space-y-3">
+              <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                2. Choose Boost Package
+              </h3>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {BOOST_TIERS.map((tier) => {
+                  const active = selectedBoostTier === tier.id;
+                  return (
+                    <button
+                      key={tier.id}
+                      type="button"
+                      onClick={() => setSelectedBoostTier(tier.id)}
+                      className={`rounded-xl border p-3.5 text-left transition-colors cursor-pointer ${
+                        active
+                          ? 'border-[#0D4A47] bg-white dark:bg-[#121C1B] ring-2 ring-[#0D4A47]/20 dark:border-emerald-400'
+                          : 'border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-[#121C1B]/60'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
+                          {tier.id === 'free_48h' ? (
+                            <Gift className="h-3.5 w-3.5 text-[#FF5A36]" />
+                          ) : (
+                            <Flame className="h-3.5 w-3.5 text-[#FF5A36]" />
+                          )}
+                          {tier.label}
+                        </span>
+                        <span className="font-mono-tabular text-xs font-bold text-[#0D4A47] dark:text-emerald-300">
+                          {tier.priceUsd === 0 ? 'FREE' : `$${tier.priceUsd}`}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                        {tier.desc}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {selectedBoostTier !== 'free_48h' && isWalletEnabled && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#121C1B] p-3">
+                  <div className="flex items-center gap-2.5 text-xs">
+                    <Wallet className="h-4 w-4 text-[#0D4A47] dark:text-emerald-300 shrink-0" />
+                    <div>
+                      <p className="font-semibold text-slate-900 dark:text-white">
+                        Payment Method
+                      </p>
+                      <p className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                        Wallet Balance: {wallet ? formatCurrency(wallet.balance, wallet.currency, currency) : '$0.00'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setPayBoostWithWallet(false)}
+                      className={`min-h-[38px] rounded-md px-3 py-1.5 font-semibold cursor-pointer ${
+                        !payBoostWithWallet
+                          ? 'bg-[#0D4A47] text-white'
+                          : 'text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      Instant Checkout
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPayBoostWithWallet(true)}
+                      className={`min-h-[38px] rounded-md px-3 py-1.5 font-semibold cursor-pointer ${
+                        payBoostWithWallet
+                          ? 'bg-[#0D4A47] text-white'
+                          : 'text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      Pay via Wallet
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+            </div>
+
+            <div className="shrink-0 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#121C1B]/95 backdrop-blur-md px-4 sm:px-5 py-3 pb-safe">
+              <p className="text-xs text-slate-600 dark:text-slate-300">
+                Instant activation in <strong className="text-slate-900 dark:text-white">{homeCountry.name}</strong> — no moderation wait.
+              </p>
+              <div className="flex w-full sm:w-auto items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer whitespace-nowrap"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting || !selectedBoostListingId}
+                  onClick={() => void handleActivateDirectBoost()}
+                  className="min-h-[44px] flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 rounded-xl bg-[#FF5A36] px-5 py-2 text-xs font-semibold text-white hover:bg-[#E54826] disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                >
+                  {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Flame className="h-3.5 w-3.5" />}
+                  Activate Boost Now
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+        <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-1 flex-col overflow-hidden">
+          <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
           {(!user || !user.emailVerified) && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-3.5 text-xs text-amber-900 dark:text-amber-200">
               <span>
@@ -795,66 +1323,110 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
               )}
             </div>
 
-            {/* Visual 1-Tap Listing Picker Strip */}
-            {activeListingsForPromo.length > 0 && (
-              <div className="space-y-1.5">
-                <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                  Your Listings ({activeListingsForPromo.length})
-                </p>
-                <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
-                  <button
-                    type="button"
-                    onClick={() => setLinkedListingId('')}
-                    className={`flex min-w-[136px] shrink-0 items-center gap-2 rounded-xl border p-2 text-left transition-colors cursor-pointer ${
-                      !linkedListingId
-                        ? 'border-[#0D4A47] bg-white dark:bg-[#121C1B] ring-1 ring-[#0D4A47]/30'
-                        : 'border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-[#121C1B]/60 hover:border-slate-300'
-                    }`}
-                  >
-                    <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#0D4A47]/10 text-[#0D4A47] dark:text-emerald-300 shrink-0">
-                      <Store className="h-4 w-4" />
+            {/* Visual 1-Tap Listing & Registered Shop Picker Strip */}
+            {(activeListingsForPromo.length > 0 || myShops.length > 0) && (
+              <div className="space-y-2.5">
+                {myShops.length > 0 && (
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                      Sponsor Your Registered Shop ({myShops.length})
+                    </p>
+                    <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
+                      {myShops.map((shop) => {
+                        const chosen = selectedShopId === shop.id;
+                        return (
+                          <button
+                            key={shop.id}
+                            type="button"
+                            onClick={() => syncFromShop(shop)}
+                            className={`flex min-w-[205px] max-w-[235px] shrink-0 items-center gap-2.5 rounded-xl border p-2 text-left transition-colors cursor-pointer ${
+                              chosen
+                                ? 'border-[#FF5A36] bg-white dark:bg-[#121C1B] ring-1 ring-[#FF5A36]/30'
+                                : 'border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-[#121C1B]/60 hover:border-slate-300'
+                            }`}
+                          >
+                            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#FF5A36]/12 text-[#FF5A36] shrink-0">
+                              <Store className="h-4 w-4" />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-[11px] font-bold text-slate-900 dark:text-white">
+                                {shop.shopName}
+                              </p>
+                              <p className="truncate font-mono-tabular text-[10px] font-semibold text-[#0D4A47] dark:text-emerald-300">
+                                @{shop.shopUsername} · {shop.category}
+                              </p>
+                            </div>
+                          </button>
+                        );
+                      })}
                     </div>
-                    <div className="min-w-0">
-                      <p className="truncate text-[11px] font-bold text-slate-900 dark:text-white">
-                        Store / Custom
-                      </p>
-                      <p className="truncate text-[10px] text-slate-500 dark:text-slate-400">
-                        Link store or URL
-                      </p>
-                    </div>
-                  </button>
+                  </div>
+                )}
 
-                  {activeListingsForPromo.map((item) => {
-                    const selected = linkedListingId === item.id;
-                    return (
+                {activeListingsForPromo.length > 0 && (
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                      Or Promote a Specific Listing / Product ({activeListingsForPromo.length})
+                    </p>
+                    <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
                       <button
-                        key={item.id}
                         type="button"
-                        onClick={() => syncFromListing(item.id, true)}
-                        className={`flex min-w-[205px] max-w-[230px] shrink-0 items-center gap-2.5 rounded-xl border p-2 text-left transition-colors cursor-pointer ${
-                          selected
+                        onClick={() => {
+                          setLinkedListingId('');
+                          setSelectedShopId('');
+                        }}
+                        className={`flex min-w-[136px] shrink-0 items-center gap-2 rounded-xl border p-2 text-left transition-colors cursor-pointer ${
+                          !linkedListingId && !selectedShopId
                             ? 'border-[#0D4A47] bg-white dark:bg-[#121C1B] ring-1 ring-[#0D4A47]/30'
                             : 'border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-[#121C1B]/60 hover:border-slate-300'
                         }`}
                       >
-                        <img
-                          src={item.imageUrls[0]}
-                          alt={item.title}
-                          referrerPolicy="no-referrer"
-                          className="h-10 w-10 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-                        />
-                        <div className="min-w-0 flex-1">
+                        <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#0D4A47]/10 text-[#0D4A47] dark:text-emerald-300 shrink-0">
+                          <Megaphone className="h-4 w-4" />
+                        </div>
+                        <div className="min-w-0">
                           <p className="truncate text-[11px] font-bold text-slate-900 dark:text-white">
-                            {item.title}
+                            Custom Ad
                           </p>
-                          <p className="truncate font-mono-tabular text-[10px] font-semibold text-[#0D4A47] dark:text-emerald-300">
-                            {formatCurrency(item.price, item.currency, currency)} · {item.city}
+                          <p className="truncate text-[10px] text-slate-500 dark:text-slate-400">
+                            Brand or external URL
                           </p>
                         </div>
                       </button>
-                    );
-                  })}
-                </div>
+
+                      {activeListingsForPromo.map((item) => {
+                        const selected = linkedListingId === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => syncFromListing(item.id, true)}
+                            className={`flex min-w-[205px] max-w-[230px] shrink-0 items-center gap-2.5 rounded-xl border p-2 text-left transition-colors cursor-pointer ${
+                              selected
+                                ? 'border-[#0D4A47] bg-white dark:bg-[#121C1B] ring-1 ring-[#0D4A47]/30'
+                                : 'border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-[#121C1B]/60 hover:border-slate-300'
+                            }`}
+                          >
+                            <img
+                              src={toSafeMediaUrl(item.imageUrls[0]) || '/assets/aistudio/placeholder.png'}
+                              alt={item.title}
+                              referrerPolicy="no-referrer"
+                              className="h-10 w-10 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-[11px] font-bold text-slate-900 dark:text-white">
+                                {item.title}
+                              </p>
+                              <p className="truncate font-mono-tabular text-[10px] font-semibold text-[#0D4A47] dark:text-emerald-300">
+                                {formatCurrency(item.price, item.currency, currency)} · {item.city}
+                              </p>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -877,7 +1449,7 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
                       key={tpl.id}
                       type="button"
                       onClick={() => applyTemplate(tpl)}
-                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-[#0D4A47] dark:hover:border-emerald-400 cursor-pointer whitespace-nowrap"
+                      className="inline-flex min-h-[40px] sm:min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-[#0D4A47] dark:hover:border-emerald-400 cursor-pointer whitespace-nowrap"
                     >
                       <Sparkles className="h-3 w-3 text-[#FF5A36]" />
                       {tpl.label}
@@ -1088,13 +1660,23 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
 
           {/* STEP 3: HEADLINE, MEDIA & BUTTON */}
           <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121C1B] p-4 space-y-4">
-            <div className="flex items-center gap-2">
-              <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-[#0D4A47] font-mono-tabular text-xs font-bold text-white">
-                3
-              </span>
-              <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
-                Headline, Photo &amp; Action Button
-              </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-[#0D4A47] font-mono-tabular text-xs font-bold text-white">
+                  3
+                </span>
+                <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                  Headline, Photo &amp; Action Button
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={handleSmartAutoWrite}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-[#F8F9F8] dark:bg-[#0B1211] px-2.5 py-1.5 text-[11px] font-semibold text-[#0D4A47] dark:text-emerald-300 hover:border-[#0D4A47] cursor-pointer"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-[#FF5A36]" />
+                Smart Auto-Write
+              </button>
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1181,7 +1763,7 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
                     key={preset}
                     type="button"
                     onClick={() => setCtaLabel(preset)}
-                    className={`min-h-[34px] rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer whitespace-nowrap ${
+                    className={`min-h-[40px] sm:min-h-[34px] rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer whitespace-nowrap ${
                       ctaLabel === preset
                         ? 'border-[#0D4A47] bg-[#0D4A47] text-white'
                         : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-[#0D4A47]'
@@ -1198,52 +1780,108 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
                   value={ctaLabel}
                   onChange={(e) => setCtaLabel(e.target.value)}
                   aria-label="Custom CTA label"
-                  className="min-w-[120px] flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-[#F8F9F8] dark:bg-[#0B1211] px-2.5 py-1.5 text-xs"
+                  className="min-w-[120px] min-h-[40px] sm:min-h-[34px] flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-[#F8F9F8] dark:bg-[#0B1211] px-2.5 py-1.5 text-xs"
                 />
               </div>
             </div>
 
-            {/* Banner Image Upload & Quick Presets */}
-            <div className="space-y-2 border-t border-slate-100 dark:border-slate-800 pt-3">
+            {/* Banner Image Upload (Drag & Drop + Camera + Presets) */}
+            <div
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={async (e) => {
+                e.preventDefault();
+                const file = e.dataTransfer.files?.[0];
+                if (!file || !file.type.startsWith('image/')) return;
+                setUploadingImage(true);
+                try {
+                  const uploadedUrl = await compressAndUploadImage(file);
+                  setImageUrl(uploadedUrl);
+                  showToast('Ad banner uploaded & compressed');
+                } catch (err) {
+                  const msg = err instanceof Error ? err.message : 'Banner upload failed';
+                  recordSupportBreadcrumb('ad_banner_upload', msg);
+                  setFormError(msg);
+                  showToast(msg);
+                } finally {
+                  setUploadingImage(false);
+                }
+              }}
+              className="space-y-2 border-t border-slate-100 dark:border-slate-800 pt-3 rounded-xl"
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                  Banner Photo (Auto-filled if listing selected)
+                <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  <ImagePlus className="h-3.5 w-3.5 text-[#0D4A47] dark:text-emerald-400" />
+                  Banner Photo (Drag &amp; drop, camera, or upload)
                 </label>
-                <label
-                  className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[#0D4A47] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#093836] cursor-pointer ${
-                    uploadingImage ? 'opacity-60 pointer-events-none' : ''
-                  }`}
-                >
-                  {uploadingImage ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Upload className="h-3.5 w-3.5" />
-                  )}
-                  {uploadingImage ? 'Uploading...' : 'Upload Photo'}
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={async (e) => {
-                      const file = e.target.files?.[0];
-                      e.target.value = '';
-                      if (!file) return;
-                      setUploadingImage(true);
-                      try {
-                        const uploadedUrl = await compressAndUploadImage(file);
-                        setImageUrl(uploadedUrl);
-                        showToast('Ad banner uploaded & compressed');
-                      } catch (err) {
-                        const msg = err instanceof Error ? err.message : 'Banner upload failed';
-                        recordSupportBreadcrumb('ad_banner_upload', msg);
-                        setFormError(msg);
-                        showToast(msg);
-                      } finally {
-                        setUploadingImage(false);
-                      }
-                    }}
-                    className="hidden"
-                  />
-                </label>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <label
+                    className={`inline-flex min-h-[40px] sm:min-h-[36px] items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer ${
+                      uploadingImage ? 'opacity-60 pointer-events-none' : ''
+                    }`}
+                  >
+                    <Camera className="h-3.5 w-3.5" />
+                    Camera
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file) return;
+                        setUploadingImage(true);
+                        try {
+                          const uploadedUrl = await compressAndUploadImage(file);
+                          setImageUrl(uploadedUrl);
+                          showToast('Ad banner captured & uploaded');
+                        } catch (err) {
+                          const msg = err instanceof Error ? err.message : 'Banner upload failed';
+                          recordSupportBreadcrumb('ad_banner_upload', msg);
+                          setFormError(msg);
+                          showToast(msg);
+                        } finally {
+                          setUploadingImage(false);
+                        }
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                  <label
+                    className={`inline-flex min-h-[40px] sm:min-h-[36px] items-center gap-1.5 rounded-xl bg-[#0D4A47] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#093836] cursor-pointer ${
+                      uploadingImage ? 'opacity-60 pointer-events-none' : ''
+                    }`}
+                  >
+                    {uploadingImage ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Upload className="h-3.5 w-3.5" />
+                    )}
+                    {uploadingImage ? 'Uploading...' : 'Upload Photo'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file) return;
+                        setUploadingImage(true);
+                        try {
+                          const uploadedUrl = await compressAndUploadImage(file);
+                          setImageUrl(uploadedUrl);
+                          showToast('Ad banner uploaded & compressed');
+                        } catch (err) {
+                          const msg = err instanceof Error ? err.message : 'Banner upload failed';
+                          recordSupportBreadcrumb('ad_banner_upload', msg);
+                          setFormError(msg);
+                          showToast(msg);
+                        } finally {
+                          setUploadingImage(false);
+                        }
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
               </div>
               <input
                 type="text"
@@ -1307,62 +1945,119 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                      External Website / Store URL (Optional)
+                      Destination Link (Shop / Listing / Website)
                     </label>
                     <input
-                      type="url"
+                      type="text"
                       maxLength={300}
                       value={targetUrl}
                       onChange={(e) => setTargetUrl(e.target.value)}
-                      placeholder="https://example.com/offer"
+                      placeholder="/?shop=yourshop or https://example.com/offer"
                       className="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-2 text-xs"
                     />
                   </div>
                 </div>
 
                 {(videoMediaEnabled || isAdmin) && (adFormat === 'video' || videoUrl || builderMode === 'studio') && (
-                  <div className="space-y-2">
+                  <div
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={async (e) => {
+                      e.preventDefault();
+                      const file = e.dataTransfer.files?.[0];
+                      if (!file || !file.type.startsWith('video/')) return;
+                      setUploadingVideo(true);
+                      try {
+                        const result = await uploadMediaFile(file, 'video');
+                        setVideoUrl(result.url);
+                        setAdFormat('video');
+                        showToast('Promo video uploaded');
+                      } catch (err) {
+                        const msg = err instanceof Error ? err.message : 'Video upload failed';
+                        recordSupportBreadcrumb('ad_video_upload', msg);
+                        setFormError(msg);
+                        showToast(msg);
+                      } finally {
+                        setUploadingVideo(false);
+                      }
+                    }}
+                    className="space-y-2 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-2.5"
+                  >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
                         <Film className="h-3.5 w-3.5 text-[#FF5A36]" />
-                        Promo Video (MP4/WebM ≤ 6 MB or URL)
+                        Promo Video (Drag &amp; drop, record, or upload ≤ 6 MB)
                       </label>
-                      <label
-                        className={`inline-flex items-center gap-1.5 rounded-xl bg-[#0D4A47] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#093836] cursor-pointer ${
-                          uploadingVideo ? 'opacity-60 pointer-events-none' : ''
-                        }`}
-                      >
-                        {uploadingVideo ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <Upload className="h-3.5 w-3.5" />
-                        )}
-                        {uploadingVideo ? 'Uploading Video...' : 'Upload Video'}
-                        <input
-                          type="file"
-                          accept="video/mp4,video/webm"
-                          onChange={async (e) => {
-                            const file = e.target.files?.[0];
-                            e.target.value = '';
-                            if (!file) return;
-                            setUploadingVideo(true);
-                            try {
-                              const result = await uploadMediaFile(file, 'video');
-                              setVideoUrl(result.url);
-                              setAdFormat('video');
-                              showToast('Promo video uploaded');
-                            } catch (err) {
-                              const msg = err instanceof Error ? err.message : 'Video upload failed';
-                              recordSupportBreadcrumb('ad_video_upload', msg);
-                              setFormError(msg);
-                              showToast(msg);
-                            } finally {
-                              setUploadingVideo(false);
-                            }
-                          }}
-                          className="hidden"
-                        />
-                      </label>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <label
+                          className={`inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer ${
+                            uploadingVideo ? 'opacity-60 pointer-events-none' : ''
+                          }`}
+                        >
+                          <Video className="h-3.5 w-3.5 text-[#FF5A36]" />
+                          Record
+                          <input
+                            type="file"
+                            accept="video/*"
+                            capture="environment"
+                            onChange={async (e) => {
+                              const file = e.target.files?.[0];
+                              e.target.value = '';
+                              if (!file) return;
+                              setUploadingVideo(true);
+                              try {
+                                const result = await uploadMediaFile(file, 'video');
+                                setVideoUrl(result.url);
+                                setAdFormat('video');
+                                showToast('Promo video recorded & uploaded');
+                              } catch (err) {
+                                const msg = err instanceof Error ? err.message : 'Video upload failed';
+                                recordSupportBreadcrumb('ad_video_upload', msg);
+                                setFormError(msg);
+                                showToast(msg);
+                              } finally {
+                                setUploadingVideo(false);
+                              }
+                            }}
+                            className="hidden"
+                          />
+                        </label>
+                        <label
+                          className={`inline-flex items-center gap-1.5 rounded-xl bg-[#0D4A47] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#093836] cursor-pointer ${
+                            uploadingVideo ? 'opacity-60 pointer-events-none' : ''
+                          }`}
+                        >
+                          {uploadingVideo ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Upload className="h-3.5 w-3.5" />
+                          )}
+                          {uploadingVideo ? 'Uploading Video...' : 'Upload Video'}
+                          <input
+                            type="file"
+                            accept="video/mp4,video/webm,video/quicktime"
+                            onChange={async (e) => {
+                              const file = e.target.files?.[0];
+                              e.target.value = '';
+                              if (!file) return;
+                              setUploadingVideo(true);
+                              try {
+                                const result = await uploadMediaFile(file, 'video');
+                                setVideoUrl(result.url);
+                                setAdFormat('video');
+                                showToast('Promo video uploaded');
+                              } catch (err) {
+                                const msg = err instanceof Error ? err.message : 'Video upload failed';
+                                recordSupportBreadcrumb('ad_video_upload', msg);
+                                setFormError(msg);
+                                showToast(msg);
+                              } finally {
+                                setUploadingVideo(false);
+                              }
+                            }}
+                            className="hidden"
+                          />
+                        </label>
+                      </div>
                     </div>
                     <input
                       type="text"
@@ -1469,10 +2164,12 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
                           aria-label="Country targeting"
                           className="w-1/2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-2 text-xs font-mono-tabular"
                         >
-                          <option value={homeCountry.code}>
-                            {homeCountry.name} ({homeCountry.code})
-                          </option>
                           <option value="GLOBAL">GLOBAL (All Markets)</option>
+                          {ALL_WORLD_COUNTRIES.map((c) => (
+                            <option key={c.code} value={c.code}>
+                              {c.name} ({c.code})
+                            </option>
+                          ))}
                         </select>
                         <select
                           value={status}
@@ -1606,13 +2303,13 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
                 }`}
               >
                 <div className="flex items-start gap-3 min-w-0 flex-1">
-                  {adFormat === 'video' && videoUrl ? (
+                  {adFormat === 'video' && safePreviewVideoUrl ? (
                     <div className="flex h-16 w-24 items-center justify-center rounded-xl bg-slate-900 text-white shrink-0">
                       <Film className="h-5 w-5 text-[#FF5A36]" />
                     </div>
-                  ) : imageUrl ? (
+                  ) : safePreviewImageUrl ? (
                     <img
-                      src={imageUrl}
+                      src={safePreviewImageUrl}
                       alt="Ad preview"
                       referrerPolicy="no-referrer"
                       className="h-16 w-24 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
@@ -1672,7 +2369,7 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
                 <button
                   type="button"
                   style={{ backgroundColor: accentColor }}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0"
+                  className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0"
                 >
                   <span>{ctaLabel.trim() || 'Explore'}</span>
                   <ArrowUpRight className="h-3.5 w-3.5" />
@@ -1680,33 +2377,34 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
               </div>
             </div>
           </div>
+          </div>
 
-          {/* Cost & Reach Summary Bar + Launch Actions */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8F9F8] dark:bg-[#0B1211] px-4 py-3">
-            <div className="space-y-0.5">
-              <p className="font-mono-tabular text-xs font-bold text-slate-900 dark:text-white">
+          {/* Sticky Bottom Reach Summary + Launch Actions */}
+          <div className="shrink-0 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#121C1B]/95 backdrop-blur-md px-4 sm:px-5 py-3 pb-safe">
+            <div className="space-y-0.5 min-w-0">
+              <p className="truncate font-mono-tabular text-xs font-bold text-slate-900 dark:text-white">
                 {selectedPackage.label} · ${campaignScheduleSummary.daily}/day
                 {campaignScheduleSummary.days !== null && campaignScheduleSummary.totalUsd !== null
                   ? ` · ${campaignScheduleSummary.days}d total $${campaignScheduleSummary.totalUsd}`
                   : ' · Flexible duration'}
               </p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
                 Estimated reach: {selectedPackage.reach}
               </p>
             </div>
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex w-full sm:w-auto items-center justify-end gap-2.5">
               <button
                 type="button"
                 onClick={onClose}
-                className="min-h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                className="min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer whitespace-nowrap"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={submitting || uploadingImage || uploadingVideo || !canSubmitCampaign}
-                className="min-h-[42px] inline-flex items-center gap-2 rounded-xl bg-[#FF5A36] px-5 py-2 text-xs font-semibold text-white hover:bg-[#E54826] disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                className="min-h-[44px] flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 rounded-xl bg-[#FF5A36] px-5 py-2 text-xs font-semibold text-white hover:bg-[#E54826] disabled:opacity-60 cursor-pointer whitespace-nowrap"
               >
                 {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 {editingAd
@@ -1722,6 +2420,7 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
             </div>
           </div>
         </form>
+        )}
       </div>
     </div>
   );

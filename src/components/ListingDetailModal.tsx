@@ -2,7 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
+  Ban,
   Banknote,
+  Bell,
+  BellRing,
   Bookmark,
   Building2,
   Calendar,
@@ -16,14 +19,18 @@ import {
   Eye,
   Film,
   Flag,
+  Flame,
   Fuel,
   Gauge,
+  Gift,
+  Hash,
   Heart,
   LifeBuoy,
   Loader2,
   MapPin,
   Maximize2,
   Megaphone,
+  MessageCircle,
   MessageSquare,
   Minus,
   Package,
@@ -33,9 +40,11 @@ import {
   Share2,
   ShieldCheck,
   ShoppingBag,
+  Sparkles,
   Star,
   Store,
   Tag,
+  ThumbsUp,
   TrendingDown,
   Truck,
   User,
@@ -45,7 +54,10 @@ import {
   X,
 } from 'lucide-react';
 import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import { apiFetch } from '../lib/apiClient';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { formatPrivacySafeLocation } from '../lib/privacySafety';
+import { toSafeExternalUrl } from '../lib/urlSafety';
 import { formatCurrency } from '../data/localization';
 import {
   formatAreaInCountryPrimaryUnit,
@@ -59,6 +71,11 @@ import { BrandBadgeIcon } from './BrandBadgeIcon';
 import { CountryToolkitModal } from './CountryToolkitModal';
 import { SellerLocationMap } from './GoogleMapLocation';
 import { ListingVisual } from './ListingVisual';
+import {
+  PresenceStatusBadge,
+  ProfileAvatar,
+  evaluateLivePresence,
+} from './ProfileMediaVisuals';
 import { VerificationTicksBadge } from './VerificationTicksBadge';
 
 interface ListingDetailModalProps {
@@ -72,8 +89,10 @@ interface ListingDetailModalProps {
     displayName?: string;
     verified?: boolean;
     countryCode?: string;
+    username?: string;
   }) => void;
   onPromoteListing?: (listing: Listing) => void;
+  onOpenShop?: (target: { shopId?: string; shopUsername?: string; ownerId?: string }) => void;
 }
 
 /**
@@ -90,6 +109,7 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
   onSwitchListing,
   onViewProfile,
   onPromoteListing,
+  onOpenShop,
 }) => {
   const {
     user,
@@ -97,6 +117,7 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
     isAdmin,
     listings,
     currency,
+    language,
     reviews,
     savedListingIds,
     toggleSaveListing,
@@ -107,9 +128,17 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
     removeWallReshare,
     followedSellerIds,
     toggleFollowSeller,
+    getListingEngagementSummary,
+    toggleListingEngagement,
+    getTargetSocialStats,
+    toggleFollowTarget,
+    toggleSubscribeTarget,
+    startDirectMessage,
     recordListingView,
     reportedListingIds,
     blockedSellerIds,
+    blockSellerLocally,
+    unblockSellerLocally,
     openReportModal,
     openSupportCenter,
     openAuthModal,
@@ -127,6 +156,8 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
     isWalletEnabled,
     payWithWalletForOrder,
     setShowWalletModal,
+    boostListingWithPackage,
+    clearListingBoost,
   } = useBikay();
 
   const targetLocCtx = {
@@ -143,6 +174,7 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
   const abuseReportingEnabled = isFeatureEnabled('abuse_reporting', targetLocCtx);
   const supportEnabled = isFeatureEnabled('support_help_center', targetLocCtx);
   const selfServeAdsEnabled = isFeatureEnabled('self_serve_ad_campaigns', targetLocCtx);
+  const socialFollowEnabled = isFeatureEnabled('social_follow_subscribe', targetLocCtx);
 
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [showCheckout, setShowCheckout] = useState(false);
@@ -169,6 +201,7 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
   const [showWallShareComposer, setShowWallShareComposer] = useState(false);
   const [wallShareNote, setWallShareNote] = useState('');
   const [wallShareBusy, setWallShareBusy] = useState(false);
+  const [boostBusy, setBoostBusy] = useState(false);
 
   const detailsRef = useRef<HTMLDivElement | null>(null);
   const descriptionRef = useRef<HTMLDivElement | null>(null);
@@ -223,6 +256,31 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
     setOfferNote('');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [listing.id, listing.price, listing.codAvailable, listing.listingMode, listing.variants, codEnabled, recordListingView]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (showWallShareComposer) setShowWallShareComposer(false);
+        else if (showMakeOffer) setShowMakeOffer(false);
+        else if (showCheckout) setShowCheckout(false);
+        return;
+      }
+      const imgCount = listing.imageUrls?.length ?? 0;
+      if (imgCount > 1 && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+        e.preventDefault();
+        setActiveImageIndex((idx) =>
+          e.key === 'ArrowRight' ? (idx + 1) % imgCount : (idx - 1 + imgCount) % imgCount
+        );
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [listing.imageUrls?.length, showWallShareComposer, showMakeOffer, showCheckout]);
 
   const isSaved = savedListingIds.includes(listing.id);
   const isFavorited = favoriteListingIds.includes(listing.id);
@@ -451,7 +509,7 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
         if (!paid) return;
       }
 
-      const intentRes = await fetch('/api/payments/create-intent', {
+      const intentRes = await apiFetch('/api/payments/create-intent', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -563,6 +621,49 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
+          {(() => {
+            const eng = getListingEngagementSummary(listing.id);
+            return (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void toggleListingEngagement(listing, 'liked')}
+                  className={`bk-control inline-flex min-h-[40px] items-center gap-1.5 border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                    eng.likedByMe
+                      ? 'border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <Heart className="h-3.5 w-3.5" fill={eng.likedByMe ? 'currentColor' : 'none'} />
+                  <span>Like ({eng.likesCount})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void toggleListingEngagement(listing, 'interested')}
+                  className={`bk-control inline-flex min-h-[40px] items-center gap-1.5 border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                    eng.interestedByMe
+                      ? 'bk-active-primary'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>Interested{eng.interestedCount > 0 ? ` (${eng.interestedCount})` : ''}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void toggleListingEngagement(listing, 'recommended')}
+                  className={`bk-control inline-flex min-h-[40px] items-center gap-1.5 border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                    eng.recommendedByMe
+                      ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <ThumbsUp className="h-3.5 w-3.5" />
+                  <span>Recommend ({eng.recommendedCount})</span>
+                </button>
+              </>
+            );
+          })()}
           <button
             type="button"
             onClick={() => void toggleFavoriteListing(listing.id)}
@@ -614,7 +715,7 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
             }`}
           >
             <Bookmark className="h-3.5 w-3.5" fill={isSaved ? 'currentColor' : 'none'} />
-            <span>{isSaved ? 'Saved' : 'Save Ad'}</span>
+            <span>{isSaved ? 'Saved' : 'Save'}</span>
           </button>
         </div>
       </div>
@@ -1033,9 +1134,22 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
                   Verification summary: {listing.aiQualitySummary}
                 </p>
               )}
+              {listing.hashtags && listing.hashtags.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Hash className="h-3.5 w-3.5 bk-primary-text shrink-0" />
+                  {listing.hashtags.slice(0, 5).map((tag) => (
+                    <span
+                      key={tag}
+                      className="rounded-md border border-[#0D4A47]/20 bg-[#0D4A47]/5 px-2 py-0.5 text-xs font-semibold bk-primary-text"
+                    >
+                      {tag.startsWith('#') ? tag : `#${tag}`}
+                    </span>
+                  ))}
+                </div>
+              )}
               {listing.seoKeywords && listing.seoKeywords.length > 0 && (
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Tags: {listing.seoKeywords.join(' · ')}
+                  Keywords: {listing.seoKeywords.join(' · ')}
                 </p>
               )}
 
@@ -1079,6 +1193,7 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
             pageLocation="detail_above_map"
             activeVertical={listing.vertical}
             onSelectListing={onSwitchListing}
+            onOpenShop={onOpenShop}
             onOpenCreateAd={() => onPromoteListing?.(listing)}
           />
 
@@ -1238,20 +1353,37 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
               <div className="bk-inset flex items-start gap-2.5 rounded-xl border border-slate-200 dark:border-slate-800 px-3.5 py-3 text-xs text-slate-700 dark:text-slate-200">
                 <MapPin className="h-4 w-4 bk-accent-text shrink-0 mt-0.5" />
                 <div>
-                  <p className="font-semibold">
-                    {listing.village ? `${listing.village}, ` : ''}
-                    {listing.city}, {listing.state} ({listing.countryCode})
-                  </p>
-                  {listing.safeZoneLabel ? (
-                    <p className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-semibold bk-primary-text">
-                      <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-                      Safe Meetup Zone: {listing.safeZoneLabel}
-                    </p>
-                  ) : (
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Interactive Google Map pin & safe meetup zones shown below
-                    </p>
-                  )}
+                  {(() => {
+                    const safeLoc = formatPrivacySafeLocation(
+                      {
+                        village: listing.village,
+                        city: listing.city,
+                        state: listing.state,
+                        countryCode: listing.countryCode,
+                      },
+                      sellerProfile?.privacySettings?.showLocationLevel || 'full'
+                    );
+                    return (
+                      <>
+                        <p className="font-semibold">{safeLoc.label}</p>
+                        {safeLoc.isMasked ? (
+                          <p className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                            <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                            Exact area protected by seller privacy setting
+                          </p>
+                        ) : listing.safeZoneLabel ? (
+                          <p className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-semibold bk-primary-text">
+                            <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                            Safe Meetup Zone: {listing.safeZoneLabel}
+                          </p>
+                        ) : (
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Interactive Google Map pin &amp; safe meetup zones shown below
+                          </p>
+                        )}
+                      </>
+                    );
+                  })()}
                 </div>
               </div>
 
@@ -1289,44 +1421,64 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
                         displayName: listing.sellerName,
                         verified: listing.sellerVerified,
                         countryCode: listing.countryCode,
+                        username: listing.sellerUsername || sellerProfile?.username,
                       })
                     }
-                    className="text-left group cursor-pointer min-w-0 flex-1"
+                    className="flex items-center gap-3 text-left group cursor-pointer min-w-0 flex-1"
                   >
-                    <p className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-white group-hover:underline">
-                      {listing.listingMode === 'store_product' ? (
-                        <Store className="h-4 w-4 bk-primary-text shrink-0" />
-                      ) : (
-                        <User className="h-4 w-4 bk-primary-text shrink-0" />
-                      )}
-                      <span className="truncate">
-                        {listing.storeName || listing.sellerName}
-                      </span>
-                      {listing.sellerUsername && (
-                        <span className="font-mono-tabular text-xs font-normal text-slate-500 dark:text-slate-400">
-                          @{listing.sellerUsername}
+                    {(() => {
+                      const sPres = evaluateLivePresence(sellerProfile);
+                      return (
+                        <ProfileAvatar
+                          src={sellerProfile?.avatarUrl}
+                          name={listing.storeName || listing.sellerName}
+                          styleMode={sellerProfile?.avatarStyle || 'static'}
+                          fitMode={sellerProfile?.avatarFit || 'cover'}
+                          sizeClass="h-10 w-10"
+                          roundedClass="rounded-xl"
+                          showPresenceDot={!sPres.hiddenByPrivacy && Boolean(sellerProfile)}
+                          presenceTier={sPres.statusTier}
+                        />
+                      );
+                    })()}
+                    <div className="min-w-0 flex-1">
+                      <p className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-white group-hover:underline max-w-full">
+                        <span className="truncate">
+                          {listing.storeName || listing.sellerName}
                         </span>
-                      )}
-                    </p>
-                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
-                      <VerificationTicksBadge
-                        legacyVerified={listing.sellerVerified}
-                        compact
-                      />
-                      <span>
-                        {listing.sellerVerified
-                          ? `${t.verifiedSeller} · View Store & Ads`
-                          : 'Local Member · View Ads'}
-                      </span>
-                      {typeof sellerProfile?.avgResponseMinutes === 'number' && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300 font-medium">
-                            <Clock className="h-3 w-3" />
-                            Replies in ~{sellerProfile.avgResponseMinutes} mins
+                        {(listing.sellerUsername || sellerProfile?.username) && (
+                          <span className="font-mono-tabular text-xs font-normal text-slate-500 dark:text-slate-400 shrink-0">
+                            @{listing.sellerUsername || sellerProfile?.username}
                           </span>
-                        </>
-                      )}
+                        )}
+                      </p>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-600 dark:text-slate-300">
+                        <VerificationTicksBadge
+                          grantedTicks={sellerProfile?.grantedTicks}
+                          legacyVerified={
+                            listing.sellerVerified ||
+                            sellerProfile?.verificationStatus === 'verified'
+                          }
+                          teamRoleTitle={sellerProfile?.teamRoleTitle}
+                          subscriptionTier={sellerProfile?.subscriptionTier}
+                          compact
+                        />
+                        <PresenceStatusBadge
+                          profile={sellerProfile}
+                          language={language}
+                          size="sm"
+                          showOfflineLabel={false}
+                        />
+                        {typeof sellerProfile?.avgResponseMinutes === 'number' && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300 font-medium">
+                              <Clock className="h-3 w-3" />
+                              ~{sellerProfile.avgResponseMinutes}m reply
+                            </span>
+                          </>
+                        )}
+                      </div>
                     </div>
                   </button>
                   {sellerRatingAvg > 0 && (
@@ -1398,87 +1550,314 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
                 )}
 
                 {!isOwnListing ? (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => toggleFollowSeller(listing.sellerId, listing.sellerName)}
-                      className={`bk-control flex flex-1 items-center justify-center gap-1.5 border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors min-h-[40px] ${
-                        isFollowed
-                          ? 'bk-active-primary'
-                          : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
-                      }`}
-                    >
-                      {isFollowed ? (
-                        <>
-                          <UserCheck className="h-3.5 w-3.5" />
-                          Following Seller
-                        </>
-                      ) : (
-                        <>
-                          <UserPlus className="h-3.5 w-3.5" />
-                          Follow Seller
-                        </>
-                      )}
-                    </button>
-                    {onViewProfile && (sellerProfile?.hasStore || listing.listingMode === 'store_product') && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onViewProfile({
-                            userId: listing.sellerId,
-                            displayName: listing.sellerName,
-                            verified: listing.sellerVerified,
-                            countryCode: listing.countryCode,
-                          })
-                        }
-                        className="bk-control inline-flex items-center justify-center gap-1.5 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-semibold bk-primary-text hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap shrink-0 min-h-[40px]"
-                      >
-                        <Store className="h-3.5 w-3.5" />
-                        Visit Full Shop →
-                      </button>
-                    )}
-                    {abuseReportingEnabled && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          openReportModal({
-                            targetType:
-                              sellerProfile?.hasStore || listing.listingMode === 'store_product'
-                                ? 'service'
-                                : 'profile',
-                            targetId: listing.sellerId,
-                            targetTitle:
-                              listing.storeName || sellerProfile?.storeName || listing.sellerName,
-                            targetOwnerId: listing.sellerId,
-                            subtitle: `${listing.city}, ${listing.countryCode}`,
-                          })
-                        }
-                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer whitespace-nowrap shrink-0 min-h-[40px]"
-                      >
-                        <Flag className="h-3.5 w-3.5" />
-                        {sellerProfile?.hasStore || listing.listingMode === 'store_product'
-                          ? 'Report Store'
-                          : 'Report Seller'}
-                      </button>
-                    )}
-                  </div>
+                  (() => {
+                    const isShopListing = Boolean(listing.shopId || listing.listingMode === 'store_product');
+                    const targetType: 'shop' | 'user' = listing.shopId ? 'shop' : 'user';
+                    const targetId = listing.shopId || listing.sellerId;
+                    const sStats = getTargetSocialStats(targetType, targetId);
+                    return (
+                      <div className="space-y-2">
+                        {socialFollowEnabled && (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (listing.shopId) {
+                                  void toggleFollowTarget('shop', listing.shopId, {
+                                    targetName: listing.storeName || listing.sellerName,
+                                    targetUsername: listing.shopUsername,
+                                    targetOwnerId: listing.sellerId,
+                                  });
+                                } else {
+                                  toggleFollowSeller(listing.sellerId, listing.sellerName);
+                                }
+                              }}
+                              className={`bk-control flex flex-1 items-center justify-center gap-1.5 border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors min-h-[40px] ${
+                                isFollowed || sStats.isFollowing
+                                  ? 'bk-active-primary'
+                                  : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                              }`}
+                            >
+                              {isFollowed || sStats.isFollowing ? (
+                                <>
+                                  <UserCheck className="h-3.5 w-3.5" />
+                                  <span>{listing.shopId ? 'Following Shop' : 'Following'}</span>
+                                </>
+                              ) : (
+                                <>
+                                  <UserPlus className="h-3.5 w-3.5" />
+                                  <span>{listing.shopId ? 'Follow Shop' : 'Follow'}</span>
+                                </>
+                              )}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void toggleSubscribeTarget(targetType, targetId, {
+                                  targetName: listing.storeName || listing.sellerName,
+                                  targetUsername: listing.shopUsername || listing.sellerUsername,
+                                  targetOwnerId: listing.sellerId,
+                                })
+                              }
+                              className={`bk-control flex flex-1 items-center justify-center gap-1.5 border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors min-h-[40px] ${
+                                sStats.isSubscribed
+                                  ? 'bk-btn-primary border-transparent'
+                                  : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                              }`}
+                            >
+                              {sStats.isSubscribed ? (
+                                <BellRing className="h-3.5 w-3.5" />
+                              ) : (
+                                <Bell className="h-3.5 w-3.5" />
+                              )}
+                              <span>{sStats.isSubscribed ? 'Subscribed' : 'Subscribe'}</span>
+                            </button>
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const convId = await startDirectMessage({
+                                targetUserId: listing.sellerId,
+                                targetName: listing.storeName || listing.sellerName,
+                                shopId: listing.shopId,
+                                shopName: listing.storeName,
+                                listing,
+                              });
+                              if (convId) onOpenChat(convId);
+                            }}
+                            className="bk-control inline-flex flex-1 items-center justify-center gap-1.5 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-h-[40px]"
+                          >
+                            <MessageCircle className="h-3.5 w-3.5 bk-primary-text" />
+                            <span>{isShopListing ? 'Message Shop' : 'Message Seller'}</span>
+                          </button>
+
+                          {(sellerProfile?.hasStore || isShopListing) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (onOpenShop) {
+                                  onOpenShop({
+                                    shopId: listing.shopId,
+                                    shopUsername: listing.shopUsername,
+                                    ownerId: listing.sellerId,
+                                  });
+                                } else {
+                                  onViewProfile?.({
+                                    userId: listing.sellerId,
+                                    displayName: listing.sellerName,
+                                    verified: listing.sellerVerified,
+                                    countryCode: listing.countryCode,
+                                  });
+                                }
+                              }}
+                              className="bk-control inline-flex items-center justify-center gap-1.5 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-semibold bk-primary-text hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap shrink-0 min-h-[40px]"
+                            >
+                              <Store className="h-3.5 w-3.5" />
+                              <span>Explore Shop →</span>
+                            </button>
+                          )}
+
+                          {user && user.uid !== listing.sellerId && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (blockedSellerIds.includes(listing.sellerId)) {
+                                  unblockSellerLocally(listing.sellerId);
+                                } else {
+                                  blockSellerLocally(listing.sellerId, listing.sellerName);
+                                }
+                              }}
+                              aria-label={
+                                blockedSellerIds.includes(listing.sellerId)
+                                  ? 'Unblock seller'
+                                  : 'Block seller'
+                              }
+                              title={
+                                blockedSellerIds.includes(listing.sellerId)
+                                  ? 'Unblock seller'
+                                  : 'Block seller'
+                              }
+                              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 h-10 w-10 sm:w-auto sm:px-3 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap shrink-0"
+                            >
+                              <Ban className="h-3.5 w-3.5 shrink-0" />
+                              <span className="hidden sm:inline">
+                                {blockedSellerIds.includes(listing.sellerId) ? 'Unblock' : 'Block'}
+                              </span>
+                            </button>
+                          )}
+
+                          {abuseReportingEnabled && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openReportModal({
+                                  targetType: isShopListing ? 'service' : 'profile',
+                                  targetId: listing.sellerId,
+                                  targetTitle:
+                                    listing.storeName || sellerProfile?.storeName || listing.sellerName,
+                                  targetOwnerId: listing.sellerId,
+                                  subtitle: `${listing.city}, ${listing.countryCode}`,
+                                })
+                              }
+                              aria-label="Report Seller or Store"
+                              title="Report Seller or Store"
+                              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 h-10 w-10 sm:w-auto sm:px-3 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer whitespace-nowrap shrink-0"
+                            >
+                              <Flag className="h-3.5 w-3.5 shrink-0" />
+                              <span className="hidden sm:inline">Report</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })()
                 ) : (
-                  onPromoteListing &&
-                  (selfServeAdsEnabled || isAdmin) && (
-                    <button
-                      type="button"
-                      onClick={() => onPromoteListing(listing)}
-                      className="bk-btn-primary flex w-full items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-semibold cursor-pointer transition-colors"
-                    >
-                      <Megaphone className="h-3.5 w-3.5" />
-                      Boost / Promote This Listing
-                    </button>
-                  )
+                  (() => {
+                    const liveItem = listings.find((l) => l.id === listing.id) || listing;
+                    const hasActiveBoost = Boolean(
+                      liveItem.boostTier &&
+                        liveItem.boostTier !== 'none' &&
+                        (!liveItem.boostExpiresAt || liveItem.boostExpiresAt > Date.now())
+                    );
+                    const canBoostActive = liveItem.status === 'active';
+                    return (
+                      <div className="bk-inset rounded-xl border border-slate-200 dark:border-slate-700 p-3 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-white">
+                            <Flame className="h-3.5 w-3.5 bk-accent-text shrink-0" />
+                            <span>
+                              {hasActiveBoost
+                                ? `Boosted: ${liveItem.boostTier?.replace(/_/g, ' ')}`
+                                : 'Boost & Promote Your Item'}
+                            </span>
+                          </div>
+                          {hasActiveBoost && (
+                            <button
+                              type="button"
+                              disabled={boostBusy}
+                              onClick={async () => {
+                                setBoostBusy(true);
+                                try {
+                                  await clearListingBoost(listing.id);
+                                } finally {
+                                  setBoostBusy(false);
+                                }
+                              }}
+                              className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                            >
+                              Stop Boost
+                            </button>
+                          )}
+                        </div>
+                        {hasActiveBoost && liveItem.boostExpiresAt ? (
+                          <p className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                            Active until {new Date(liveItem.boostExpiresAt).toLocaleDateString()}
+                          </p>
+                        ) : (
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Pin to top of local search or launch a sponsored banner ad.
+                          </p>
+                        )}
+                        {canBoostActive && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {!userPublic?.freeFirstBoostUsed && !hasActiveBoost && (
+                              <button
+                                type="button"
+                                disabled={boostBusy}
+                                onClick={async () => {
+                                  setBoostBusy(true);
+                                  try {
+                                    await boostListingWithPackage({
+                                      listing: liveItem,
+                                      tier: 'free_48h',
+                                      amountUsd: 0,
+                                      days: 2,
+                                    });
+                                  } finally {
+                                    setBoostBusy(false);
+                                  }
+                                }}
+                                className="bk-btn-accent inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer whitespace-nowrap min-h-[36px] disabled:opacity-50"
+                              >
+                                <Gift className="h-3 w-3" />
+                                Free 48h ($0)
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={boostBusy}
+                              onClick={async () => {
+                                setBoostBusy(true);
+                                try {
+                                  await boostListingWithPackage({
+                                    listing: liveItem,
+                                    tier: 'featured_7d',
+                                    amountUsd: 5,
+                                    days: 7,
+                                  });
+                                } finally {
+                                  setBoostBusy(false);
+                                }
+                              }}
+                              className="bk-control bk-surface border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-[11px] font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap min-h-[36px] disabled:opacity-50"
+                            >
+                              Featured 7d ($5)
+                            </button>
+                            <button
+                              type="button"
+                              disabled={boostBusy}
+                              onClick={async () => {
+                                setBoostBusy(true);
+                                try {
+                                  await boostListingWithPackage({
+                                    listing: liveItem,
+                                    tier: 'spotlight_30d',
+                                    amountUsd: 12,
+                                    days: 30,
+                                  });
+                                } finally {
+                                  setBoostBusy(false);
+                                }
+                              }}
+                              className="bk-control bk-surface border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-[11px] font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap min-h-[36px] disabled:opacity-50"
+                            >
+                              Spotlight 30d ($12)
+                            </button>
+                          </div>
+                        )}
+                        {onPromoteListing && (selfServeAdsEnabled || isAdmin) && (
+                          <button
+                            type="button"
+                            onClick={() => onPromoteListing(liveItem)}
+                            className="bk-btn-primary flex w-full items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold cursor-pointer transition-colors min-h-[40px] whitespace-nowrap"
+                          >
+                            <Megaphone className="h-3.5 w-3.5" />
+                            Run Banner / Video Ad
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })()
                 )}
               </div>
 
               {!showCheckout ? (
                 <div className="space-y-2.5">
+                  {toSafeExternalUrl(listing.buyLink) && (
+                    <a
+                      href={toSafeExternalUrl(listing.buyLink)!}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="bk-btn-primary flex w-full items-center justify-center gap-2 px-4 py-3 text-sm font-semibold"
+                    >
+                      <ExternalLink className="h-4 w-4" />
+                      <span>Buy via Shop Direct Link</span>
+                    </a>
+                  )}
                   <button
                     type="button"
                     disabled={isOwnListing || !escrowEnabled}
@@ -1507,41 +1886,48 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
                           (!selectedVariant || (c.variant || undefined) === selectedVariant)
                       )
                       .reduce((sum, c) => sum + c.qty, 0);
+                    const remainingStock = Math.max(0, maxOrderQty - inBagForItem);
+                    const effectiveAddQty = Math.min(cartQty, Math.max(1, remainingStock));
+                    const isOutOrMaxed = listing.stockQty === 0 || remainingStock === 0;
                     return (
                       <div className="flex flex-wrap items-center gap-2">
                         <div className="bk-control bk-inset inline-flex items-center border border-slate-300 dark:border-slate-700">
                           <button
                             type="button"
                             aria-label="Decrease quantity"
+                            disabled={effectiveAddQty <= 1 || isOutOrMaxed}
                             onClick={() => setCartQty((q) => Math.max(1, q - 1))}
-                            className="flex h-10 w-8 items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                            className="flex h-10 w-8 items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                           >
                             <Minus className="h-3.5 w-3.5" />
                           </button>
                           <span className="w-7 text-center font-mono-tabular text-xs font-bold text-slate-900 dark:text-white">
-                            {cartQty}
+                            {isOutOrMaxed ? 0 : effectiveAddQty}
                           </span>
                           <button
                             type="button"
                             aria-label="Increase quantity"
-                            onClick={() => setCartQty((q) => Math.min(maxOrderQty, q + 1))}
-                            className="flex h-10 w-8 items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                            disabled={effectiveAddQty >= remainingStock || isOutOrMaxed}
+                            onClick={() => setCartQty((q) => Math.min(Math.max(1, remainingStock), q + 1))}
+                            className="flex h-10 w-8 items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                           >
                             <Plus className="h-3.5 w-3.5" />
                           </button>
                         </div>
                         <button
                           type="button"
-                          disabled={listing.stockQty === 0}
-                          onClick={() => addToCart(listing, selectedVariant || undefined, cartQty)}
-                          className="bk-control bk-primary-text flex flex-1 items-center justify-center gap-1.5 border border-current/30 px-3 py-2.5 text-xs font-semibold hover:bg-slate-100/70 dark:hover:bg-slate-800/70 cursor-pointer transition-colors min-h-[42px] whitespace-nowrap disabled:opacity-50"
+                          disabled={isOutOrMaxed}
+                          onClick={() => addToCart(listing, selectedVariant || undefined, effectiveAddQty)}
+                          className="bk-control bk-primary-text flex flex-1 items-center justify-center gap-1.5 border border-current/30 px-3 py-2.5 text-xs font-semibold hover:bg-slate-100/70 dark:hover:bg-slate-800/70 cursor-pointer transition-colors min-h-[42px] whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           <ShoppingBag className="h-3.5 w-3.5 shrink-0" />
                           <span>
                             {listing.stockQty === 0
                               ? 'Out of Stock'
+                              : remainingStock === 0
+                              ? `Max in Bag (${inBagForItem})`
                               : inBagForItem > 0
-                              ? `Add +${cartQty} (${inBagForItem} in Bag)`
+                              ? `Add +${effectiveAddQty} (${inBagForItem} in Bag)`
                               : `Add to Bag${selectedVariant ? ` · ${selectedVariant}` : ''}`}
                           </span>
                         </button>
@@ -1756,9 +2142,8 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
                     </button>
                   )}
 
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Funds remain held in Escrow until you inspect the item and confirm the
-                    6-character handover code.
+                  <p className="rounded-lg bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-900/50 px-3 py-2 text-[11px] leading-relaxed text-emerald-900 dark:text-emerald-200">
+                    Safety check: Always inspect the item before sharing your 6-character handover code. Never pay outside Bikay Escrow.
                   </p>
 
                   <div className="flex gap-2">
@@ -1818,6 +2203,7 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
               pageLocation="detail_sidebar"
               activeVertical={listing.vertical}
               onSelectListing={onSwitchListing}
+              onOpenShop={onOpenShop}
               onOpenCreateAd={() => onPromoteListing?.(listing)}
             />
           </div>
@@ -1871,6 +2257,7 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
         pageLocation="detail_bottom"
         activeVertical={listing.vertical}
         onSelectListing={onSwitchListing}
+        onOpenShop={onOpenShop}
         onOpenCreateAd={() => onPromoteListing?.(listing)}
       />
 

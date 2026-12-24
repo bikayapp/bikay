@@ -1,9 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
+  Copy,
   ExternalLink,
   Globe,
+  KeyRound,
   Loader2,
+  LogIn,
   Pencil,
   Plus,
   Search,
@@ -39,15 +42,27 @@ interface AdminTeamManagementTabProps {
 export const AdminTeamManagementTab: React.FC<AdminTeamManagementTabProps> = ({
   onOpenTeamDashboard,
 }) => {
-  const { user, realUser, adminRecords, adminAllUsers, logAdminAction, showToast } = useBikay();
+  const {
+    user,
+    realUser,
+    isSuperAdmin,
+    adminRecords,
+    adminAllUsers,
+    loginAsAccount,
+    logAdminAction,
+    showToast,
+  } = useBikay();
   const realActorUid = realUser?.uid || user?.uid;
 
   const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'paused' | 'admins'>('all');
   const [showAddForm, setShowAddForm] = useState(false);
   const [editingUid, setEditingUid] = useState<string | null>(null);
+  const [confirmRemoveUid, setConfirmRemoveUid] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   // Draft form state
+  const [memberPickSearch, setMemberPickSearch] = useState('');
   const [selectedExistingUid, setSelectedExistingUid] = useState('');
   const [uidInput, setUidInput] = useState('');
   const [emailInput, setEmailInput] = useState('');
@@ -57,31 +72,66 @@ export const AdminTeamManagementTab: React.FC<AdminTeamManagementTabProps> = ({
   const [allCountriesScope, setAllCountriesScope] = useState(true);
   const [countriesDraft, setCountriesDraft] = useState<string[]>([]);
   const [countryPickerVal, setCountryPickerVal] = useState('US');
+  const [countryQuery, setCountryQuery] = useState('');
   const [permsDraft, setPermsDraft] = useState<AdminTeamPermission[]>(['moderation', 'catalog']);
   const [activeDraft, setActiveDraft] = useState(true);
+  const [syncPublicBadge, setSyncPublicBadge] = useState(true);
   const [notesDraft, setNotesDraft] = useState('');
 
   const availableNonAdminUsers = useMemo(() => {
     const existingSet = new Set(adminRecords.map((r) => r.uid));
-    return adminAllUsers.filter((u) => !existingSet.has(u.uid));
-  }, [adminAllUsers, adminRecords]);
+    const q = memberPickSearch.trim().toLowerCase().replace(/^@/, '');
+    return adminAllUsers.filter((u) => {
+      if (existingSet.has(u.uid)) return false;
+      if (!q) return true;
+      return `${u.displayName} ${u.username || ''} ${u.uid} ${u.city || ''} ${u.countryCode}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [adminAllUsers, adminRecords, memberPickSearch]);
+
+  const countryPickerOptions = useMemo(() => {
+    const q = countryQuery.trim().toLowerCase();
+    if (!q) return ALL_WORLD_COUNTRIES;
+    return ALL_WORLD_COUNTRIES.filter(
+      (c) => c.name.toLowerCase().includes(q) || c.code.toLowerCase().includes(q)
+    );
+  }, [countryQuery]);
 
   const filteredTeam = useMemo(() => {
     const q = search.trim().toLowerCase();
     return adminRecords.filter((r) => {
+      if (statusFilter === 'active' && r.active === false) return false;
+      if (statusFilter === 'paused' && r.active !== false) return false;
+      if (statusFilter === 'admins' && r.role !== 'admin') return false;
       if (!q) return true;
-      const hay = `${r.displayName || ''} ${r.email} ${r.uid} ${r.teamDepartment || ''} ${(r.assignedCountries || []).join(' ')}`.toLowerCase();
+      const hay = `${r.displayName || ''} ${r.email} ${r.uid} ${r.teamDepartment || ''} ${(r.assignedCountries || []).join(' ')} ${(r.permissions || []).join(' ')}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [adminRecords, search]);
+  }, [adminRecords, search, statusFilter]);
 
   const activeCount = useMemo(
     () => adminRecords.filter((r) => r.active !== false).length,
     [adminRecords]
   );
 
+  const pausedCount = useMemo(
+    () => adminRecords.filter((r) => r.active === false).length,
+    [adminRecords]
+  );
+
+  const copyText = async (val: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(val);
+      showToast(`Copied ${label}`);
+    } catch {
+      showToast(`Copy ${label}: ${val}`);
+    }
+  };
+
   const resetForm = () => {
     setEditingUid(null);
+    setMemberPickSearch('');
     setSelectedExistingUid('');
     setUidInput('');
     setEmailInput('');
@@ -90,8 +140,10 @@ export const AdminTeamManagementTab: React.FC<AdminTeamManagementTabProps> = ({
     setDeptDraft('moderation');
     setAllCountriesScope(true);
     setCountriesDraft([]);
+    setCountryQuery('');
     setPermsDraft(['moderation', 'catalog']);
     setActiveDraft(true);
+    setSyncPublicBadge(true);
     setNotesDraft('');
     setShowAddForm(false);
   };
@@ -121,7 +173,7 @@ export const AdminTeamManagementTab: React.FC<AdminTeamManagementTabProps> = ({
     setAllCountriesScope(isAll);
     setCountriesDraft(isAll ? [] : countries);
     setPermsDraft(
-      Array.isArray(rec.permissions) && rec.permissions.length > 0
+      Array.isArray(rec.permissions)
         ? rec.permissions
         : ['moderation', 'support', 'catalog', 'ads', 'users_kyc']
     );
@@ -151,8 +203,8 @@ export const AdminTeamManagementTab: React.FC<AdminTeamManagementTabProps> = ({
     );
   };
 
-  const addCountryToDraft = () => {
-    const cc = countryPickerVal.toUpperCase();
+  const addCountryToDraft = (overrideCode?: string) => {
+    const cc = (overrideCode || countryPickerVal).toUpperCase();
     if (!countriesDraft.includes(cc)) {
       setCountriesDraft((prev) => [...prev, cc].slice(0, 40));
     }
@@ -170,6 +222,10 @@ export const AdminTeamManagementTab: React.FC<AdminTeamManagementTabProps> = ({
       showToast('Enter the team member email address');
       return;
     }
+    if (permsDraft.length === 0 && roleDraft !== 'admin') {
+      showToast('Select at least one operational permission queue for this team member');
+      return;
+    }
 
     const existingRec = adminRecords.find((r) => r.uid === targetUid);
     const assignedCountriesVal =
@@ -182,7 +238,10 @@ export const AdminTeamManagementTab: React.FC<AdminTeamManagementTabProps> = ({
       displayName: (nameInput.trim() || targetEmail.split('@')[0]).slice(0, 80),
       teamDepartment: deptDraft,
       assignedCountries: assignedCountriesVal,
-      permissions: (permsDraft.length > 0 ? permsDraft : ['moderation']).slice(0, 12),
+      permissions:
+        roleDraft === 'admin'
+          ? ADMIN_TEAM_PERMISSIONS.map((p) => p.id)
+          : permsDraft.slice(0, 12),
       active: activeDraft,
       notes: notesDraft.trim().slice(0, 300),
       createdAt: existingRec?.createdAt || serverTimestamp(),
@@ -192,6 +251,31 @@ export const AdminTeamManagementTab: React.FC<AdminTeamManagementTabProps> = ({
     setBusyId('save_team');
     try {
       await setDoc(doc(db, 'admins', targetUid), payload);
+      const publicMember = adminAllUsers.find((u) => u.uid === targetUid);
+      if (syncPublicBadge && publicMember) {
+        try {
+          const deptLabel =
+            ADMIN_TEAM_DEPARTMENTS.find((d) => d.id === deptDraft)?.label || 'Bikay Team';
+          const curTicks = Array.isArray(publicMember.grantedTicks)
+            ? [...publicMember.grantedTicks]
+            : [];
+          if (activeDraft && !curTicks.includes('team_staff_tick')) {
+            curTicks.push('team_staff_tick');
+          }
+          await updateDoc(doc(db, 'usersPublic', targetUid), {
+            grantedTicks: (activeDraft
+              ? curTicks
+              : curTicks.filter((t) => t !== 'team_staff_tick')
+            ).slice(0, 16),
+            teamRoleTitle: activeDraft
+              ? `${payload.displayName} · ${deptLabel}`.slice(0, 60)
+              : '',
+            updatedAt: serverTimestamp(),
+          });
+        } catch {
+          // Ignore non-fatal public badge sync errors
+        }
+      }
       void logAdminAction({
         action: 'admin_role',
         targetType: 'admin',
@@ -245,6 +329,7 @@ export const AdminTeamManagementTab: React.FC<AdminTeamManagementTabProps> = ({
     setBusyId(`del_${rec.uid}`);
     try {
       await deleteDoc(doc(db, 'admins', rec.uid));
+      setConfirmRemoveUid(null);
       void logAdminAction({
         action: 'admin_role',
         targetType: 'admin',
@@ -270,7 +355,7 @@ export const AdminTeamManagementTab: React.FC<AdminTeamManagementTabProps> = ({
               Admin Team Roster &amp; Department Access ({activeCount} active / {adminRecords.length} total)
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Team members sign into the separate <strong>Team Operations Dashboard</strong> with only the queues and countries you assign—keeping Super Admin settings (Templates, Cloud Storage, Country Switches &amp; Billing) protected.
+              Team members sign into the separate <strong>Team Operations Dashboard</strong> with only the queues and countries you assign—keeping Executive Super Admin controls (Global Defaults, Templates, Cloud Storage, Wallets &amp; Billing) protected while allowing optional country-scoped <strong>Pages, Online/Offline &amp; Switches</strong> delegation.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -278,9 +363,9 @@ export const AdminTeamManagementTab: React.FC<AdminTeamManagementTabProps> = ({
               <button
                 type="button"
                 onClick={onOpenTeamDashboard}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap min-h-[44px] cursor-pointer"
               >
-                <ExternalLink className="h-3.5 w-3.5" />
+                <ExternalLink className="h-3.5 w-3.5 shrink-0" />
                 Open Team Dashboard
               </button>
             )}
@@ -290,9 +375,9 @@ export const AdminTeamManagementTab: React.FC<AdminTeamManagementTabProps> = ({
                 if (showAddForm) resetForm();
                 else setShowAddForm(true);
               }}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0D4A47] px-4 py-2 text-xs font-semibold text-white hover:bg-[#093836] cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0D4A47] px-4 py-2 text-xs font-semibold text-white hover:bg-[#093836] whitespace-nowrap min-h-[44px] cursor-pointer"
             >
-              <UserPlus className="h-3.5 w-3.5" />
+              <UserPlus className="h-3.5 w-3.5 shrink-0" />
               {showAddForm ? 'Close Editor' : 'Add Team Member'}
             </button>
           </div>
@@ -308,20 +393,34 @@ export const AdminTeamManagementTab: React.FC<AdminTeamManagementTabProps> = ({
               {editingUid ? `Edit Team Permissions (${nameInput || editingUid})` : 'Add New Admin Team Member'}
             </h3>
 
-            {!editingUid && availableNonAdminUsers.length > 0 && (
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                  Quick Select Registered Marketplace Member
-                </label>
+            {!editingUid && adminAllUsers.length > 0 && (
+              <div className="space-y-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121C1B] p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    Quick Pick by Member Name, @Username, or UID
+                  </label>
+                  <div className="relative w-full sm:w-56">
+                    <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+                    <input
+                      type="search"
+                      value={memberPickSearch}
+                      onChange={(e) => setMemberPickSearch(e.target.value)}
+                      placeholder="Filter members..."
+                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-[#F8F9F8] dark:bg-[#0B1211] pl-7 pr-2.5 py-1 text-xs"
+                    />
+                  </div>
+                </div>
                 <select
                   value={selectedExistingUid}
                   onChange={(e) => handlePickUser(e.target.value)}
-                  className="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-2 text-xs"
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-[#F8F9F8] dark:bg-[#0B1211] px-3 py-2 text-xs"
                 >
-                  <option value="">— Or enter UID &amp; Email manually below —</option>
-                  {availableNonAdminUsers.map((u) => (
+                  <option value="">
+                    — Select Registered User ({availableNonAdminUsers.length} match) or paste UID below —
+                  </option>
+                  {availableNonAdminUsers.slice(0, 60).map((u) => (
                     <option key={u.uid} value={u.uid}>
-                      {u.displayName} ({u.countryCode} · {u.city}) — UID: {u.uid.slice(0, 12)}...
+                      {u.displayName} {u.username ? `(@${u.username}) ` : ''}({u.countryCode} · {u.city || 'Global'}) — UID: {u.uid.slice(0, 14)}
                     </option>
                   ))}
                 </select>
@@ -330,18 +429,33 @@ export const AdminTeamManagementTab: React.FC<AdminTeamManagementTabProps> = ({
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                  Firebase UID
-                </label>
+                <div className="flex items-center justify-between gap-1">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    Firebase Auth User ID (UID)
+                  </label>
+                  {uidInput.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => void copyText(uidInput.trim(), 'User UID')}
+                      className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#0D4A47] dark:text-emerald-400 hover:underline cursor-pointer"
+                    >
+                      <Copy className="h-2.5 w-2.5" />
+                      Copy
+                    </button>
+                  )}
+                </div>
                 <input
                   type="text"
                   required
                   disabled={Boolean(editingUid)}
                   value={uidInput}
                   onChange={(e) => setUidInput(e.target.value)}
-                  placeholder="User UID"
+                  placeholder="Exact Firebase Auth UID"
                   className="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-2 font-mono-tabular text-xs disabled:opacity-60"
                 />
+                <p className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">
+                  Permissions apply directly to this verified User ID.
+                </p>
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
@@ -415,9 +529,27 @@ export const AdminTeamManagementTab: React.FC<AdminTeamManagementTabProps> = ({
 
             {/* Granular Permissions Checkboxes */}
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-2">
-                Granular Operational Queue Permissions
-              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  Granular Operational Queue Permissions ({permsDraft.length}/{ADMIN_TEAM_PERMISSIONS.length})
+                </label>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPermsDraft(ADMIN_TEAM_PERMISSIONS.map((p) => p.id))}
+                    className="rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-[11px] font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    Allow All Queues
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPermsDraft(['moderation'])}
+                    className="rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-[11px] font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    Minimal (Moderation Only)
+                  </button>
+                </div>
+              </div>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
                 {ADMIN_TEAM_PERMISSIONS.map((perm) => {
                   const checked = permsDraft.includes(perm.id);
@@ -451,7 +583,7 @@ export const AdminTeamManagementTab: React.FC<AdminTeamManagementTabProps> = ({
             </div>
 
             {/* Country Assignment Scope */}
-            <div className="space-y-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121C1B] p-3.5">
+            <div className="space-y-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121C1B] p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <ToggleSwitch
                   checked={allCountriesScope}
@@ -461,13 +593,20 @@ export const AdminTeamManagementTab: React.FC<AdminTeamManagementTabProps> = ({
                   icon={<Globe className="h-4 w-4 text-[#0D4A47] dark:text-emerald-400" />}
                 />
                 {!allCountriesScope && (
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="search"
+                      value={countryQuery}
+                      onChange={(e) => setCountryQuery(e.target.value)}
+                      placeholder="Filter countries..."
+                      className="w-32 rounded-xl border border-slate-300 dark:border-slate-700 bg-[#F8F9F8] dark:bg-[#0B1211] px-2.5 py-1.5 text-xs"
+                    />
                     <select
                       value={countryPickerVal}
                       onChange={(e) => setCountryPickerVal(e.target.value)}
                       className="rounded-xl border border-slate-300 dark:border-slate-700 bg-[#F8F9F8] dark:bg-[#0B1211] px-2.5 py-1.5 text-xs"
                     >
-                      {ALL_WORLD_COUNTRIES.map((c) => (
+                      {countryPickerOptions.map((c) => (
                         <option key={c.code} value={c.code}>
                           {c.name} ({c.code})
                         </option>
@@ -475,7 +614,7 @@ export const AdminTeamManagementTab: React.FC<AdminTeamManagementTabProps> = ({
                     </select>
                     <button
                       type="button"
-                      onClick={addCountryToDraft}
+                      onClick={() => addCountryToDraft()}
                       className="inline-flex items-center gap-1 rounded-xl bg-[#0D4A47] px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
                     >
                       <Plus className="h-3.5 w-3.5" />
@@ -486,24 +625,41 @@ export const AdminTeamManagementTab: React.FC<AdminTeamManagementTabProps> = ({
               </div>
 
               {!allCountriesScope && (
-                <div className="flex flex-wrap gap-1.5 pt-2">
-                  {countriesDraft.length === 0 ? (
-                    <span className="text-xs text-slate-400">
-                      No countries picked yet — add at least one country above.
+                <>
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mr-1">
+                      Quick Add:
                     </span>
-                  ) : (
-                    countriesDraft.map((cc) => (
+                    {['US', 'PK', 'IN', 'AE', 'GB', 'CA', 'BD', 'NG', 'SG'].map((code) => (
                       <button
-                        key={cc}
+                        key={code}
                         type="button"
-                        onClick={() => setCountriesDraft((prev) => prev.filter((c) => c !== cc))}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-[#F8F9F8] dark:bg-[#0B1211] px-2.5 py-1 text-xs font-semibold cursor-pointer"
+                        onClick={() => addCountryToDraft(code)}
+                        className="rounded-md border border-slate-200 dark:border-slate-700 px-2 py-0.5 font-mono-tabular text-[11px] font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                       >
-                        {getWorldCountry(cc).name} ({cc}) ×
+                        + {code}
                       </button>
-                    ))
-                  )}
-                </div>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {countriesDraft.length === 0 ? (
+                      <span className="text-xs text-slate-400">
+                        No countries picked yet — add at least one country above.
+                      </span>
+                    ) : (
+                      countriesDraft.map((cc) => (
+                        <button
+                          key={cc}
+                          type="button"
+                          onClick={() => setCountriesDraft((prev) => prev.filter((c) => c !== cc))}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-[#F8F9F8] dark:bg-[#0B1211] px-2.5 py-1 text-xs font-semibold cursor-pointer"
+                        >
+                          {getWorldCountry(cc).name} ({cc}) ×
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </>
               )}
             </div>
 
@@ -513,6 +669,12 @@ export const AdminTeamManagementTab: React.FC<AdminTeamManagementTabProps> = ({
                   checked={activeDraft}
                   onChange={() => setActiveDraft((v) => !v)}
                   label={activeDraft ? 'Active Staff Member' : 'Access Paused'}
+                />
+                <ToggleSwitch
+                  checked={syncPublicBadge}
+                  onChange={() => setSyncPublicBadge((v) => !v)}
+                  label="Sync Staff Badge"
+                  description="Updates public profile staff tick & title if member exists."
                 />
                 <input
                   type="text"
@@ -549,16 +711,42 @@ export const AdminTeamManagementTab: React.FC<AdminTeamManagementTabProps> = ({
       {/* Team Members Directory */}
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121C1B] p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
-            Configured Team Accounts ({filteredTeam.length})
-          </h3>
-          <div className="flex items-center rounded-xl border border-slate-300 dark:border-slate-700 bg-[#F8F9F8] dark:bg-[#0B1211] px-3 min-h-[38px] w-full sm:w-64">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+              Configured Team Accounts ({filteredTeam.length})
+            </h3>
+            <div className="flex flex-wrap items-center gap-1">
+              {[
+                { id: 'all' as const, label: `All (${adminRecords.length})` },
+                { id: 'active' as const, label: `Active (${activeCount})` },
+                { id: 'paused' as const, label: `Paused (${pausedCount})` },
+                {
+                  id: 'admins' as const,
+                  label: `Super Admins (${adminRecords.filter((r) => r.role === 'admin').length})`,
+                },
+              ].map((pill) => (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => setStatusFilter(pill.id)}
+                  className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                    statusFilter === pill.id
+                      ? 'bg-[#0D4A47] text-white'
+                      : 'border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="flex items-center rounded-xl border border-slate-300 dark:border-slate-700 bg-[#F8F9F8] dark:bg-[#0B1211] px-3 min-h-[38px] w-full sm:w-72">
             <Search className="h-3.5 w-3.5 text-slate-400 shrink-0" />
             <input
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search name, email, department..."
+              placeholder="Search name, UID, email, country..."
               className="w-full bg-transparent px-2 py-1.5 text-xs focus:outline-none"
             />
           </div>
@@ -566,7 +754,7 @@ export const AdminTeamManagementTab: React.FC<AdminTeamManagementTabProps> = ({
 
         {filteredTeam.length === 0 ? (
           <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center text-xs text-slate-500 dark:text-slate-400">
-            No extra Admin Team records added yet. Click <strong>Add Team Member</strong> above to assign moderators, support agents, or regional ops leads.
+            No Admin Team accounts match this filter. Click <strong>Add Team Member</strong> above to assign moderators, support agents, or regional ops leads.
           </div>
         ) : (
           <div className="space-y-3">
@@ -580,6 +768,7 @@ export const AdminTeamManagementTab: React.FC<AdminTeamManagementTabProps> = ({
                 rec.assignedCountries.includes('ALL')
                   ? 'All Countries'
                   : rec.assignedCountries.join(', ');
+              const hasPublicProfile = adminAllUsers.some((u) => u.uid === rec.uid);
 
               return (
                 <div
@@ -607,13 +796,27 @@ export const AdminTeamManagementTab: React.FC<AdminTeamManagementTabProps> = ({
                         · {isPaused ? 'Paused' : 'Active'}
                       </span>
                     </div>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      {rec.email} · {dept?.label || 'Moderation Team'} · Countries:{' '}
+                    <p className="text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                      <span>{rec.email}</span>
+                      <span>·</span>
+                      <button
+                        type="button"
+                        onClick={() => void copyText(rec.uid, 'User UID')}
+                        title="Copy User UID"
+                        className="inline-flex items-center gap-1 font-mono-tabular text-[11px] text-slate-600 dark:text-slate-300 hover:underline cursor-pointer"
+                      >
+                        <KeyRound className="h-3 w-3" />
+                        UID: {rec.uid.slice(0, 14)}
+                        {rec.uid.length > 14 ? '...' : ''}
+                        <Copy className="h-2.5 w-2.5" />
+                      </button>
+                      <span>· {dept?.label || 'Moderation Team'} · Countries:</span>
                       <strong className="text-slate-700 dark:text-slate-200">{countriesLabel}</strong>
                     </p>
-                    {Array.isArray(rec.permissions) && rec.permissions.length > 0 && (
+                    {Array.isArray(rec.permissions) && (
                       <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        Queues: {rec.permissions.join(' · ')}
+                        Queues ({rec.permissions.length}):{' '}
+                        {rec.permissions.length > 0 ? rec.permissions.join(' · ') : 'None assigned'}
                       </p>
                     )}
                     {rec.notes && (
@@ -624,10 +827,20 @@ export const AdminTeamManagementTab: React.FC<AdminTeamManagementTabProps> = ({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {isSuperAdmin && hasPublicProfile && !isSelf && (
+                      <button
+                        type="button"
+                        onClick={() => void loginAsAccount(rec.uid)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#0D4A47] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#093836] cursor-pointer"
+                      >
+                        <LogIn className="h-3 w-3" />
+                        Preview ID
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => openEditMember(rec)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-1.5 text-xs font-semibold hover:bg-slate-100 cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-1.5 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                     >
                       <Pencil className="h-3.5 w-3.5" />
                       Edit Access
@@ -641,7 +854,7 @@ export const AdminTeamManagementTab: React.FC<AdminTeamManagementTabProps> = ({
                           className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer ${
                             isPaused
                               ? 'bg-[#0D4A47] text-white'
-                              : 'border border-amber-300 text-amber-700 hover:bg-amber-50'
+                              : 'border border-amber-300 text-amber-700 hover:bg-amber-50 dark:border-amber-700 dark:text-amber-300'
                           }`}
                         >
                           {isPaused ? (
@@ -656,15 +869,34 @@ export const AdminTeamManagementTab: React.FC<AdminTeamManagementTabProps> = ({
                             </>
                           )}
                         </button>
-                        <button
-                          type="button"
-                          disabled={busyId === `del_${rec.uid}`}
-                          onClick={() => void handleRemoveMember(rec)}
-                          aria-label={`Remove ${rec.email}`}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-red-200 dark:border-red-900 text-red-600 cursor-pointer"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        {confirmRemoveUid === rec.uid ? (
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={busyId === `del_${rec.uid}`}
+                              onClick={() => void handleRemoveMember(rec)}
+                              className="rounded-lg bg-red-600 px-2.5 py-1.5 text-xs font-semibold text-white cursor-pointer"
+                            >
+                              {busyId === `del_${rec.uid}` ? 'Removing...' : 'Confirm Remove'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmRemoveUid(null)}
+                              className="rounded-lg border border-slate-300 dark:border-slate-700 px-2 py-1.5 text-xs cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmRemoveUid(rec.uid)}
+                            aria-label={`Remove ${rec.email}`}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-red-200 dark:border-red-900 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                       </>
                     )}
                   </div>

@@ -1,6 +1,8 @@
 import React from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
+  Clock,
   Copy,
   Download,
   Printer,
@@ -9,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatCurrency } from '../data/localization';
+import { getOrderTimelineSteps } from '../modules/orders/orderWorkflow';
 import type { CurrencyCode, EscrowOrder } from '../types/marketplace';
 
 interface OrderReceiptModalProps {
@@ -47,6 +50,7 @@ export const OrderReceiptModal: React.FC<OrderReceiptModalProps> = ({
   const feeFormatted = formatCurrency(order.protectionFee, order.currency, displayCurrency);
   const totalFormatted = formatCurrency(order.totalAmount, order.currency, displayCurrency);
   const statusLabel = order.escrowStatus.replace(/_/g, ' ');
+  const timelineSteps = getOrderTimelineSteps(order);
 
   const handleDownloadReceipt = () => {
     const lines = [
@@ -117,6 +121,35 @@ export const OrderReceiptModal: React.FC<OrderReceiptModalProps> = ({
           >
             <X className="h-4 w-4" />
           </button>
+        </div>
+
+        {/* Live 4-Stage Order & Escrow Lifecycle Timeline */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          {timelineSteps.map((step) => {
+            const stateClass =
+              step.state === 'done'
+                ? 'border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-900 dark:text-emerald-200'
+                : step.state === 'active'
+                ? 'border-sky-300 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30 text-sky-900 dark:text-sky-200'
+                : step.state === 'warning'
+                ? 'border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200'
+                : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 text-slate-500 dark:text-slate-400';
+            return (
+              <div key={step.id} className={`rounded-lg border px-2.5 py-2 text-[11px] ${stateClass}`}>
+                <div className="flex items-center gap-1 font-semibold">
+                  {step.state === 'done' ? (
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                  ) : step.state === 'warning' ? (
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <Clock className="h-3.5 w-3.5 shrink-0" />
+                  )}
+                  <span className="truncate">{step.label}</span>
+                </div>
+                <p className="mt-0.5 text-[10px] opacity-80 truncate">{step.description}</p>
+              </div>
+            );
+          })}
         </div>
 
         {/* Handover Verification Block */}

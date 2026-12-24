@@ -40,6 +40,7 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { compressAndUploadImage, uploadMediaFile } from '../lib/imageUploader';
+import { detectChatSafetyRisk, type ChatSafetyFinding } from '../lib/privacySafety';
 import { formatCurrency, formatRelativeTime } from '../data/localization';
 import { useBikay } from '../context/BikayContext';
 import { BLUEPRINT_LIMITS, type ChatMessage, type Listing, type UserPublic } from '../types/marketplace';
@@ -69,30 +70,6 @@ const SELLER_QUICK_REPLIES = [
   'Ready for protected Escrow handover anytime.',
 ] as const;
 
-const SUSPICIOUS_CHAT_PATTERNS: ReadonlyArray<{ pattern: RegExp; reason: string }> = [
-  {
-    pattern: /\b(western union|moneygram|wire transfer|gift card|steam card|advance deposit)\b/i,
-    reason: 'Off-platform transfer or gift-card payment request detected — keep payments inside Escrow or COD.',
-  },
-  {
-    pattern: /\b(send otp|verification code|bank pin|share code|cvv)\b/i,
-    reason: 'Never share OTP, PIN, or 6-digit handover codes until in-person inspection is complete.',
-  },
-  {
-    pattern: /\b(usdt|bitcoin|crypto wallet|t\.me\/|bit\.ly|tinyurl\.com|https?:\/\/)\b/i,
-    reason: 'External links or off-platform crypto/chat invites detected — verify carefully before clicking.',
-  },
-];
-
-function detectSuspiciousChatContent(text?: string | null): string | null {
-  if (!text) return null;
-  for (const rule of SUSPICIOUS_CHAT_PATTERNS) {
-    if (rule.pattern.test(text)) {
-      return rule.reason;
-    }
-  }
-  return null;
-}
 
 /**
  * Real-time buyer-seller messaging workspace with live Firestore subcollection listeners,
@@ -314,17 +291,18 @@ function formatChatDayLabel(ms: number): string {
     user && activeConversation && user.uid === activeConversation.sellerId
   );
 
-  const safetyGuardrailReason = useMemo(() => {
-    const draftFlag = detectSuspiciousChatContent(draftText);
+  const safetyFinding = useMemo<ChatSafetyFinding | null>(() => {
+    const draftFlag = detectChatSafetyRisk(draftText);
     if (draftFlag) return draftFlag;
     for (let i = messages.length - 1; i >= 0; i -= 1) {
       const m = messages[i];
       if (user && m.senderId === user.uid) continue;
-      const peerFlag = detectSuspiciousChatContent(m.text);
+      const peerFlag = detectChatSafetyRisk(m.text);
       if (peerFlag) return peerFlag;
     }
     return null;
   }, [draftText, messages, user]);
+  const safetyGuardrailReason = safetyFinding?.reason || null;
 
   const isPeerTyping = useMemo(() => {
     if (!user || !activeConversation) return false;
@@ -901,19 +879,28 @@ function formatChatDayLabel(ms: number): string {
                       user.uid === activeConversation.buyerId
                         ? activeConversation.sellerName
                         : activeConversation.buyerName;
+                    const peerId =
+                      user.uid === activeConversation.buyerId
+                        ? activeConversation.sellerId
+                        : activeConversation.buyerId;
                     return (
-                      <div className="hidden sm:block shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => onViewProfile?.({ userId: peerId, displayName: peerName })}
+                        aria-label={`View ${peerName}'s profile`}
+                        className="shrink-0 cursor-pointer rounded-xl focus:outline-none focus:ring-2 focus:ring-[var(--bk-primary)]/40"
+                      >
                         <ProfileAvatar
                           src={peerProf?.avatarUrl || activeListingObj?.imageUrls?.[0]}
                           name={peerName}
                           styleMode={peerProf?.avatarStyle || 'static'}
                           fitMode={peerProf?.avatarFit || 'cover'}
-                          sizeClass="h-10 w-10"
+                          sizeClass="h-9 w-9 sm:h-10 sm:w-10"
                           roundedClass="rounded-xl"
                           showPresenceDot={!peerPres.hiddenByPrivacy && Boolean(peerProf)}
                           presenceTier={peerPres.statusTier}
                         />
-                      </div>
+                      </button>
                     );
                   })()}
                   <div className="min-w-0">
@@ -1131,13 +1118,23 @@ function formatChatDayLabel(ms: number): string {
                 </div>
               )}
 
-              {safetyGuardrailReason && (
+              {safetyFinding && safetyGuardrailReason && (
                 <div
                   role="alert"
-                  className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-4 py-2.5 text-xs text-amber-950 dark:text-amber-200"
+                  className={`flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2.5 text-xs ${
+                    safetyFinding.severity === 'critical'
+                      ? 'border-rose-400 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 text-rose-950 dark:text-rose-100'
+                      : 'border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-950 dark:text-amber-200'
+                  }`}
                 >
-                  <span className="inline-flex items-center gap-2 font-medium">
-                    <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <span className="inline-flex items-center gap-2 font-semibold">
+                    <AlertTriangle
+                      className={`h-4 w-4 shrink-0 ${
+                        safetyFinding.severity === 'critical'
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-amber-600 dark:text-amber-400'
+                      }`}
+                    />
                     <span>{safetyGuardrailReason}</span>
                   </span>
                   {abuseReportingEnabled && (

@@ -1,4 +1,5 @@
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
+import { apiFetch } from './apiClient';
 import { auth, storage } from './firebase';
 import { DEFAULT_PUBLIC_SERVICE_ROUTING } from '../data/serviceProviders';
 import type { PublicServiceRoutingConfig } from '../types/marketplace';
@@ -52,7 +53,7 @@ async function tryPresignedDirectUpload(
   mediaKind: 'image' | 'video' | 'audio'
 ): Promise<string | null> {
   try {
-    const presignRes = await fetch('/api/uploads/presign', {
+    const presignRes = await apiFetch('/api/uploads/presign', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ mediaKind, ext, sizeBytes: blob.size }),
@@ -240,7 +241,7 @@ async function uploadBlobWithCascade(
   if (blob.size <= relayCap) {
     try {
       const dataUrl = preEncodedDataUrl || (await blobToDataUrl(blob));
-      const res = await fetch('/api/uploads/image', {
+      const res = await apiFetch('/api/uploads/image', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ dataUrl, fileName }),
@@ -422,6 +423,12 @@ export async function uploadMediaFile(
     ? kind === 'video'
       ? 'mp4'
       : 'm4a'
+    : mimeType.includes('quicktime')
+    ? 'mov'
+    : mimeType.includes('3gpp')
+    ? '3gp'
+    : mimeType.includes('matroska') || mimeType.includes('mkv')
+    ? 'mkv'
     : mimeType.includes('ogg')
     ? 'ogg'
     : mimeType.includes('wav')
@@ -463,7 +470,7 @@ export async function uploadMediaFile(
         reader.readAsDataURL(file);
       });
 
-      const res = await fetch('/api/uploads/media', {
+      const res = await apiFetch('/api/uploads/media', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ dataUrl, kind }),

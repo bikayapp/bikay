@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { collection, onSnapshot, orderBy, query } from 'firebase/firestore';
 import { db } from '../lib/firebase';
+import { toSafeMediaUrl } from '../lib/urlSafety';
 import { useBikay } from '../context/BikayContext';
 import { compressAndUploadImage } from '../lib/imageUploader';
 import {
@@ -1317,15 +1318,15 @@ export const SupportCenterModal: React.FC = () => {
                                 {activeTicket.description}
                               </p>
 
-                              {activeTicket.screenshotUrl && (
+                              {toSafeMediaUrl(activeTicket.screenshotUrl) && (
                                 <a
-                                  href={activeTicket.screenshotUrl}
+                                  href={toSafeMediaUrl(activeTicket.screenshotUrl)!}
                                   target="_blank"
-                                  rel="noreferrer"
+                                  rel="noopener noreferrer"
                                   className="inline-block"
                                 >
                                   <img
-                                    src={activeTicket.screenshotUrl}
+                                    src={toSafeMediaUrl(activeTicket.screenshotUrl)!}
                                     alt="Ticket screenshot"
                                     referrerPolicy="no-referrer"
                                     className="max-h-40 rounded-lg border border-slate-200 dark:border-slate-700 object-cover"

@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { formatRelativeTime } from '../data/localization';
+import { toSafeMediaUrl } from '../lib/urlSafety';
 import type {
   AvatarFitMode,
   AvatarMotionStyle,
@@ -191,6 +192,16 @@ export const ProfileAvatar: React.FC<{
   presenceTier,
   showPresenceDot = false,
 }) => {
+  const safeSrc = toSafeMediaUrl(src, { allowImageDataUrl: true });
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [safeSrc]);
+
+  const showImg = Boolean(safeSrc && !imgFailed);
+  const isCompact = /\bh-(?:7|8|9|10)\b/.test(sizeClass);
+
   const effectiveTier: 'online' | 'away' | 'offline' | undefined =
     presenceTier ?? (typeof isOnline === 'boolean' ? (isOnline ? 'online' : 'offline') : undefined);
 
@@ -214,16 +225,19 @@ export const ProfileAvatar: React.FC<{
 
   return (
     <div className={`relative inline-flex shrink-0 ${roundedClass} ${motionWrapperClass}`}>
-      {src ? (
+      {showImg ? (
         <img
-          src={src}
+          src={safeSrc!}
           alt={name}
           referrerPolicy="no-referrer"
+          onError={() => setImgFailed(true)}
           className={`${sizeClass} ${roundedClass} ${fitClass} border-2 border-white dark:border-slate-900 shadow-sm`}
         />
       ) : (
         <div
-          className={`flex ${sizeClass} ${roundedClass} items-center justify-center text-xl font-bold text-white border-2 border-white dark:border-slate-900 shadow-sm`}
+          className={`flex ${sizeClass} ${roundedClass} items-center justify-center ${
+            isCompact ? 'text-sm' : 'text-xl'
+          } font-bold text-white border-2 border-white dark:border-slate-900 shadow-sm`}
           style={{ backgroundColor: 'var(--bk-primary)' }}
         >
           {(name || 'B').charAt(0).toUpperCase()}
@@ -238,17 +252,19 @@ export const ProfileAvatar: React.FC<{
               ? 'Recently active'
               : 'Offline'
           }
-          className="absolute -bottom-0.5 -end-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-white dark:bg-slate-900 shadow-sm"
+          className={`absolute -bottom-0.5 -end-0.5 flex ${
+            isCompact ? 'h-3 w-3' : 'h-4 w-4'
+          } items-center justify-center rounded-full bg-white dark:bg-slate-900 shadow-sm`}
         >
           {effectiveTier === 'online' ? (
-            <span className="relative flex h-2.5 w-2.5 items-center justify-center">
+            <span className={`relative flex ${isCompact ? 'h-2 w-2' : 'h-2.5 w-2.5'} items-center justify-center`}>
               <span className="bk-presence-radar absolute inline-flex h-full w-full rounded-full bg-emerald-400" />
-              <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500" />
+              <span className={`relative inline-flex ${isCompact ? 'h-2 w-2' : 'h-2.5 w-2.5'} rounded-full bg-emerald-500`} />
             </span>
           ) : effectiveTier === 'away' ? (
-            <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-amber-400" />
+            <span className={`${isCompact ? 'h-2 w-2' : 'h-2.5 w-2.5'} animate-pulse rounded-full bg-amber-400`} />
           ) : (
-            <span className="h-2.5 w-2.5 rounded-full bg-slate-400 dark:bg-slate-600" />
+            <span className={`${isCompact ? 'h-2 w-2' : 'h-2.5 w-2.5'} rounded-full bg-slate-400 dark:bg-slate-600`} />
           )}
         </span>
       )}
@@ -271,6 +287,14 @@ export const ProfileCoverBackdrop: React.FC<{
   heightClass = 'h-44 sm:h-56',
   children,
 }) => {
+  const safeCoverUrl = toSafeMediaUrl(coverUrl, { allowImageDataUrl: true });
+  const [coverFailed, setCoverFailed] = useState(false);
+
+  useEffect(() => {
+    setCoverFailed(false);
+  }, [safeCoverUrl]);
+
+  const showCoverImg = Boolean(safeCoverUrl && !coverFailed);
   const effectiveAnimation: CoverAnimationMode = dataSaverMode ? 'none' : coverAnimation;
   const objectPosClass =
     coverFocus === 'top'
@@ -291,21 +315,22 @@ export const ProfileCoverBackdrop: React.FC<{
   return (
     <div
       className={`relative w-full overflow-hidden ${heightClass} ${
-        !coverUrl ? presetBgClass : 'bg-slate-900'
+        !showCoverImg ? presetBgClass : 'bg-slate-900'
       }`}
     >
-      {coverUrl && (
+      {showCoverImg && (
         <img
-          src={coverUrl}
+          src={safeCoverUrl!}
           alt="Profile wall cover"
           referrerPolicy="no-referrer"
+          onError={() => setCoverFailed(true)}
           className={`h-full w-full object-cover ${objectPosClass} ${
             effectiveAnimation === 'pan_zoom' ? 'bk-cover-panzoom' : ''
           }`}
         />
       )}
 
-      {coverUrl && effectiveAnimation === 'shimmer' && (
+      {showCoverImg && effectiveAnimation === 'shimmer' && (
         <div className="pointer-events-none absolute inset-0 bk-cover-shimmer opacity-35 mix-blend-overlay" />
       )}
 

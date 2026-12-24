@@ -9,7 +9,7 @@ import {
   Store,
   Truck,
 } from 'lucide-react';
-import { getWorldCountry } from '../data/worldLocations';
+import { countryHasIslands, getWorldCountry } from '../data/worldLocations';
 import { useBikay } from '../context/BikayContext';
 import { BLUEPRINT_LIMITS } from '../types/marketplace';
 import { CascadingLocationSelector } from './CascadingLocationSelector';
@@ -359,7 +359,7 @@ export const RegistrationLocationModal: React.FC = () => {
               );
               setIslandName(match.islandName || '');
             }}
-            showIslandField
+            showIslandField={countryHasIslands(countryCode)}
             islandName={islandName}
             onChangeIsland={setIslandName}
           />

@@ -57,6 +57,32 @@ service cloud.firestore {
       );
     }
 
+    function hasAdminPermission(perm) {
+      return isSuperAdmin() || (
+        isVerifiedAuth() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        (!('active' in get(/databases/$(database)/documents/admins/$(request.auth.uid)).data) ||
+          get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true) &&
+        'permissions' in get(/databases/$(database)/documents/admins/$(request.auth.uid)).data &&
+        perm in get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.permissions
+      );
+    }
+
+    function isCountryInAdminScope(cc) {
+      return isSuperAdmin() || (
+        isVerifiedAuth() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        (!('active' in get(/databases/$(database)/documents/admins/$(request.auth.uid)).data) ||
+          get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true) &&
+        (
+          !('assignedCountries' in get(/databases/$(database)/documents/admins/$(request.auth.uid)).data) ||
+          get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.assignedCountries.size() == 0 ||
+          'ALL' in get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.assignedCountries ||
+          (cc is string && cc != 'GLOBAL' && cc in get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.assignedCountries)
+        )
+      );
+    }
+
     function isValidBoundedStringList(arr, maxItems, maxItemLen) {
       return arr is list &&
         arr.size() <= maxItems &&
@@ -142,7 +168,7 @@ service cloud.firestore {
           'hasStore', 'storeName', 'storeTagline', 'storeCodEnabled',
           'localDeliveryFee', 'nationalDeliveryFee', 'avgResponseMinutes', 'freeFirstBoostUsed',
           'verificationStatus', 'subscriptionTier', 'grantedTicks', 'teamRoleTitle',
-          'phoneVerified', 'customMaxAdPosts', 'customMaxStoreProducts', 'walletEnabled',
+          'phoneVerified', 'customMaxAdPosts', 'customMaxStoreProducts', 'customMaxShops', 'walletEnabled',
           'isUnclaimedProfile', 'claimStatus', 'claimedByUid', 'claimSourceLabel', 'claimSourceUrl', 'claimContactHint', 'addedByAdminUid',
           'ratingAvg', 'ratingCount', 'completedSales',
           'createdAt', 'updatedAt'
@@ -189,6 +215,7 @@ service cloud.firestore {
         (!('phoneVerified' in data) || data.phoneVerified is bool) &&
         (!('customMaxAdPosts' in data) || (data.customMaxAdPosts is number && data.customMaxAdPosts >= -1 && data.customMaxAdPosts <= 100000)) &&
         (!('customMaxStoreProducts' in data) || (data.customMaxStoreProducts is number && data.customMaxStoreProducts >= -1 && data.customMaxStoreProducts <= 1000000)) &&
+        (!('customMaxShops' in data) || (data.customMaxShops is number && data.customMaxShops >= -1 && data.customMaxShops <= 100)) &&
         (!('walletEnabled' in data) || data.walletEnabled is bool) &&
         (!('isUnclaimedProfile' in data) || data.isUnclaimedProfile is bool) &&
         (!('claimStatus' in data) || data.claimStatus in ['unclaimed', 'claim_pending', 'claimed']) &&
@@ -258,9 +285,12 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'sellerId', 'sellerName', 'sellerUsername', 'sellerVerified', 'vertical',
-          'listingMode', 'codAvailable', 'storeName', 'stockQty',
+          'listingMode', 'codAvailable', 'storeName', 'shopId', 'shopUsername', 'buyLink', 'hashtags', 'stockQty',
           'variants', 'boostTier', 'boostExpiresAt', 'autoRelist', 'previousPrice', 'safeZoneLabel',
-          'title', 'description', 'category', 'subcategory', 'condition', 'price', 'currency',
+          'title', 'description', 'category', 'subcategory',
+          'hubId', 'categoryId', 'subcategoryId', 'productTypeId',
+          'dynamicAttributes', 'areaValue', 'areaUnit', 'schemaVersion',
+          'condition', 'price', 'currency',
           'countryCode', 'state', 'city', 'village', 'lat', 'lng', 'imageUrls', 'videoUrl',
           'status', 'moderationNote', 'aiQualitySummary', 'seoKeywords',
           'listingIntent', 'bedrooms', 'areaSqFt', 'makeModel', 'modelYear',
@@ -277,6 +307,10 @@ service cloud.firestore {
         (!('listingMode' in data) || data.listingMode in ['classified_ad', 'store_product']) &&
         (!('codAvailable' in data) || data.codAvailable is bool) &&
         (!('storeName' in data) || (data.storeName is string && data.storeName.size() <= 80)) &&
+        (!('shopId' in data) || (data.shopId is string && data.shopId.size() <= 128)) &&
+        (!('shopUsername' in data) || (data.shopUsername is string && (data.shopUsername == '' || data.shopUsername.matches('^[a-z0-9_]{3,32}$')))) &&
+        (!('buyLink' in data) || (data.buyLink is string && data.buyLink.size() <= 500)) &&
+        (!('hashtags' in data) || isValidBoundedStringList(data.hashtags, 5, 40)) &&
         (!('stockQty' in data) || (data.stockQty is number && data.stockQty >= 1 && data.stockQty <= 10000)) &&
         (!('variants' in data) || isValidBoundedStringList(data.variants, 12, 40)) &&
         (!('boostTier' in data) || data.boostTier in ['none', 'urgent', 'featured_7d', 'spotlight_30d']) &&
@@ -288,8 +322,25 @@ service cloud.firestore {
         data.description is string && data.description.size() >= 10 && data.description.size() <= 1500 &&
         isValidListingCategory(data.category) &&
         (!('subcategory' in data) || (data.subcategory is string && data.subcategory.size() <= 64)) &&
+        (!('hubId' in data) || data.hubId in [
+          'hub_products', 'hub_motors', 'hub_real_estate', 'hub_jobs',
+          'hub_services', 'hub_business', 'hub_agriculture', 'hub_lifestyle', 'hub_community'
+        ]) &&
+        (!('categoryId' in data) || (data.categoryId is string && data.categoryId.size() <= 64 && data.categoryId.matches('^[a-z0-9_]+$'))) &&
+        (!('subcategoryId' in data) || (data.subcategoryId is string && data.subcategoryId.size() <= 80 && data.subcategoryId.matches('^[a-z0-9_]+$'))) &&
+        (!('productTypeId' in data) || (data.productTypeId is string && data.productTypeId.size() <= 96 && data.productTypeId.matches('^[a-z0-9_]+$'))) &&
+        (!('dynamicAttributes' in data) || (data.dynamicAttributes is map && data.dynamicAttributes.size() <= 24)) &&
+        (!('areaValue' in data) || (data.areaValue is number && data.areaValue > 0 && data.areaValue <= 10000000)) &&
+        (!('areaUnit' in data) || data.areaUnit in [
+          'sqft', 'sqyd', 'sqm', 'marla', 'kanal', 'acre', 'hectare',
+          'katha_bd', 'decimal_bd', 'ropani_np', 'aana_np', 'paisa_np', 'daam_np',
+          'bigha_np', 'kattha_np', 'dhur_np', 'km', 'mi'
+        ]) &&
+        (!('schemaVersion' in data) || (data.schemaVersion is string && data.schemaVersion.size() <= 24)) &&
         data.condition in ['New', 'Like New', 'Good', 'Fair'] &&
-        data.price is number && data.price > 0 && data.price <= 100000000000 &&
+        data.price is number &&
+        ((('hubId' in data) && data.hubId == 'hub_community' && data.price >= 0) || data.price > 0) &&
+        data.price <= 100000000000 &&
         isSupportedCurrency(data.currency) &&
         data.countryCode is string && data.countryCode.size() == 2 && data.countryCode.matches('^[A-Z]{2}$') &&
         data.state is string && data.state.size() >= 1 && data.state.size() <= 80 &&
@@ -337,7 +388,7 @@ service cloud.firestore {
         isValidId(data.id) &&
         isValidId(data.listingId) &&
         data.listingTitle is string && data.listingTitle.size() >= 1 && data.listingTitle.size() <= 120 &&
-        data.listingPrice is number && data.listingPrice > 0 &&
+        data.listingPrice is number && data.listingPrice >= 0 &&
         isSupportedCurrency(data.listingCurrency) &&
         isValidId(data.buyerId) &&
         data.buyerName is string && data.buyerName.size() >= 1 && data.buyerName.size() <= 80 &&
@@ -468,7 +519,7 @@ service cloud.firestore {
         data.keys().hasOnly(['id', 'userId', 'type', 'title', 'body', 'linkTarget', 'read', 'createdAt']) &&
         isValidId(data.id) &&
         isValidId(data.userId) &&
-        data.type in ['listing_approved', 'listing_rejected', 'new_message', 'order_update', 'verification_update', 'new_review', 'price_drop', 'dispute_update', 'support_reply', 'report_update'] &&
+        data.type in ['listing_approved', 'listing_rejected', 'new_message', 'order_update', 'verification_update', 'new_review', 'price_drop', 'dispute_update', 'support_reply', 'report_update', 'social_update', 'product_engagement'] &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
         data.body is string && data.body.size() >= 1 && data.body.size() <= 240 &&
         (!('linkTarget' in data) || (data.linkTarget is string && data.linkTarget.size() <= 120)) &&
@@ -629,7 +680,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'name', 'tagline', 'monthlyPriceUsd', 'badgeColor',
-          'maxAdPosts', 'maxStoreProducts', 'grantedTickId', 'features',
+          'maxAdPosts', 'maxStoreProducts', 'maxShops', 'grantedTickId', 'features',
           'active', 'sortOrder', 'isDefault', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
@@ -639,6 +690,7 @@ service cloud.firestore {
         data.badgeColor is string && data.badgeColor.size() >= 4 && data.badgeColor.size() <= 16 &&
         data.maxAdPosts is number && data.maxAdPosts >= -1 && data.maxAdPosts <= 100000 &&
         data.maxStoreProducts is number && data.maxStoreProducts >= -1 && data.maxStoreProducts <= 1000000 &&
+        (!('maxShops' in data) || (data.maxShops is number && data.maxShops >= -1 && data.maxShops <= 100)) &&
         (!('grantedTickId' in data) || (data.grantedTickId is string && data.grantedTickId.size() <= 40)) &&
         isValidBoundedStringList(data.features, 10, 120) &&
         data.active is bool &&
@@ -656,10 +708,15 @@ service cloud.firestore {
         ]) &&
         isValidId(data.id) &&
         data.featureKey in [
-          'classified_ads_posting', 'storefront_cod', 'real_estate_hub', 'auto_vehicles_hub',
+          'platform_online_status',
+          'page_explore', 'page_shops_directory', 'page_sell_post', 'page_messages',
+          'page_activity_hub', 'page_profile_settings',
+          'classified_ads_posting', 'storefront_cod', 'shop_registration_multi',
+          'real_estate_hub', 'auto_vehicles_hub',
           'escrow_payments', 'wallet_payments', 'wallet_deposit', 'wallet_withdraw',
           'wallet_p2p_transfer', 'wallet_gifts_rewards', 'chat_offers', 'voice_chat_notes',
-          'video_media_uploads', 'sponsored_ads', 'popup_interstitial_ads', 'self_serve_ad_campaigns',
+          'video_media_uploads', 'short_video_reels', 'social_follow_subscribe',
+          'sponsored_ads', 'popup_interstitial_ads', 'self_serve_ad_campaigns',
           'google_maps_view', 'ai_search_verify', 'tick_applications', 'subscription_upgrades',
           'saved_alerts_pins', 'seller_reviews', 'support_help_center', 'abuse_reporting',
           'dark_mode_switching', 'currency_selector', 'pwa_install_prompt',
@@ -1170,6 +1227,95 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidShop(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'ownerName', 'shopName', 'shopUsername',
+          'countryCode', 'codEnabled', 'active', 'verified', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'ownerName', 'ownerUsername', 'shopName', 'shopUsername',
+          'tagline', 'description', 'category',
+          'primaryCategoryId', 'approvedCategoryIds', 'shopTypeId', 'businessVerificationStatus',
+          'logoUrl', 'coverUrl',
+          'countryCode', 'state', 'city', 'village', 'codEnabled',
+          'localDeliveryFee', 'nationalDeliveryFee', 'buyLink', 'whatsappOrPhone',
+          'active', 'verified', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.ownerId) &&
+        data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80 &&
+        (!('ownerUsername' in data) || (data.ownerUsername is string && data.ownerUsername.size() <= 32)) &&
+        data.shopName is string && data.shopName.size() >= 2 && data.shopName.size() <= 80 &&
+        data.shopUsername is string && data.shopUsername.matches('^[a-z0-9_]{3,32}$') &&
+        (!('tagline' in data) || (data.tagline is string && data.tagline.size() <= 160)) &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 1500)) &&
+        (!('category' in data) || (data.category is string && data.category.size() <= 64)) &&
+        (!('primaryCategoryId' in data) || (data.primaryCategoryId is string && data.primaryCategoryId.size() <= 64 && data.primaryCategoryId.matches('^[a-z0-9_]+$'))) &&
+        (!('approvedCategoryIds' in data) || isValidBoundedStringList(data.approvedCategoryIds, 12, 64)) &&
+        (!('shopTypeId' in data) || (data.shopTypeId is string && data.shopTypeId.size() <= 48 && data.shopTypeId.matches('^[a-z0-9_]+$'))) &&
+        (!('businessVerificationStatus' in data) || data.businessVerificationStatus in ['unverified', 'pending', 'verified', 'rejected']) &&
+        (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() <= 500)) &&
+        (!('coverUrl' in data) || (data.coverUrl is string && data.coverUrl.size() <= 500)) &&
+        data.countryCode is string && data.countryCode.size() == 2 && data.countryCode.matches('^[A-Z]{2}$') &&
+        (!('state' in data) || (data.state is string && data.state.size() <= 80)) &&
+        (!('city' in data) || (data.city is string && data.city.size() <= 80)) &&
+        (!('village' in data) || (data.village is string && data.village.size() <= 80)) &&
+        data.codEnabled is bool &&
+        (!('localDeliveryFee' in data) || (data.localDeliveryFee is number && data.localDeliveryFee >= 0 && data.localDeliveryFee <= 100000)) &&
+        (!('nationalDeliveryFee' in data) || (data.nationalDeliveryFee is number && data.nationalDeliveryFee >= 0 && data.nationalDeliveryFee <= 100000)) &&
+        (!('buyLink' in data) || (data.buyLink is string && data.buyLink.size() <= 500)) &&
+        (!('whatsappOrPhone' in data) || (data.whatsappOrPhone is string && data.whatsappOrPhone.size() <= 32)) &&
+        data.active is bool &&
+        data.verified is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSocialConnection(data) {
+      return data.keys().hasAll([
+          'id', 'followerId', 'followerName', 'targetType', 'targetId',
+          'targetName', 'subscribed', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'followerId', 'followerName', 'targetType', 'targetId',
+          'targetOwnerId', 'targetName', 'targetUsername', 'subscribed', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.followerId) &&
+        data.followerName is string && data.followerName.size() >= 1 && data.followerName.size() <= 80 &&
+        data.targetType in ['user', 'shop'] &&
+        isValidId(data.targetId) &&
+        (!('targetOwnerId' in data) || (data.targetOwnerId is string && data.targetOwnerId.size() <= 128)) &&
+        data.targetName is string && data.targetName.size() >= 1 && data.targetName.size() <= 80 &&
+        (!('targetUsername' in data) || (data.targetUsername is string && data.targetUsername.size() <= 32)) &&
+        data.subscribed is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidListingEngagement(data) {
+      return data.keys().hasAll([
+          'id', 'userId', 'userName', 'listingId', 'sellerId',
+          'liked', 'interested', 'recommended', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'userName', 'listingId', 'sellerId', 'shopId',
+          'liked', 'interested', 'recommended', 'recommendNote', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.userId) &&
+        data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80 &&
+        isValidId(data.listingId) &&
+        isValidId(data.sellerId) &&
+        (!('shopId' in data) || (data.shopId is string && data.shopId.size() <= 128)) &&
+        data.liked is bool &&
+        data.interested is bool &&
+        data.recommended is bool &&
+        (!('recommendNote' in data) || (data.recommendNote is string && data.recommendNote.size() <= 200)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // =========================================================================
     // Collections
     // =========================================================================
@@ -1211,6 +1357,7 @@ service cloud.firestore {
           !('teamRoleTitle' in incoming()) &&
           !('customMaxAdPosts' in incoming()) &&
           !('customMaxStoreProducts' in incoming()) &&
+          !('customMaxShops' in incoming()) &&
           !('isUnclaimedProfile' in incoming()) &&
           (!('walletEnabled' in incoming()) || incoming().walletEnabled == true) &&
           (!('freeFirstBoostUsed' in incoming()) || incoming().freeFirstBoostUsed == false) &&
@@ -1362,7 +1509,8 @@ service cloud.firestore {
             incoming().status == 'pending_verification' &&
             incoming().sellerVerified == existing().sellerVerified &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'vertical', 'listingMode', 'codAvailable', 'storeName', 'sellerUsername', 'stockQty',
+              'vertical', 'listingMode', 'codAvailable', 'storeName', 'shopId', 'shopUsername', 'buyLink', 'hashtags',
+              'sellerUsername', 'stockQty',
               'variants', 'boostTier', 'boostExpiresAt', 'autoRelist', 'previousPrice', 'safeZoneLabel',
               'title', 'description', 'category', 'subcategory', 'condition', 'price', 'currency',
               'state', 'city', 'village', 'lat', 'lng', 'imageUrls', 'videoUrl', 'status',
@@ -1412,7 +1560,13 @@ service cloud.firestore {
           isSuperAdmin() ||
           (
             incoming().buyerId == request.auth.uid &&
-            exists(/databases/$(database)/documents/listings/$(incoming().listingId))
+            (
+              exists(/databases/$(database)/documents/listings/$(incoming().listingId)) ||
+              (
+                incoming().listingId.matches('^direct_(profile|shop)_.*') &&
+                exists(/databases/$(database)/documents/usersPublic/$(incoming().sellerId))
+              )
+            )
           )
         );
       allow update: if isVerifiedAuth() &&
@@ -1578,8 +1732,11 @@ service cloud.firestore {
           isSuperAdmin() ||
           (
             incoming().reviewerId == request.auth.uid &&
+            incoming().sellerId != request.auth.uid &&
             exists(/databases/$(database)/documents/orders/$(incoming().orderId)) &&
-            get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.buyerId == request.auth.uid
+            get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.buyerId == request.auth.uid &&
+            get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.sellerId == incoming().sellerId &&
+            get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.listingId == incoming().listingId
           )
         );
       allow update, delete: if isAdmin() && isValidId(reviewId);
@@ -1597,7 +1754,20 @@ service cloud.firestore {
         isValidNotification(incoming()) &&
         incoming().id == notificationId &&
         incoming().read == false &&
-        incoming().createdAt == request.time;
+        incoming().createdAt == request.time && (
+          isAdmin() ||
+          (
+            incoming().type == 'price_drop' &&
+            incoming().userId == request.auth.uid
+          ) ||
+          (
+            incoming().type in [
+              'new_message', 'order_update', 'dispute_update',
+              'new_review', 'social_update', 'product_engagement'
+            ] &&
+            incoming().userId != request.auth.uid
+          )
+        );
       allow update: if isVerifiedAuth() &&
         isValidId(notificationId) &&
         isValidNotification(incoming()) &&
@@ -1740,12 +1910,44 @@ service cloud.firestore {
     match /featureToggles/{ruleId} {
       allow get: if isValidId(ruleId);
       allow list: if isAdmin() || resource.data.enabled in [true, false];
-      allow create, update: if isSuperAdmin() &&
+      allow create: if (
+        isSuperAdmin() ||
+        (
+          hasAdminPermission('feature_controls') &&
+          incoming().scopeType != 'global' &&
+          incoming().countryCode != 'GLOBAL' &&
+          isCountryInAdminScope(incoming().countryCode)
+        )
+      ) &&
         isValidId(ruleId) &&
         isValidFeatureToggleRule(incoming()) &&
         incoming().id == ruleId &&
         incoming().updatedAt == request.time;
-      allow delete: if isSuperAdmin() && isValidId(ruleId);
+      allow update: if (
+        isSuperAdmin() ||
+        (
+          hasAdminPermission('feature_controls') &&
+          existing().scopeType != 'global' &&
+          existing().countryCode != 'GLOBAL' &&
+          isCountryInAdminScope(existing().countryCode) &&
+          incoming().scopeType != 'global' &&
+          incoming().countryCode != 'GLOBAL' &&
+          isCountryInAdminScope(incoming().countryCode)
+        )
+      ) &&
+        isValidId(ruleId) &&
+        isValidFeatureToggleRule(incoming()) &&
+        incoming().id == ruleId &&
+        incoming().updatedAt == request.time;
+      allow delete: if (
+        isSuperAdmin() ||
+        (
+          hasAdminPermission('feature_controls') &&
+          existing().scopeType != 'global' &&
+          existing().countryCode != 'GLOBAL' &&
+          isCountryInAdminScope(existing().countryCode)
+        )
+      ) && isValidId(ruleId);
     }
 
     match /cloudStorageProviders/{providerId} {
@@ -2065,7 +2267,11 @@ service cloud.firestore {
     }
 
     match /adminAuditLogs/{logId} {
-      allow get, list: if isSuperAdmin();
+      allow get: if isValidId(logId) && (
+        isSuperAdmin() ||
+        (isAdmin() && (resource == null || existing().actorUid == request.auth.uid))
+      );
+      allow list: if isSuperAdmin() || (isAdmin() && resource.data.actorUid == request.auth.uid);
       allow create: if isAdmin() &&
         isValidId(logId) &&
         isValidAdminAuditLog(incoming()) &&
@@ -2156,6 +2362,170 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time;
       allow delete: if isSuperAdmin() && isValidId(claimId);
+    }
+
+    match /shops/{shopId} {
+      allow get: if isValidId(shopId);
+      allow list: if isAdmin() ||
+        resource.data.active == true ||
+        (isSignedIn() && resource.data.ownerId == request.auth.uid);
+      allow create: if isVerifiedAuth() &&
+        isValidId(shopId) &&
+        isValidShop(incoming()) &&
+        incoming().id == shopId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() ||
+          (
+            incoming().ownerId == request.auth.uid &&
+            incoming().verified == false &&
+            exists(/databases/$(database)/documents/usersPublic/$(request.auth.uid)) &&
+            get(/databases/$(database)/documents/usersPublic/$(request.auth.uid)).data.countryCode == incoming().countryCode &&
+            isReservedUsernameAvailableForUser(incoming().shopUsername, request.auth.uid)
+          )
+        );
+      allow update: if isVerifiedAuth() &&
+        isValidId(shopId) &&
+        isValidShop(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().countryCode == existing().countryCode &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid &&
+            incoming().verified == existing().verified &&
+            (
+              incoming().shopUsername == existing().shopUsername ||
+              isReservedUsernameAvailableForUser(incoming().shopUsername, existing().ownerId)
+            ) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'ownerName', 'ownerUsername', 'shopName', 'shopUsername', 'tagline', 'description',
+              'category', 'primaryCategoryId', 'approvedCategoryIds', 'shopTypeId',
+              'logoUrl', 'coverUrl', 'state', 'city', 'village', 'codEnabled',
+              'localDeliveryFee', 'nationalDeliveryFee', 'buyLink', 'whatsappOrPhone',
+              'active', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(shopId) && (
+        isAdmin() || (isVerifiedAuth() && existing().ownerId == request.auth.uid)
+      );
+    }
+
+    match /socialConnections/{connectionId} {
+      allow get: if isValidId(connectionId);
+      allow list: if isAdmin() || resource.data.targetId != '';
+      allow create: if isVerifiedAuth() &&
+        isValidId(connectionId) &&
+        isValidSocialConnection(incoming()) &&
+        incoming().id == connectionId &&
+        incoming().followerId == request.auth.uid &&
+        incoming().targetId != request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedAuth() &&
+        isValidId(connectionId) &&
+        isValidSocialConnection(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().followerId == existing().followerId &&
+        incoming().targetType == existing().targetType &&
+        incoming().targetId == existing().targetId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          existing().followerId == request.auth.uid
+        );
+      allow delete: if isValidId(connectionId) && (
+        isAdmin() || (isVerifiedAuth() && existing().followerId == request.auth.uid)
+      );
+    }
+
+    match /listingEngagements/{engagementId} {
+      allow get: if isValidId(engagementId);
+      allow list: if isAdmin() || resource.data.listingId != '';
+      allow create: if isVerifiedAuth() &&
+        isValidId(engagementId) &&
+        isValidListingEngagement(incoming()) &&
+        incoming().id == engagementId &&
+        incoming().userId == request.auth.uid &&
+        exists(/databases/$(database)/documents/listings/$(incoming().listingId)) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedAuth() &&
+        isValidId(engagementId) &&
+        isValidListingEngagement(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        incoming().listingId == existing().listingId &&
+        incoming().sellerId == existing().sellerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          existing().userId == request.auth.uid
+        );
+      allow delete: if isValidId(engagementId) && (
+        isAdmin() || (isVerifiedAuth() && existing().userId == request.auth.uid)
+      );
+    }
+
+    function isValidTaxonomyMeta(data) {
+      return data.keys().hasAll([
+          'id', 'version', 'payloadJson', 'summary', 'updatedByUid', 'updatedAtMs', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'version', 'payloadJson', 'summary', 'updatedByUid', 'updatedAtMs', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.version is string && data.version.size() >= 1 && data.version.size() <= 48 &&
+        data.payloadJson is string && data.payloadJson.size() >= 2 && data.payloadJson.size() <= 450000 &&
+        data.summary is string && data.summary.size() <= 240 &&
+        isValidId(data.updatedByUid) &&
+        data.updatedAtMs is number && data.updatedAtMs >= 0 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTaxonomyVersion(data) {
+      return data.keys().hasAll([
+          'id', 'version', 'summary', 'updatedByUid', 'hubsCount', 'categoriesCount',
+          'countriesCount', 'updatedAtMs', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'version', 'summary', 'updatedByUid', 'hubsCount', 'categoriesCount',
+          'countriesCount', 'updatedAtMs', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.version is string && data.version.size() >= 1 && data.version.size() <= 48 &&
+        data.summary is string && data.summary.size() <= 240 &&
+        isValidId(data.updatedByUid) &&
+        data.hubsCount is number && data.hubsCount >= 0 && data.hubsCount <= 100 &&
+        data.categoriesCount is number && data.categoriesCount >= 0 && data.categoriesCount <= 5000 &&
+        data.countriesCount is number && data.countriesCount >= 0 && data.countriesCount <= 300 &&
+        data.updatedAtMs is number && data.updatedAtMs >= 0 &&
+        data.createdAt is timestamp;
+    }
+
+    match /taxonomy_meta/{metaId} {
+      allow get: if isValidId(metaId);
+      allow list: if resource.data.version != '';
+      allow create, update: if isAdmin() &&
+        isValidId(metaId) &&
+        isValidTaxonomyMeta(incoming()) &&
+        incoming().id == metaId &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /taxonomy_versions/{versionId} {
+      allow get: if isValidId(versionId);
+      allow list: if resource.data.version != '';
+      allow create: if isAdmin() &&
+        isValidId(versionId) &&
+        isValidTaxonomyVersion(incoming()) &&
+        incoming().id == versionId &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
     }
   }
 }

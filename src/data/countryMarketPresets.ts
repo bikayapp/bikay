@@ -125,6 +125,15 @@ const DEFAULT_QUICK_SHORTCUTS: CountryQuickShortcut[] = [
     vertical: 'products',
     category: 'Jobs & Freelance',
   },
+  {
+    id: 'services',
+    label: 'Services & Repairs',
+    easySub: 'AC, Plumber, Movers, IT',
+    iconKey: 'appliance_shortcut',
+    color: '#0284C7',
+    vertical: 'products',
+    category: 'Services & Repairs',
+  },
 ];
 
 const GLOBAL_DEFAULT_CATALOG: CountryMarketCatalog = {
@@ -3252,13 +3261,22 @@ export function getPresetKeysForProfile(
   }
   if (preset === 'commerce_core') {
     return new Set<FeatureKey>([
+      'platform_online_status',
+      'page_explore',
+      'page_shops_directory',
+      'page_sell_post',
+      'page_messages',
+      'page_activity_hub',
+      'page_profile_settings',
       'classified_ads_posting',
       'storefront_cod',
+      'shop_registration_multi',
       'real_estate_hub',
       'auto_vehicles_hub',
       'chat_offers',
       'escrow_payments',
       'seller_reviews',
+      'social_follow_subscribe',
       'abuse_reporting',
       'support_help_center',
       'google_maps_view',
@@ -3270,10 +3288,17 @@ export function getPresetKeysForProfile(
   }
   if (preset === 'classifieds_only') {
     return new Set<FeatureKey>([
+      'platform_online_status',
+      'page_explore',
+      'page_sell_post',
+      'page_messages',
+      'page_activity_hub',
+      'page_profile_settings',
       'classified_ads_posting',
       'real_estate_hub',
       'auto_vehicles_hub',
       'chat_offers',
+      'social_follow_subscribe',
       'abuse_reporting',
       'support_help_center',
       'google_maps_view',
@@ -3284,6 +3309,9 @@ export function getPresetKeysForProfile(
     ]);
   }
   return new Set<FeatureKey>([
+    'platform_online_status',
+    'page_explore',
+    'page_profile_settings',
     'real_estate_hub',
     'auto_vehicles_hub',
     'support_help_center',

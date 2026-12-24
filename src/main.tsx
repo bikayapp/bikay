@@ -80,7 +80,24 @@ if (rootEl) {
     }, 8000);
   } catch (mountErr) {
     console.error('Failed to mount Bikay root:', mountErr);
-    rootEl.innerHTML =
-      '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;font-family:system-ui,sans-serif;background:#F8F9F8;color:#0f172a;"><div style="max-width:420px;background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:24px;text-align:center;"><h1 style="font-size:18px;font-weight:700;margin:0 0 8px;">Unable to start Bikay</h1><p style="font-size:14px;color:#475569;margin:0 0 16px;">Please reload the page to refresh your session.</p><button onclick="window.location.reload()" style="background:#0D4A47;color:#fff;border:none;border-radius:10px;padding:10px 18px;font-size:14px;font-weight:600;cursor:pointer;">Reload Bikay</button></div></div>';
+    rootEl.replaceChildren();
+    const wrap = document.createElement('div');
+    wrap.className = 'min-h-screen flex items-center justify-center p-6 bg-[#F8F9F8] text-slate-900';
+    const card = document.createElement('div');
+    card.className = 'max-w-md w-full bg-white border border-slate-200 rounded-2xl p-6 text-center shadow-sm';
+    const heading = document.createElement('h1');
+    heading.className = 'text-lg font-bold mb-2';
+    heading.textContent = 'Unable to start Bikay';
+    const msg = document.createElement('p');
+    msg.className = 'text-sm text-slate-600 mb-4';
+    msg.textContent = 'Please reload the page to refresh your session.';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'bg-[#0D4A47] text-white rounded-xl px-4 py-2.5 text-sm font-semibold cursor-pointer';
+    btn.textContent = 'Reload Bikay';
+    btn.addEventListener('click', () => window.location.reload());
+    card.append(heading, msg, btn);
+    wrap.appendChild(card);
+    rootEl.appendChild(wrap);
   }
 }

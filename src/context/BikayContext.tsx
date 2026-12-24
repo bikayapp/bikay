@@ -30,6 +30,7 @@ import {
   type DocumentReference,
   type DocumentSnapshot,
 } from 'firebase/firestore';
+import { apiFetch } from '../lib/apiClient';
 import {
   ADMIN_EMAIL,
   auth,
@@ -47,6 +48,7 @@ import {
 import { convertCurrency, CURRENCIES, formatCurrency, getUIStrings, LANGUAGES, type UIStrings } from '../data/localization';
 import { getPresetKeysForProfile } from '../data/countryMarketPresets';
 import {
+  ALL_WORLD_COUNTRIES,
   autoDetectLocationFromSignals,
   getWorldCountry,
   type AutoDetectedLocation,
@@ -80,6 +82,7 @@ import {
   type AdMetrics,
   type AdSpace,
   type Advertisement,
+  type BoostTier,
   type CartItem,
   type CloudStorageProviderConfig,
   type Conversation,
@@ -94,6 +97,7 @@ import {
   type Listing,
   type ListingCategory,
   type ListingCondition,
+  type ListingEngagement,
   type ListingMode,
   type MarketplaceReport,
   type MarketplaceVertical,
@@ -106,8 +110,10 @@ import {
   type ReservedUsernameRecord,
   type Review,
   type ServiceProviderConfig,
+  type Shop,
   type SiteTemplateId,
   type SiteThemeConfig,
+  type SocialConnection,
   type SubscriptionPlan,
   type SupportCategory,
   type SupportPriority,
@@ -172,6 +178,19 @@ export interface UsageQuotaSummary {
   maxStoreProducts: number;
   remainingStoreProducts: number;
   canPostStoreProduct: boolean;
+  activeShopsCount: number;
+  maxShops: number; // -1 = unlimited
+  remainingShops: number;
+  canCreateShop: boolean;
+}
+
+export interface ListingEngagementSummary {
+  likesCount: number;
+  interestedCount: number;
+  recommendedCount: number;
+  likedByMe: boolean;
+  interestedByMe: boolean;
+  recommendedByMe: boolean;
 }
 
 export interface FeatureEvalContext {
@@ -241,11 +260,15 @@ interface BikayContextValue {
   reservedUsernames: ReservedUsernameRecord[];
   isUsernameReservedOrTaken: (
     username: string,
-    excludeUid?: string
+    excludeUid?: string,
+    targetKind?: 'profile' | 'shop',
+    excludeShopId?: string
   ) => { blocked: boolean; reason?: string; ownerUid?: string; assignedToUid?: string };
   checkUsernameAvailabilityRemote: (
     username: string,
-    excludeUid?: string
+    excludeUid?: string,
+    targetKind?: 'profile' | 'shop',
+    excludeShopId?: string
   ) => Promise<{ available: boolean; reason?: string }>;
   reserveUsername: (params: {
     username: string;
@@ -305,6 +328,9 @@ interface BikayContextValue {
   browseCountryCode: string;
   browseCountry: WorldCountry;
   setBrowseCountryCode: (countryCode: string) => void;
+  resetToHomeCountry: () => void;
+  showLocationPicker: boolean;
+  setShowLocationPicker: (open: boolean) => void;
   darkMode: boolean;
   toggleDarkMode: () => Promise<void>;
   language: LanguageCode;
@@ -439,6 +465,7 @@ interface BikayContextValue {
   clearRecentSearches: () => void;
   recentlyViewedIds: string[];
   recordListingView: (listingId: string) => void;
+  clearBrowsingHistory: () => void;
   followedSellerIds: string[];
   toggleFollowSeller: (sellerId: string, sellerName?: string) => void;
   reportedListingIds: string[];
@@ -473,6 +500,16 @@ interface BikayContextValue {
   adMetrics: Record<string, AdMetrics>;
   refreshAdMetrics: () => Promise<void>;
   trackAdEvent: (adId: string, event: 'impression' | 'click') => Promise<void>;
+  boostListingWithPackage: (params: {
+    listing: Listing;
+    tier: Exclude<BoostTier, 'none'> | 'free_48h';
+    amountUsd: number;
+    days: number;
+    payWithWallet?: boolean;
+    pin?: string;
+  }) => Promise<boolean>;
+  clearListingBoost: (listingId: string) => Promise<boolean>;
+  extendAdvertisementCampaign: (ad: Advertisement, extraDays: number) => Promise<boolean>;
   seedSampleAdsToFirestore: () => Promise<number>;
   seedDefaultAdSpacesToFirestore: () => Promise<number>;
   tickDefinitions: TickDefinition[];
@@ -654,6 +691,67 @@ interface BikayContextValue {
     decision: 'approved' | 'rejected';
     reviewNote?: string;
   }) => Promise<boolean>;
+  shops: Shop[];
+  myShops: Shop[];
+  createOrUpdateShop: (input: {
+    id?: string;
+    shopName: string;
+    shopUsername: string;
+    tagline?: string;
+    description?: string;
+    category?: string;
+    primaryCategoryId?: string;
+    approvedCategoryIds?: string[];
+    shopTypeId?: string;
+    logoUrl?: string;
+    coverUrl?: string;
+    state?: string;
+    city?: string;
+    village?: string;
+    codEnabled: boolean;
+    localDeliveryFee?: number;
+    nationalDeliveryFee?: number;
+    buyLink?: string;
+    whatsappOrPhone?: string;
+    active?: boolean;
+  }) => Promise<Shop | null>;
+  deleteShop: (shopId: string) => Promise<boolean>;
+  socialConnections: SocialConnection[];
+  getTargetSocialStats: (
+    targetType: 'user' | 'shop',
+    targetId: string
+  ) => {
+    followersCount: number;
+    subscribersCount: number;
+    isFollowing: boolean;
+    isSubscribed: boolean;
+  };
+  toggleFollowTarget: (
+    targetType: 'user' | 'shop',
+    targetId: string,
+    meta: { targetName: string; targetUsername?: string; targetOwnerId?: string }
+  ) => Promise<void>;
+  toggleSubscribeTarget: (
+    targetType: 'user' | 'shop',
+    targetId: string,
+    meta: { targetName: string; targetUsername?: string; targetOwnerId?: string }
+  ) => Promise<void>;
+  listingEngagements: ListingEngagement[];
+  getListingEngagementSummary: (listingId: string) => ListingEngagementSummary;
+  toggleListingEngagement: (
+    listing: Listing,
+    field: 'liked' | 'interested' | 'recommended',
+    note?: string
+  ) => Promise<void>;
+  startDirectMessage: (params: {
+    targetUserId: string;
+    targetName: string;
+    shopId?: string;
+    shopName?: string;
+    listing?: Listing;
+    initialMessage?: string;
+  }) => Promise<string | null>;
+  notifySubscribersOnPublish: (listing: Listing) => Promise<void>;
   toastMessage: string | null;
   showToast: (msg: string) => void;
 }
@@ -704,27 +802,53 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   });
   const [currency, setCurrencyState] = useState<CurrencyCode>(() => {
     try {
+      const manual = localStorage.getItem('bikay_currency_manual') === '1';
       const saved = localStorage.getItem('bikay_currency') as CurrencyCode | null;
+      const savedGuestCountry = localStorage.getItem('bikay_guest_country')?.toUpperCase();
+      if (manual && saved) return saved;
+      if (savedGuestCountry && ALL_WORLD_COUNTRIES.some((c) => c.code === savedGuestCountry)) {
+        return getWorldCountry(savedGuestCountry).currency;
+      }
       return saved || getWorldCountry(initialDetected.countryCode).currency;
     } catch {
       return 'USD';
     }
   });
 
-  // Home country is locked to auto-detected country for guests and immutable userPublic.countryCode once registered
-  const [detectedCountryCode, setDetectedCountryCode] = useState<string>(initialDetected.countryCode);
-  const [browseCountryCodeState, setBrowseCountryCodeState] = useState<string>(
-    initialDetected.countryCode
-  );
+  // Home country is locked to auto-detected/saved country for guests and immutable userPublic.countryCode once registered
+  const [detectedCountryCode, setDetectedCountryCode] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem('bikay_guest_country')?.toUpperCase();
+      if (saved && ALL_WORLD_COUNTRIES.some((c) => c.code === saved)) {
+        return saved;
+      }
+    } catch {
+      // ignore
+    }
+    return initialDetected.countryCode;
+  });
+  const [browseCountryCodeState, setBrowseCountryCodeState] = useState<string>(detectedCountryCode);
   const [hasExplicitBrowseCountry, setHasExplicitBrowseCountry] = useState<boolean>(false);
+  const [showLocationPicker, setShowLocationPicker] = useState<boolean>(false);
   const [selectedState, setSelectedState] = useState<string>('ALL');
   const [selectedCity, setSelectedCity] = useState<string>('ALL');
   const [selectedVillage, setSelectedVillage] = useState<string>('ALL');
   const [selectedIsland, setSelectedIsland] = useState<string>('ALL');
-  const [userCoords, setUserCoords] = useState<Coordinates>({
-    lat: initialDetected.lat,
-    lng: initialDetected.lng,
-    label: `${initialDetected.cityName}, ${initialDetected.countryName}`,
+  const [userCoords, setUserCoords] = useState<Coordinates>(() => {
+    const startCountry = getWorldCountry(detectedCountryCode);
+    if (startCountry.code === initialDetected.countryCode) {
+      return {
+        lat: initialDetected.lat,
+        lng: initialDetected.lng,
+        label: `${initialDetected.cityName}, ${initialDetected.countryName}`,
+      };
+    }
+    const city0 = startCountry.states[0]?.cities[0];
+    return {
+      lat: city0?.lat ?? startCountry.lat,
+      lng: city0?.lng ?? startCountry.lng,
+      label: city0 ? `${city0.name}, ${startCountry.name}` : startCountry.name,
+    };
   });
   const [radiusKm, setRadiusKm] = useState<number>(2500);
   const [wallet, setWallet] = useState<WalletAccount | null>(null);
@@ -897,6 +1021,11 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [feedSources, setFeedSources] = useState<FeedSource[]>([]);
   const [adminProfileClaims, setAdminProfileClaims] = useState<ProfileClaimRequest[]>([]);
   const [myProfileClaims, setMyProfileClaims] = useState<ProfileClaimRequest[]>([]);
+  const [countryDbShops, setCountryDbShops] = useState<Shop[]>([]);
+  const [myShops, setMyShops] = useState<Shop[]>([]);
+  const [dbSocialConnections, setDbSocialConnections] = useState<SocialConnection[]>([]);
+  const [myDbSocialConnections, setMyDbSocialConnections] = useState<SocialConnection[]>([]);
+  const [dbListingEngagements, setDbListingEngagements] = useState<ListingEngagement[]>([]);
   const [reportModalTarget, setReportModalTarget] = useState<ReportModalTarget | null>(null);
   const [supportCenterState, setSupportCenterState] = useState<{
     open: boolean;
@@ -1060,11 +1189,11 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (!isTeamMember || !currentAdminRecord || currentAdminRecord.active === false) {
         return false;
       }
-      if (Array.isArray(currentAdminRecord.permissions) && currentAdminRecord.permissions.length > 0) {
+      if (Array.isArray(currentAdminRecord.permissions)) {
         return currentAdminRecord.permissions.includes(perm);
       }
-      // Fallback for legacy moderator docs created before permissions[] existed
-      return true;
+      // Fallback only for legacy moderator docs created before permissions[] field existed
+      return currentAdminRecord.permissions === undefined;
     },
     [isSuperAdmin, isTeamMember, currentAdminRecord]
   );
@@ -1110,14 +1239,25 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [realUser, isAdmin, isSuperAdmin, currentAdminRecord]
   );
 
+  const allKnownShops = useMemo(() => {
+    const map = new Map<string, Shop>();
+    [...countryDbShops, ...myShops].forEach((s) => {
+      if (s?.id) map.set(s.id, s);
+    });
+    return Array.from(map.values());
+  }, [countryDbShops, myShops]);
+
   const isUsernameReservedOrTaken = useCallback(
     (
       rawUsername: string,
-      excludeUid?: string
+      excludeUid?: string,
+      targetKind: 'profile' | 'shop' = 'profile',
+      excludeShopId?: string
     ): { blocked: boolean; reason?: string; ownerUid?: string; assignedToUid?: string } => {
       const clean = rawUsername
         .trim()
         .toLowerCase()
+        .replace(/^@+/, '')
         .replace(/^_+|_+$/g, '');
       if (!clean) return { blocked: false };
 
@@ -1139,32 +1279,58 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         };
       }
 
+      // Personal @username check (profile vs shop handles stay strictly separate!)
+      if (targetKind === 'shop' && userPublic?.username?.trim().toLowerCase() === clean) {
+        return {
+          blocked: true,
+          reason: `@${clean} is your personal Profile @username — shop username must be separate`,
+          ownerUid: userPublic.uid,
+        };
+      }
+
       const existingOwner = adminAllUsers.find(
         (u) =>
           (u.username || '').trim().toLowerCase() === clean &&
-          (!excludeUid || u.uid !== excludeUid)
+          (targetKind === 'shop' || !excludeUid || u.uid !== excludeUid)
       );
       if (existingOwner) {
         return {
           blocked: true,
-          reason: `@${clean} is already registered to another member`,
+          reason: `@${clean} is already registered to a personal profile`,
           ownerUid: existingOwner.uid,
+        };
+      }
+
+      // Registered Shops @shopUsername check
+      const existingShop = allKnownShops.find(
+        (s) =>
+          (s.shopUsername || '').trim().toLowerCase() === clean &&
+          (!excludeShopId || s.id !== excludeShopId)
+      );
+      if (existingShop) {
+        return {
+          blocked: true,
+          reason: `@${clean} is already registered as a Shop username (${existingShop.shopName})`,
+          ownerUid: existingShop.ownerId,
         };
       }
 
       return { blocked: false };
     },
-    [reservedUsernames, adminAllUsers]
+    [reservedUsernames, adminAllUsers, allKnownShops, userPublic]
   );
 
   const checkUsernameAvailabilityRemote = useCallback(
     async (
       rawUsername: string,
-      excludeUid?: string
+      excludeUid?: string,
+      targetKind: 'profile' | 'shop' = 'profile',
+      excludeShopId?: string
     ): Promise<{ available: boolean; reason?: string }> => {
       const clean = rawUsername
         .trim()
         .toLowerCase()
+        .replace(/^@+/, '')
         .replace(/^_+|_+$/g, '');
       if (!clean) return { available: true };
       if (!/^[a-z0-9_]{3,32}$/.test(clean)) {
@@ -1174,7 +1340,7 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         };
       }
 
-      const localCheck = isUsernameReservedOrTaken(clean, excludeUid);
+      const localCheck = isUsernameReservedOrTaken(clean, excludeUid, targetKind, excludeShopId);
       if (localCheck.blocked) {
         return { available: false, reason: localCheck.reason };
       }
@@ -1190,7 +1356,7 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             };
           }
         }
-        const dupSnap = await getDocs(
+        const dupUserSnap = await getDocs(
           query(
             collection(db, 'usersPublic'),
             where('username', '==', clean),
@@ -1198,11 +1364,34 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             limit(2)
           )
         );
-        const conflict = dupSnap.docs.find((d) => !excludeUid || d.id !== excludeUid);
-        if (conflict) {
+        const userConflict = dupUserSnap.docs.find(
+          (d) => targetKind === 'shop' || !excludeUid || d.id !== excludeUid
+        );
+        if (userConflict) {
           return {
             available: false,
-            reason: `@${clean} is already taken by another account`,
+            reason:
+              targetKind === 'shop' && excludeUid && userConflict.id === excludeUid
+                ? `@${clean} is your personal Profile @username — shop username must be separate`
+                : `@${clean} is already taken by another account`,
+          };
+        }
+
+        const dupShopSnap = await getDocs(
+          query(
+            collection(db, 'shops'),
+            where('shopUsername', '==', clean),
+            where('active', '==', true),
+            limit(2)
+          )
+        );
+        const shopConflict = dupShopSnap.docs.find(
+          (d) => !excludeShopId || d.id !== excludeShopId
+        );
+        if (shopConflict) {
+          return {
+            available: false,
+            reason: `@${clean} is already taken by another registered shop`,
           };
         }
       } catch {
@@ -1666,24 +1855,89 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [browseCountryCode]
   );
 
-  const setBrowseCountryCode = useCallback((nextCode: string) => {
-    const clean = getWorldCountry(nextCode);
-    setHasExplicitBrowseCountry(true);
-    setBrowseCountryCodeState(clean.code);
+  const setBrowseCountryCode = useCallback(
+    (nextCode: string) => {
+      const clean = getWorldCountry(nextCode);
+      setHasExplicitBrowseCountry(true);
+      setBrowseCountryCodeState(clean.code);
+      setSelectedState('ALL');
+      setSelectedCity('ALL');
+      setSelectedVillage('ALL');
+      setSelectedIsland('ALL');
+      const firstState = clean.states[0];
+      const firstCity = firstState?.cities[0];
+      const firstVillage = firstCity?.villages[0];
+      if (firstCity) {
+        setUserCoords({
+          lat: firstCity.lat,
+          lng: firstCity.lng,
+          label: `${clean.name}`,
+        });
+      } else {
+        setUserCoords({ lat: clean.lat, lng: clean.lng, label: clean.name });
+      }
+      setRadiusKm(2500);
+
+      // For guests, keep detected/registration country aligned with their chosen country
+      if (!user) {
+        setDetectedCountryCode(clean.code);
+        setPendingRegistrationCountry({
+          countryCode: clean.code,
+          countryName: clean.name,
+          stateName: firstState?.name || clean.name,
+          cityName: firstCity?.name || clean.name,
+          villageName: firstVillage?.name || firstCity?.name || clean.name,
+          islandName: firstCity?.isIsland ? firstCity.name : '',
+          lat: firstCity?.lat ?? clean.lat,
+          lng: firstCity?.lng ?? clean.lng,
+          method: 'timezone_locale',
+        });
+        try {
+          localStorage.setItem('bikay_guest_country', clean.code);
+        } catch {
+          // ignore
+        }
+      }
+
+      // Sync display currency to the selected country unless the user explicitly locked a custom currency
+      try {
+        if (localStorage.getItem('bikay_currency_manual') !== '1') {
+          setCurrencyState(clean.currency);
+          localStorage.setItem('bikay_currency', clean.currency);
+        }
+      } catch {
+        setCurrencyState(clean.currency);
+      }
+    },
+    [user]
+  );
+
+  const resetToHomeCountry = useCallback(() => {
+    setHasExplicitBrowseCountry(false);
+    setBrowseCountryCodeState(effectiveCountryCode);
     setSelectedState('ALL');
     setSelectedCity('ALL');
     setSelectedVillage('ALL');
     setSelectedIsland('ALL');
-    const firstCity = clean.states[0]?.cities[0];
-    if (firstCity) {
-      setUserCoords({
-        lat: firstCity.lat,
-        lng: firstCity.lng,
-        label: `${clean.name}`,
-      });
-    }
     setRadiusKm(2500);
-  }, []);
+    const homeCity = homeCountry.states
+      .flatMap((s) => s.cities)
+      .find((c) => c.name === userPublic?.city);
+    setUserCoords({
+      lat: homeCity?.lat ?? homeCountry.lat,
+      lng: homeCity?.lng ?? homeCountry.lng,
+      label: homeCity ? `${homeCity.name}, ${homeCountry.name}` : homeCountry.name,
+    });
+    try {
+      if (localStorage.getItem('bikay_currency_manual') !== '1') {
+        const targetCurrency = userPublic?.preferredCurrency || homeCountry.currency;
+        setCurrencyState(targetCurrency);
+        localStorage.setItem('bikay_currency', targetCurrency);
+      }
+    } catch {
+      // ignore
+    }
+  }, [effectiveCountryCode, homeCountry, userPublic?.city, userPublic?.preferredCurrency]);
 
   // Sync HTML dark class and RTL direction
   useEffect(() => {
@@ -1713,6 +1967,16 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           setPendingRegistrationCountry(detected);
           if (!userPublic?.countryLocked) {
             setDetectedCountryCode(detected.countryCode);
+            try {
+              localStorage.setItem('bikay_guest_country', detected.countryCode);
+              if (localStorage.getItem('bikay_currency_manual') !== '1') {
+                const cObj = getWorldCountry(detected.countryCode);
+                setCurrencyState(cObj.currency);
+                localStorage.setItem('bikay_currency', cObj.currency);
+              }
+            } catch {
+              // ignore
+            }
           }
           setUserCoords({
             lat: pos.coords.latitude,
@@ -1729,6 +1993,16 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setPendingRegistrationCountry(fallback);
       if (!userPublic?.countryLocked) {
         setDetectedCountryCode(fallback.countryCode);
+        try {
+          localStorage.setItem('bikay_guest_country', fallback.countryCode);
+          if (localStorage.getItem('bikay_currency_manual') !== '1') {
+            const cObj = getWorldCountry(fallback.countryCode);
+            setCurrencyState(cObj.currency);
+            localStorage.setItem('bikay_currency', cObj.currency);
+          }
+        } catch {
+          // ignore
+        }
       }
       setUserCoords({
         lat: fallback.lat,
@@ -2121,8 +2395,23 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       (err) => handleListenerError(err, OperationType.LIST, 'listings')
     );
 
+    const qShops = query(
+      collection(db, 'shops'),
+      where('active', '==', true),
+      where('countryCode', '==', browseCountryCode),
+      limit(120)
+    );
+    const unsubShops = onSnapshot(
+      qShops,
+      (snap) => {
+        setCountryDbShops(snap.docs.map((d) => d.data() as Shop));
+      },
+      (err) => handleListenerError(err, OperationType.LIST, 'shops')
+    );
+
     return () => {
       unsubListings();
+      unsubShops();
     };
   }, [browseCountryCode, isNetworkOnline, handleListenerError]);
 
@@ -2143,6 +2432,8 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           getDocs(query(collection(db, 'subscriptionPlans'), where('active', '==', true), limit(20))),
           getDocs(query(collection(db, 'publicServiceRouting'), where('active', '==', true), limit(2))),
           getDocs(query(collection(db, 'reservedUsernames'), limit(200))),
+          getDocs(query(collection(db, 'socialConnections'), where('targetId', '!=', ''), limit(300))),
+          getDocs(query(collection(db, 'listingEngagements'), where('listingId', '!=', ''), limit(300))),
         ]);
         if (cancelled) return;
         const [
@@ -2155,6 +2446,8 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           plansRes,
           routingRes,
           reservedRes,
+          socialRes,
+          engagementsRes,
         ] = results;
 
         if (reviewsRes.status === 'fulfilled') {
@@ -2191,6 +2484,12 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
         if (reservedRes.status === 'fulfilled') {
           setReservedUsernames(reservedRes.value.docs.map((d) => d.data() as ReservedUsernameRecord));
+        }
+        if (socialRes.status === 'fulfilled') {
+          setDbSocialConnections(socialRes.value.docs.map((d) => d.data() as SocialConnection));
+        }
+        if (engagementsRes.status === 'fulfilled') {
+          setDbListingEngagements(engagementsRes.value.docs.map((d) => d.data() as ListingEngagement));
         }
       } catch (err) {
         if (!cancelled && !isFirestoreOfflineError(err)) {
@@ -2254,6 +2553,8 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             }
             if (data.preferredCurrency) {
               setCurrencyState(data.preferredCurrency);
+            } else if (data.countryCode) {
+              setCurrencyState(getWorldCountry(data.countryCode).currency);
             }
           }
         },
@@ -2364,6 +2665,22 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         query(collection(db, 'wallShares'), where('userId', '==', uid), limit(60)),
         (snap) => setMyWallShares(snap.docs.map((d) => d.data() as WallShare)),
         (err) => handleListenerError(err, OperationType.LIST, 'wallShares')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'shops'), where('ownerId', '==', uid), limit(30)),
+        (snap) => setMyShops(snap.docs.map((d) => d.data() as Shop)),
+        (err) => handleListenerError(err, OperationType.LIST, 'shops')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'socialConnections'), where('followerId', '==', uid), limit(150)),
+        (snap) => setMyDbSocialConnections(snap.docs.map((d) => d.data() as SocialConnection)),
+        (err) => handleListenerError(err, OperationType.LIST, 'socialConnections')
       )
     );
 
@@ -2572,6 +2889,26 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           (err) => handleListenerError(err, OperationType.LIST, 'adminAuditLogs')
         )
       );
+    } else if (isAdmin && realUser?.uid) {
+      unsubs.push(
+        onSnapshot(
+          query(
+            collection(db, 'adminAuditLogs'),
+            where('actorUid', '==', realUser.uid),
+            limit(60)
+          ),
+          (snap) => {
+            const rows = snap.docs.map((d) => d.data() as AdminAuditLog);
+            rows.sort((a, b) => {
+              const ta = (a.createdAt as { toMillis?: () => number })?.toMillis?.() ?? 0;
+              const tb = (b.createdAt as { toMillis?: () => number })?.toMillis?.() ?? 0;
+              return tb - ta;
+            });
+            setAdminAuditLogs(rows);
+          },
+          (err) => handleListenerError(err, OperationType.LIST, 'adminAuditLogs')
+        )
+      );
     }
 
     return () => {
@@ -2764,10 +3101,21 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       typeof userPublic?.customMaxStoreProducts === 'number'
         ? userPublic.customMaxStoreProducts
         : effectivePlan.maxStoreProducts;
-
     const remainingAdPosts = maxAdPosts < 0 ? 999999 : Math.max(0, maxAdPosts - activeAdPosts);
     const remainingStoreProducts =
       maxStoreProducts < 0 ? 999999 : Math.max(0, maxStoreProducts - activeStoreProducts);
+
+    const maxShops = (() => {
+      if (typeof userPublic?.customMaxShops === 'number') return userPublic.customMaxShops;
+      if (typeof effectivePlan.maxShops === 'number') return effectivePlan.maxShops;
+      const tier = (effectivePlan.id || 'free').toLowerCase();
+      if (tier === 'gold') return 10;
+      if (tier === 'pro' || tier === 'premium') return 5;
+      return 1;
+    })();
+    const activeShopsCount = myShops.length;
+    const remainingShops = maxShops < 0 ? 999999 : Math.max(0, maxShops - activeShopsCount);
+    const canCreateShop = isAdmin || maxShops < 0 || activeShopsCount < maxShops;
 
     return {
       activeAdPosts,
@@ -2779,8 +3127,20 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       remainingStoreProducts,
       canPostStoreProduct:
         isAdmin || maxStoreProducts < 0 || activeStoreProducts < maxStoreProducts,
+      activeShopsCount,
+      maxShops,
+      remainingShops,
+      canCreateShop,
     };
-  }, [myListings, userPublic?.customMaxAdPosts, userPublic?.customMaxStoreProducts, effectivePlan, isAdmin]);
+  }, [
+    myListings,
+    myShops.length,
+    userPublic?.customMaxAdPosts,
+    userPublic?.customMaxStoreProducts,
+    userPublic?.customMaxShops,
+    effectivePlan,
+    isAdmin,
+  ]);
 
   const isFeatureEnabled = useCallback(
     (featureKey: FeatureKey, overrideCtx?: FeatureEvalContext): boolean => {
@@ -4053,8 +4413,8 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       enabled: boolean,
       options?: { frozen?: boolean; note?: string; targetUser?: UserPublic | null }
     ) => {
-      if (!isAdmin) {
-        showToast('Only Admins can enable or disable user wallets.');
+      if (!isSuperAdmin) {
+        showToast('Only Super Admins can enable or disable user wallets.');
         return;
       }
       const targetUser = options?.targetUser || adminAllUsers.find((u) => u.uid === targetUid) || null;
@@ -4120,7 +4480,7 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         handleFirestoreError(err, OperationType.WRITE, `wallets/${targetUid}`);
       }
     },
-    [isAdmin, adminAllUsers, adminAllWallets, effectiveCountryCode, user, showToast]
+    [isSuperAdmin, adminAllUsers, adminAllWallets, effectiveCountryCode, user, showToast]
   );
 
   const adminAdjustUserWallet = useCallback(
@@ -4130,8 +4490,8 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       note: string,
       targetUser?: UserPublic | null
     ) => {
-      if (!isAdmin) {
-        showToast('Only Admins can adjust member wallet balances.');
+      if (!isSuperAdmin) {
+        showToast('Only Super Admins can adjust member wallet balances.');
         return;
       }
       const cleanDelta = Math.round(deltaAmount * 100) / 100;
@@ -4194,7 +4554,7 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         handleFirestoreError(err, OperationType.WRITE, `wallets/${targetUid}`);
       }
     },
-    [isAdmin, adminAllUsers, adminAllWallets, effectiveCountryCode, realUser?.uid, user?.uid, logAdminAction, showToast]
+    [isSuperAdmin, adminAllUsers, adminAllWallets, effectiveCountryCode, realUser?.uid, user?.uid, logAdminAction, showToast]
   );
 
   const adminSetUserWalletLimit = useCallback(
@@ -4203,8 +4563,8 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       dailyLimitUsd: number | null,
       targetUser?: UserPublic | null
     ) => {
-      if (!isAdmin) {
-        showToast('Only Admins can set custom wallet limits.');
+      if (!isSuperAdmin) {
+        showToast('Only Super Admins can set custom wallet limits.');
         return;
       }
       const resolvedUser = targetUser || adminAllUsers.find((u) => u.uid === targetUid) || null;
@@ -4236,7 +4596,7 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         handleFirestoreError(err, OperationType.WRITE, `wallets/${targetUid}`);
       }
     },
-    [isAdmin, adminAllUsers, adminAllWallets, effectiveCountryCode, showToast]
+    [isSuperAdmin, adminAllUsers, adminAllWallets, effectiveCountryCode, showToast]
   );
 
   const isFeatureEnabledForUser = useCallback(
@@ -4254,6 +4614,19 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [isFeatureEnabled]
   );
 
+  const canManageControlForCountry = useCallback(
+    (countryCode: string): boolean => {
+      if (isSuperAdmin) return true;
+      if (!isTeamMember || !hasTeamPermission('feature_controls')) return false;
+      const cc = countryCode.trim().toUpperCase();
+      if (!cc || cc === 'GLOBAL') return false;
+      const assigned = currentAdminRecord?.assignedCountries;
+      if (!assigned || assigned.length === 0 || assigned.includes('ALL')) return true;
+      return assigned.includes(cc.slice(0, 2));
+    },
+    [isSuperAdmin, isTeamMember, hasTeamPermission, currentAdminRecord?.assignedCountries]
+  );
+
   const setUserFeatureToggle = useCallback(
     async (
       targetUid: string,
@@ -4261,20 +4634,21 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       enabled: boolean,
       options?: { note?: string; targetUser?: UserPublic | null }
     ) => {
-      if (!isAdmin) {
-        showToast('Only Admins can toggle per-user features.');
+      const targetUser =
+        options?.targetUser || adminAllUsers.find((u) => u.uid === targetUid) || null;
+      const cc = (targetUser?.countryCode || effectiveCountryCode || '').toUpperCase();
+      if (!isSuperAdmin && !canManageControlForCountry(cc)) {
+        showToast('Requires feature switchboard permission for this member’s country scope.');
         return;
       }
-      if (featureKey === 'wallet_payments') {
+      if (featureKey === 'wallet_payments' && isSuperAdmin) {
         await adminToggleUserWallet(targetUid, enabled, {
           frozen: false,
           note: options?.note,
-          targetUser: options?.targetUser,
+          targetUser,
         });
         return;
       }
-      const targetUser =
-        options?.targetUser || adminAllUsers.find((u) => u.uid === targetUid) || null;
       const ruleId = `user_${targetUid}_${featureKey}`;
       try {
         await setDoc(doc(db, 'featureToggles', ruleId), {
@@ -4282,13 +4656,20 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           featureKey,
           scopeType: 'user',
           scopeValue: targetUid,
-          countryCode: (targetUser?.countryCode || 'GLOBAL').toUpperCase(),
+          countryCode: cc || 'GLOBAL',
           enabled,
           note: (
             options?.note?.trim() ||
             `Admin per-user switch: ${featureKey.replace(/_/g, ' ')} ${enabled ? 'ON' : 'OFF'}`
           ).slice(0, 200),
           updatedAt: serverTimestamp(),
+        });
+        void logAdminAction({
+          action: 'feature_toggle',
+          targetType: 'setting',
+          targetId: ruleId,
+          countryCode: cc || undefined,
+          summary: `${enabled ? 'Enabled' : 'Disabled'} ${featureKey} for user ${targetUser?.displayName || targetUid}`,
         });
         showToast(
           `${featureKey.replace(/_/g, ' ')} ${enabled ? 'enabled' : 'disabled'} for ${targetUser?.displayName || targetUid}`
@@ -4297,12 +4678,25 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         handleFirestoreError(err, OperationType.WRITE, `featureToggles/${ruleId}`);
       }
     },
-    [isAdmin, adminAllUsers, adminToggleUserWallet, showToast]
+    [
+      isSuperAdmin,
+      canManageControlForCountry,
+      effectiveCountryCode,
+      adminAllUsers,
+      adminToggleUserWallet,
+      logAdminAction,
+      showToast,
+    ]
   );
 
   const resetUserFeatureToggles = useCallback(
     async (targetUid: string) => {
-      if (!isAdmin) return;
+      const targetUser = adminAllUsers.find((u) => u.uid === targetUid) || null;
+      const cc = (targetUser?.countryCode || effectiveCountryCode || '').toUpperCase();
+      if (!isSuperAdmin && !canManageControlForCountry(cc)) {
+        showToast('Requires feature switchboard permission for this member’s country scope.');
+        return;
+      }
       const userRules = featureToggleRules.filter(
         (r) => r.scopeType === 'user' && r.scopeValue.trim() === targetUid
       );
@@ -4313,17 +4707,34 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       try {
         const batch = writeBatch(db);
         userRules.forEach((r) => batch.delete(doc(db, 'featureToggles', r.id)));
-        batch.update(doc(db, 'usersPublic', targetUid), {
-          walletEnabled: true,
-          updatedAt: serverTimestamp(),
-        });
+        if (isSuperAdmin) {
+          batch.update(doc(db, 'usersPublic', targetUid), {
+            walletEnabled: true,
+            updatedAt: serverTimestamp(),
+          });
+        }
         await batch.commit();
+        void logAdminAction({
+          action: 'feature_toggle',
+          targetType: 'setting',
+          targetId: `user_${targetUid}_reset`,
+          countryCode: cc || undefined,
+          summary: `Reset ${userRules.length} per-user feature override(s) for ${targetUser?.displayName || targetUid}`,
+        });
         showToast(`Cleared ${userRules.length} per-user override(s)`);
       } catch (err) {
         handleFirestoreError(err, OperationType.DELETE, 'featureToggles');
       }
     },
-    [isAdmin, featureToggleRules, showToast]
+    [
+      isSuperAdmin,
+      canManageControlForCountry,
+      effectiveCountryCode,
+      adminAllUsers,
+      featureToggleRules,
+      logAdminAction,
+      showToast,
+    ]
   );
 
   const applyUserPreset = useCallback(
@@ -4332,10 +4743,15 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       preset: 'enable_all' | 'disable_all' | 'safe_restricted',
       targetUser?: UserPublic | null
     ) => {
-      if (!isAdmin) return;
       const resolved = targetUser || adminAllUsers.find((u) => u.uid === targetUid) || null;
-      const cc = (resolved?.countryCode || 'GLOBAL').toUpperCase();
+      const cc = (resolved?.countryCode || effectiveCountryCode || 'GLOBAL').toUpperCase();
+      if (!isSuperAdmin && !canManageControlForCountry(cc)) {
+        showToast('Requires feature switchboard permission for this member’s country scope.');
+        return;
+      }
       const safeKeys = new Set<FeatureKey>([
+        'platform_online_status',
+        'page_explore',
         'support_help_center',
         'abuse_reporting',
         'dark_mode_switching',
@@ -4362,12 +4778,21 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           updatedAt: serverTimestamp(),
         });
       });
-      batch.update(doc(db, 'usersPublic', targetUid), {
-        walletEnabled: preset === 'enable_all',
-        updatedAt: serverTimestamp(),
-      });
+      if (isSuperAdmin) {
+        batch.update(doc(db, 'usersPublic', targetUid), {
+          walletEnabled: preset === 'enable_all',
+          updatedAt: serverTimestamp(),
+        });
+      }
       try {
         await batch.commit();
+        void logAdminAction({
+          action: 'feature_toggle',
+          targetType: 'setting',
+          targetId: `user_${targetUid}_${preset}`,
+          countryCode: cc !== 'GLOBAL' ? cc : undefined,
+          summary: `Applied ${preset.replace(/_/g, ' ')} preset across ${FEATURE_CATALOG.length} controls for ${resolved?.displayName || targetUid}`,
+        });
         showToast(
           `Applied ${preset.replace(/_/g, ' ')} across all ${FEATURE_CATALOG.length} controls for ${resolved?.displayName || 'member'}`
         );
@@ -4375,16 +4800,27 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         handleFirestoreError(err, OperationType.WRITE, 'featureToggles');
       }
     },
-    [isAdmin, adminAllUsers, showToast]
+    [
+      isSuperAdmin,
+      canManageControlForCountry,
+      effectiveCountryCode,
+      adminAllUsers,
+      logAdminAction,
+      showToast,
+    ]
   );
 
   const setCountryFeatureToggle = useCallback(
     async (countryCode: string, featureKey: FeatureKey, enabled: boolean, note?: string) => {
-      if (!isSuperAdmin) {
-        showToast('Only Super Admins can toggle country governance rules.');
+      const cc = countryCode.trim().toUpperCase() === 'GLOBAL' ? 'GLOBAL' : countryCode.trim().toUpperCase().slice(0, 2);
+      if (!canManageControlForCountry(cc)) {
+        showToast(
+          cc === 'GLOBAL'
+            ? 'Only Executive Super Admins can modify Global default rules.'
+            : `You do not have switchboard permission for ${cc}.`
+        );
         return;
       }
-      const cc = countryCode.trim().toUpperCase() === 'GLOBAL' ? 'GLOBAL' : countryCode.trim().toUpperCase().slice(0, 2);
       const scopeType = cc === 'GLOBAL' ? 'global' : 'country';
       const ruleId = `country_${cc}_${featureKey}`;
       const payload: Record<string, unknown> = {
@@ -4394,26 +4830,37 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         scopeValue: cc,
         countryCode: cc,
         enabled,
-        note: (note?.trim() || `Country switchboard: ${enabled ? 'ON' : 'OFF'} for ${cc}`).slice(0, 200),
+        note: (note?.trim() || `Switchboard: ${enabled ? 'ON' : 'OFF'} for ${cc}`).slice(0, 200),
         updatedAt: serverTimestamp(),
       };
       try {
         await setDoc(doc(db, 'featureToggles', ruleId), payload);
+        void logAdminAction({
+          action: 'feature_toggle',
+          targetType: 'setting',
+          targetId: ruleId,
+          countryCode: cc !== 'GLOBAL' ? cc : undefined,
+          summary: `${enabled ? 'Turned ON' : 'Turned OFF'} ${featureKey} for ${cc}`,
+        });
         showToast(`${featureKey.replace(/_/g, ' ')} ${enabled ? 'enabled' : 'disabled'} for ${cc}`);
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, `featureToggles/${ruleId}`);
       }
     },
-    [isSuperAdmin, showToast]
+    [canManageControlForCountry, logAdminAction, showToast]
   );
 
   const applyCountryPreset = useCallback(
     async (countryCode: string, preset: CountryFeaturePreset) => {
-      if (!isSuperAdmin) {
-        showToast('Only Super Admins can apply country feature presets.');
+      const cc = countryCode.trim().toUpperCase() === 'GLOBAL' ? 'GLOBAL' : countryCode.trim().toUpperCase().slice(0, 2);
+      if (!canManageControlForCountry(cc)) {
+        showToast(
+          cc === 'GLOBAL'
+            ? 'Only Executive Super Admins can apply Global presets.'
+            : `You do not have switchboard permission for ${cc}.`
+        );
         return;
       }
-      const cc = countryCode.trim().toUpperCase() === 'GLOBAL' ? 'GLOBAL' : countryCode.trim().toUpperCase().slice(0, 2);
       const scopeType = cc === 'GLOBAL' ? 'global' : 'country';
       const batch = writeBatch(db);
 
@@ -4437,20 +4884,23 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
       try {
         await batch.commit();
+        void logAdminAction({
+          action: 'feature_toggle',
+          targetType: 'setting',
+          targetId: `preset_${cc}_${preset}`,
+          countryCode: cc !== 'GLOBAL' ? cc : undefined,
+          summary: `Applied ${preset.replace(/_/g, ' ')} preset to ${cc}`,
+        });
         showToast(`Applied ${preset.replace(/_/g, ' ')} profile to ${cc}`);
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, 'featureToggles');
       }
     },
-    [isSuperAdmin, showToast]
+    [canManageControlForCountry, logAdminAction, showToast]
   );
 
   const applyCountryPresetToMany = useCallback(
     async (countryCodes: string[], preset: CountryFeaturePreset) => {
-      if (!isSuperAdmin) {
-        showToast('Only Super Admins can bulk-update country profiles.');
-        return;
-      }
       const uniqueCodes = Array.from(
         new Set(
           countryCodes
@@ -4461,6 +4911,11 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       );
       if (uniqueCodes.length === 0) {
         showToast('Select at least one country first.');
+        return;
+      }
+      const unauthorized = uniqueCodes.filter((cc) => !canManageControlForCountry(cc));
+      if (unauthorized.length > 0) {
+        showToast(`Missing switchboard access for: ${unauthorized.slice(0, 4).join(', ')}`);
         return;
       }
       const targetKeys = getPresetKeysForProfile(preset);
@@ -4489,6 +4944,12 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           });
           await batch.commit();
         }
+        void logAdminAction({
+          action: 'feature_toggle',
+          targetType: 'setting',
+          targetId: `bulk_${preset}_${uniqueCodes.length}`,
+          summary: `Bulk applied ${preset.replace(/_/g, ' ')} to ${uniqueCodes.join(', ')}`,
+        });
         showToast(
           `Applied ${preset.replace(/_/g, ' ')} to ${uniqueCodes.length} market(s)`
         );
@@ -4496,7 +4957,7 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         handleFirestoreError(err, OperationType.WRITE, 'featureToggles');
       }
     },
-    [isSuperAdmin, showToast]
+    [canManageControlForCountry, logAdminAction, showToast]
   );
 
   const pendingModerationListings = useMemo(() => {
@@ -4711,6 +5172,11 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setCurrencyState(curr);
       try {
         localStorage.setItem('bikay_currency', curr);
+        if (curr === browseCountry.currency) {
+          localStorage.removeItem('bikay_currency_manual');
+        } else {
+          localStorage.setItem('bikay_currency_manual', '1');
+        }
       } catch {
         // ignore
       }
@@ -4725,7 +5191,7 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
       }
     },
-    [user, userPublic]
+    [user, userPublic, browseCountry.currency]
   );
 
   const toggleSaveListing = useCallback(
@@ -4966,6 +5432,19 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       // ignore
     }
   }, []);
+
+  const clearBrowsingHistory = useCallback(() => {
+    setRecentSearches([]);
+    setRecentlyViewedIds([]);
+    try {
+      localStorage.removeItem('bikay_recent_searches');
+      localStorage.removeItem('bikay_recently_viewed');
+      localStorage.removeItem('bikay_sell_draft_v1');
+    } catch {
+      // ignore
+    }
+    showToast('Cleared local searches, viewed history & unfinished draft');
+  }, [showToast]);
 
   const recordListingView = useCallback((listingId: string) => {
     setRecentlyViewedIds((prev) => {
@@ -5216,16 +5695,30 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const addToCart = useCallback(
     (listing: Listing, variant?: string, qty = 1) => {
-      const cleanQty = Math.max(1, Math.min(20, Math.round(qty)));
+      if (listing.stockQty === 0) {
+        showToast(`"${listing.title.slice(0, 28)}" is currently out of stock.`);
+        return;
+      }
+      const maxAllowed = Math.max(
+        1,
+        Math.min(20, typeof listing.stockQty === 'number' && listing.stockQty > 0 ? listing.stockQty : 20)
+      );
+      const cleanQty = Math.max(1, Math.min(maxAllowed, Math.round(qty)));
       const cleanVariant = variant?.trim() || undefined;
+      let hitLimit = false;
       setCartItems((prev) => {
         const idx = prev.findIndex(
           (item) => item.listingId === listing.id && (item.variant || undefined) === cleanVariant
         );
         let next: CartItem[];
         if (idx >= 0) {
+          const current = prev[idx];
+          const itemCap = Math.min(20, current.maxStock || maxAllowed);
+          if (current.qty >= itemCap) hitLimit = true;
           next = prev.map((item, i) =>
-            i === idx ? { ...item, qty: Math.min(20, item.qty + cleanQty) } : item
+            i === idx
+              ? { ...item, qty: Math.min(itemCap, item.qty + cleanQty), maxStock: itemCap }
+              : item
           );
         } else {
           next = [
@@ -5241,6 +5734,7 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               codAvailable: listing.codAvailable ?? true,
               qty: cleanQty,
               variant: cleanVariant,
+              maxStock: typeof listing.stockQty === 'number' && listing.stockQty > 0 ? Math.min(20, listing.stockQty) : undefined,
             },
             ...prev,
           ].slice(0, 30);
@@ -5248,9 +5742,13 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         persistCart(next);
         return next;
       });
-      showToast(
-        `Added "${listing.title.slice(0, 28)}"${cleanVariant ? ` (${cleanVariant})` : ''} to Store Cart`
-      );
+      if (hitLimit) {
+        showToast(`Maximum available stock (${maxAllowed}) is already in your Store Bag.`);
+      } else {
+        showToast(
+          `Added "${listing.title.slice(0, 28)}"${cleanVariant ? ` (${cleanVariant})` : ''} to Store Cart`
+        );
+      }
     },
     [persistCart, showToast]
   );
@@ -5266,7 +5764,10 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               )
             : prev.map((i) =>
                 i.listingId === listingId && (i.variant || undefined) === cleanVariant
-                  ? { ...i, qty: Math.min(20, Math.max(1, Math.round(qty))) }
+                  ? {
+                      ...i,
+                      qty: Math.min(i.maxStock ? Math.min(20, i.maxStock) : 20, Math.max(1, Math.round(qty))),
+                    }
                   : i
               );
         persistCart(next);
@@ -6875,6 +7376,942 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [realUser, isSuperAdmin, hasTeamPermission, createNotification, logAdminAction, showToast]
   );
 
+  // Merge country-scoped shops & user's own shops
+  const shops = useMemo<Shop[]>(() => {
+    const map = new Map<string, Shop>();
+    [...countryDbShops, ...myShops].forEach((s) => {
+      if (s?.id) map.set(s.id, s);
+    });
+    return Array.from(map.values());
+  }, [countryDbShops, myShops]);
+
+  // Merge public bounded socialConnections & current user's live socialConnections
+  const socialConnections = useMemo<SocialConnection[]>(() => {
+    const map = new Map<string, SocialConnection>();
+    dbSocialConnections.forEach((c) => {
+      if (c?.id) map.set(c.id, c);
+    });
+    myDbSocialConnections.forEach((c) => {
+      if (c?.id) map.set(c.id, c);
+    });
+    return Array.from(map.values());
+  }, [dbSocialConnections, myDbSocialConnections]);
+
+  const listingEngagements = useMemo<ListingEngagement[]>(() => {
+    return dbListingEngagements;
+  }, [dbListingEngagements]);
+
+  const createOrUpdateShop = useCallback(
+    async (input: {
+      id?: string;
+      shopName: string;
+      shopUsername: string;
+      tagline?: string;
+      description?: string;
+      category?: string;
+      primaryCategoryId?: string;
+      approvedCategoryIds?: string[];
+      shopTypeId?: string;
+      logoUrl?: string;
+      coverUrl?: string;
+      state?: string;
+      city?: string;
+      village?: string;
+      codEnabled: boolean;
+      localDeliveryFee?: number;
+      nationalDeliveryFee?: number;
+      buyLink?: string;
+      whatsappOrPhone?: string;
+      active?: boolean;
+    }): Promise<Shop | null> => {
+      if (!user || !user.emailVerified || !userPublic) {
+        openAuthModal('login');
+        showToast('Sign in to register or update a Shop');
+        return null;
+      }
+      const isEditing = Boolean(input.id);
+      if (!isEditing && !isAdmin && !isFeatureEnabled('shop_registration_multi')) {
+        showToast('New Shop registration is currently disabled by Admin.');
+        return null;
+      }
+      if (!isEditing && !usageQuota.canCreateShop) {
+        showToast(
+          `Your ${effectivePlan.name} plan allows up to ${usageQuota.maxShops} shop${
+            usageQuota.maxShops === 1 ? '' : 's'
+          }. Upgrade to Pro (5 shops) or Gold (10 shops)!`
+        );
+        return null;
+      }
+
+      const cleanName = input.shopName.trim().slice(0, 80);
+      const cleanHandle = input.shopUsername
+        .trim()
+        .toLowerCase()
+        .replace(/^@+/, '')
+        .replace(/[^a-z0-9_]/g, '');
+
+      if (cleanName.length < 2) {
+        showToast('Shop Name must be at least 2 characters');
+        return null;
+      }
+      if (!/^[a-z0-9_]{3,32}$/.test(cleanHandle)) {
+        showToast('Shop username must be 3–32 lowercase letters, numbers, or underscores');
+        return null;
+      }
+
+      const availability = await checkUsernameAvailabilityRemote(
+        cleanHandle,
+        user.uid,
+        'shop',
+        input.id
+      );
+      if (!availability.available) {
+        showToast(availability.reason || `Shop @${cleanHandle} is not available`);
+        return null;
+      }
+
+      const shopId =
+        input.id || `shop_${user.uid.slice(0, 12)}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+      const existingShop = isEditing ? myShops.find((s) => s.id === shopId) : undefined;
+      const cleanBuyLink = (input.buyLink || '').trim().slice(0, 500);
+      if (cleanBuyLink && !/^https?:\/\//i.test(cleanBuyLink)) {
+        showToast('Shop Buy Link must start with https:// or http://');
+        return null;
+      }
+
+      const payload: Record<string, unknown> = {
+        id: shopId,
+        ownerId: existingShop?.ownerId || user.uid,
+        ownerName: (userPublic.displayName || user.displayName || 'Bikay Merchant').slice(0, 80),
+        shopName: cleanName,
+        shopUsername: cleanHandle,
+        countryCode: existingShop?.countryCode || userPublic.countryCode,
+        codEnabled: Boolean(input.codEnabled),
+        active: input.active !== undefined ? Boolean(input.active) : true,
+        verified:
+          existingShop?.verified ??
+          (userPublic.verificationStatus === 'verified' && isAdmin ? true : false),
+        updatedAt: serverTimestamp(),
+      };
+      if (!isEditing) {
+        payload.createdAt = serverTimestamp();
+      } else if (existingShop?.createdAt) {
+        payload.createdAt = existingShop.createdAt;
+      } else {
+        payload.createdAt = serverTimestamp();
+      }
+
+      if (userPublic.username) payload.ownerUsername = userPublic.username.slice(0, 32);
+      if (input.tagline?.trim()) payload.tagline = input.tagline.trim().slice(0, 160);
+      if (input.description?.trim()) payload.description = input.description.trim().slice(0, 1500);
+      if (input.category?.trim()) {
+        payload.category = input.category.trim().slice(0, 64);
+      }
+      if (input.primaryCategoryId?.trim()) {
+        payload.primaryCategoryId = input.primaryCategoryId.trim().slice(0, 64);
+      } else if (existingShop?.primaryCategoryId) {
+        payload.primaryCategoryId = existingShop.primaryCategoryId;
+      }
+      if (Array.isArray(input.approvedCategoryIds) && input.approvedCategoryIds.length > 0) {
+        payload.approvedCategoryIds = input.approvedCategoryIds
+          .map((id) => String(id).trim().slice(0, 64))
+          .filter(Boolean)
+          .slice(0, 12);
+      }
+      if (input.shopTypeId?.trim()) {
+        payload.shopTypeId = input.shopTypeId.trim().slice(0, 48);
+      }
+      if (input.logoUrl?.trim()) payload.logoUrl = input.logoUrl.trim().slice(0, 500);
+      if (input.coverUrl?.trim()) payload.coverUrl = input.coverUrl.trim().slice(0, 500);
+      const st = (input.state ?? userPublic.state ?? '').trim();
+      const ct = (input.city ?? userPublic.city ?? '').trim();
+      const vl = (input.village ?? userPublic.village ?? '').trim();
+      if (st) payload.state = st.slice(0, 80);
+      if (ct) payload.city = ct.slice(0, 80);
+      if (vl) payload.village = vl.slice(0, 80);
+      if (typeof input.localDeliveryFee === 'number' && Number.isFinite(input.localDeliveryFee)) {
+        payload.localDeliveryFee = Math.max(0, Math.min(100000, input.localDeliveryFee));
+      }
+      if (
+        typeof input.nationalDeliveryFee === 'number' &&
+        Number.isFinite(input.nationalDeliveryFee)
+      ) {
+        payload.nationalDeliveryFee = Math.max(0, Math.min(100000, input.nationalDeliveryFee));
+      }
+      if (cleanBuyLink) payload.buyLink = cleanBuyLink;
+      if (input.whatsappOrPhone?.trim()) {
+        payload.whatsappOrPhone = input.whatsappOrPhone.trim().slice(0, 32);
+      }
+
+      try {
+        await setDoc(doc(db, 'shops', shopId), payload);
+        const savedShop: Shop = {
+          ...(payload as unknown as Shop),
+          id: shopId,
+          createdAt: existingShop?.createdAt || Date.now(),
+          updatedAt: Date.now(),
+        };
+        setMyShops((prev) => [savedShop, ...prev.filter((s) => s.id !== shopId)]);
+        setCountryDbShops((prev) => [savedShop, ...prev.filter((s) => s.id !== shopId)]);
+
+        // Sync primary store fields onto userPublic if user hasn't set hasStore yet
+        if (!userPublic.hasStore) {
+          try {
+            await updateDoc(doc(db, 'usersPublic', user.uid), {
+              hasStore: true,
+              storeName: cleanName,
+              storeTagline: (input.tagline || 'Verified Seller Shop').trim().slice(0, 160),
+              storeCodEnabled: Boolean(input.codEnabled),
+              updatedAt: serverTimestamp(),
+            });
+          } catch {
+            // Non-blocking legacy sync
+          }
+        }
+
+        showToast(
+          isEditing
+            ? `Updated Shop "${cleanName}" (@${cleanHandle})`
+            : `Shop "${cleanName}" (@${cleanHandle}) registered!`
+        );
+        return savedShop;
+      } catch (err) {
+        handleFirestoreError(err, isEditing ? OperationType.UPDATE : OperationType.CREATE, `shops/${shopId}`);
+        showToast('Could not save shop — please verify @shopusername is unique');
+        return null;
+      }
+    },
+    [
+      user,
+      userPublic,
+      isAdmin,
+      myShops,
+      usageQuota,
+      effectivePlan.name,
+      openAuthModal,
+      checkUsernameAvailabilityRemote,
+      showToast,
+    ]
+  );
+
+  const deleteShop = useCallback(
+    async (shopId: string): Promise<boolean> => {
+      if (!user) return false;
+      try {
+        await deleteDoc(doc(db, 'shops', shopId));
+        setMyShops((prev) => prev.filter((s) => s.id !== shopId));
+        setCountryDbShops((prev) => prev.filter((s) => s.id !== shopId));
+        showToast('Shop deleted');
+        return true;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `shops/${shopId}`);
+        return false;
+      }
+    },
+    [user, showToast]
+  );
+
+  const getTargetSocialStats = useCallback(
+    (targetType: 'user' | 'shop', targetId: string) => {
+      const matching = socialConnections.filter(
+        (c) => c.targetType === targetType && c.targetId === targetId
+      );
+      const mine = user
+        ? matching.find((c) => c.followerId === user.uid)
+        : undefined;
+      return {
+        followersCount: matching.length,
+        subscribersCount: matching.filter((c) => c.subscribed).length,
+        isFollowing: Boolean(mine) || (targetType === 'user' && followedSellerIds.includes(targetId)),
+        isSubscribed: Boolean(mine?.subscribed),
+      };
+    },
+    [socialConnections, user, followedSellerIds]
+  );
+
+  const toggleFollowTarget = useCallback(
+    async (
+      targetType: 'user' | 'shop',
+      targetId: string,
+      meta: { targetName: string; targetUsername?: string; targetOwnerId?: string }
+    ) => {
+      if (!isAdmin && !isFeatureEnabled('social_follow_subscribe')) {
+        showToast('Follow & subscribe updates are currently turned off by Admin.');
+        return;
+      }
+      if (!user || !user.emailVerified) {
+        openAuthModal('login');
+        showToast('Sign in to follow users and shops');
+        return;
+      }
+      if (targetType === 'user' && targetId === user.uid) {
+        showToast('You cannot follow your own profile');
+        return;
+      }
+
+      const connId = `${user.uid}_${targetType}_${targetId}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+      const existing = socialConnections.find((c) => c.id === connId);
+
+      try {
+        if (existing) {
+          await deleteDoc(doc(db, 'socialConnections', connId));
+          setMyDbSocialConnections((prev) => prev.filter((c) => c.id !== connId));
+          setDbSocialConnections((prev) => prev.filter((c) => c.id !== connId));
+          if (targetType === 'user' && followedSellerIds.includes(targetId)) {
+            toggleFollowSeller(targetId, meta.targetName);
+          } else {
+            showToast(`Unfollowed ${meta.targetName}`);
+          }
+        } else {
+          const payload: Record<string, unknown> = {
+            id: connId,
+            followerId: user.uid,
+            followerName: (userPublic?.displayName || user.displayName || 'Member').slice(0, 80),
+            targetType,
+            targetId: targetId.slice(0, 128),
+            targetName: meta.targetName.slice(0, 80),
+            subscribed: false,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          };
+          if (meta.targetOwnerId) payload.targetOwnerId = meta.targetOwnerId.slice(0, 128);
+          if (meta.targetUsername) payload.targetUsername = meta.targetUsername.slice(0, 32);
+
+          await setDoc(doc(db, 'socialConnections', connId), payload);
+          const localConn: SocialConnection = {
+            ...(payload as unknown as SocialConnection),
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+          };
+          setMyDbSocialConnections((prev) => [localConn, ...prev.filter((c) => c.id !== connId)]);
+          setDbSocialConnections((prev) => [localConn, ...prev.filter((c) => c.id !== connId)]);
+          if (targetType === 'user' && !followedSellerIds.includes(targetId)) {
+            toggleFollowSeller(targetId, meta.targetName);
+          } else {
+            showToast(`Following ${meta.targetName}`);
+          }
+
+          const notifyUid = targetType === 'user' ? targetId : meta.targetOwnerId;
+          if (notifyUid && notifyUid !== user.uid) {
+            void createNotification({
+              userId: notifyUid,
+              type: 'social_update',
+              title: targetType === 'shop' ? `New Follower on ${meta.targetName}` : 'New Profile Follower',
+              body: `${userPublic?.displayName || user.displayName || 'A member'} started following ${
+                targetType === 'shop' ? meta.targetName : 'your profile'
+              }.`,
+              linkTarget: targetType === 'shop' ? 'shops' : 'profile',
+            });
+          }
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `socialConnections/${connId}`);
+      }
+    },
+    [
+      user,
+      userPublic,
+      socialConnections,
+      followedSellerIds,
+      toggleFollowSeller,
+      openAuthModal,
+      createNotification,
+      showToast,
+    ]
+  );
+
+  const toggleSubscribeTarget = useCallback(
+    async (
+      targetType: 'user' | 'shop',
+      targetId: string,
+      meta: { targetName: string; targetUsername?: string; targetOwnerId?: string }
+    ) => {
+      if (!isAdmin && !isFeatureEnabled('social_follow_subscribe')) {
+        showToast('Follow & subscribe updates are currently turned off by Admin.');
+        return;
+      }
+      if (!user || !user.emailVerified) {
+        openAuthModal('login');
+        showToast('Sign in to subscribe for updates');
+        return;
+      }
+      if (targetType === 'user' && targetId === user.uid) {
+        showToast('You already receive updates for your own posts');
+        return;
+      }
+      const connId = `${user.uid}_${targetType}_${targetId}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+      const existing = socialConnections.find((c) => c.id === connId);
+      const nextSub = !(existing?.subscribed);
+
+      try {
+        if (existing) {
+          await updateDoc(doc(db, 'socialConnections', connId), {
+            subscribed: nextSub,
+            updatedAt: serverTimestamp(),
+          });
+          setMyDbSocialConnections((prev) =>
+            prev.map((c) => (c.id === connId ? { ...c, subscribed: nextSub } : c))
+          );
+          setDbSocialConnections((prev) =>
+            prev.map((c) => (c.id === connId ? { ...c, subscribed: nextSub } : c))
+          );
+        } else {
+          const payload: Record<string, unknown> = {
+            id: connId,
+            followerId: user.uid,
+            followerName: (userPublic?.displayName || user.displayName || 'Member').slice(0, 80),
+            targetType,
+            targetId: targetId.slice(0, 128),
+            targetName: meta.targetName.slice(0, 80),
+            subscribed: true,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          };
+          if (meta.targetOwnerId) payload.targetOwnerId = meta.targetOwnerId.slice(0, 128);
+          if (meta.targetUsername) payload.targetUsername = meta.targetUsername.slice(0, 32);
+
+          await setDoc(doc(db, 'socialConnections', connId), payload);
+          const localConn: SocialConnection = {
+            ...(payload as unknown as SocialConnection),
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+          };
+          setMyDbSocialConnections((prev) => [localConn, ...prev.filter((c) => c.id !== connId)]);
+          setDbSocialConnections((prev) => [localConn, ...prev.filter((c) => c.id !== connId)]);
+          if (targetType === 'user' && !followedSellerIds.includes(targetId)) {
+            toggleFollowSeller(targetId, meta.targetName);
+          }
+        }
+        showToast(
+          nextSub
+            ? `Subscribed! You'll get alerts when ${meta.targetName} posts updates`
+            : `Paused update alerts for ${meta.targetName}`
+        );
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `socialConnections/${connId}`);
+      }
+    },
+    [
+      user,
+      userPublic,
+      socialConnections,
+      followedSellerIds,
+      toggleFollowSeller,
+      openAuthModal,
+      showToast,
+    ]
+  );
+
+  const getListingEngagementSummary = useCallback(
+    (listingId: string): ListingEngagementSummary => {
+      const rows = dbListingEngagements.filter((e) => e.listingId === listingId);
+      const mine = user ? rows.find((e) => e.userId === user.uid) : undefined;
+      return {
+        likesCount: rows.filter((e) => e.liked).length,
+        interestedCount: rows.filter((e) => e.interested).length,
+        recommendedCount: rows.filter((e) => e.recommended).length,
+        likedByMe: Boolean(mine?.liked) || favoriteListingIds.includes(listingId),
+        interestedByMe: Boolean(mine?.interested),
+        recommendedByMe: Boolean(mine?.recommended),
+      };
+    },
+    [dbListingEngagements, user, favoriteListingIds]
+  );
+
+  const toggleListingEngagement = useCallback(
+    async (
+      listing: Listing,
+      field: 'liked' | 'interested' | 'recommended',
+      note?: string
+    ) => {
+      if (!user || !user.emailVerified) {
+        openAuthModal('login');
+        showToast('Sign in to like, recommend, or mark interest');
+        return;
+      }
+
+      const engId = `${user.uid}_${listing.id}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+      const existing = dbListingEngagements.find((e) => e.id === engId);
+      const nextLiked = field === 'liked' ? !(existing?.liked) : Boolean(existing?.liked);
+      const nextInterested =
+        field === 'interested' ? !(existing?.interested) : Boolean(existing?.interested);
+      const nextRecommended =
+        field === 'recommended' ? !(existing?.recommended) : Boolean(existing?.recommended);
+
+      const cleanNote = note?.trim().slice(0, 200);
+      const payload: Record<string, unknown> = {
+        id: engId,
+        userId: user.uid,
+        userName: (userPublic?.displayName || user.displayName || 'Member').slice(0, 80),
+        listingId: listing.id.slice(0, 128),
+        sellerId: listing.sellerId.slice(0, 128),
+        liked: nextLiked,
+        interested: nextInterested,
+        recommended: nextRecommended,
+        createdAt: existing?.createdAt || serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (listing.shopId) payload.shopId = listing.shopId.slice(0, 128);
+      if (cleanNote) payload.recommendNote = cleanNote;
+      else if (existing?.recommendNote) payload.recommendNote = existing.recommendNote;
+
+      try {
+        await setDoc(doc(db, 'listingEngagements', engId), payload);
+        const localRow: ListingEngagement = {
+          ...(payload as unknown as ListingEngagement),
+          createdAt: existing?.createdAt || Date.now(),
+          updatedAt: Date.now(),
+        };
+        setDbListingEngagements((prev) => [localRow, ...prev.filter((r) => r.id !== engId)]);
+
+        if (field === 'liked') {
+          const isFav = favoriteListingIds.includes(listing.id);
+          if (nextLiked !== isFav) {
+            await toggleFavoriteListing(listing.id);
+          } else {
+            showToast(nextLiked ? 'Liked!' : 'Removed like');
+          }
+        } else if (field === 'interested') {
+          showToast(
+            nextInterested
+              ? 'Marked as Interested — seller notified!'
+              : 'Removed interested status'
+          );
+          if (nextInterested && listing.sellerId !== user.uid) {
+            void createNotification({
+              userId: listing.sellerId,
+              type: 'product_engagement',
+              title: `Buyer Interested: ${listing.title.slice(0, 42)}`,
+              body: `${userPublic?.displayName || user.displayName || 'A buyer'} marked interest in your ${
+                listing.listingMode === 'store_product' ? 'shop product' : 'ad post'
+              }.`,
+              linkTarget: 'activity',
+            });
+          }
+        } else {
+          showToast(
+            nextRecommended
+              ? 'Recommended! Buyers will see your endorsement.'
+              : 'Removed recommendation'
+          );
+          if (nextRecommended && listing.sellerId !== user.uid) {
+            void createNotification({
+              userId: listing.sellerId,
+              type: 'product_engagement',
+              title: `Product Recommended: ${listing.title.slice(0, 42)}`,
+              body: `${userPublic?.displayName || user.displayName || 'A member'} recommended your listing!`,
+              linkTarget: 'activity',
+            });
+          }
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `listingEngagements/${engId}`);
+      }
+    },
+    [
+      user,
+      userPublic,
+      dbListingEngagements,
+      favoriteListingIds,
+      toggleFavoriteListing,
+      openAuthModal,
+      createNotification,
+      showToast,
+    ]
+  );
+
+  const startDirectMessage = useCallback(
+    async (params: {
+      targetUserId: string;
+      targetName: string;
+      shopId?: string;
+      shopName?: string;
+      listing?: Listing;
+      initialMessage?: string;
+    }): Promise<string | null> => {
+      if (!user || !user.emailVerified) {
+        openAuthModal('login');
+        showToast('Sign in to send direct messages');
+        return null;
+      }
+      if (params.targetUserId === user.uid) {
+        showToast('This is your own account');
+        return null;
+      }
+      if (blockedSellerIds.includes(params.targetUserId)) {
+        showToast('Unblock this member in Profile → Privacy & Data to start a chat.');
+        return null;
+      }
+
+      // Enforce recipient's direct-message privacy setting (`verified_only`)
+      try {
+        const targetProfile = await getPublicProfile(params.targetUserId);
+        if (
+          targetProfile?.privacySettings?.allowDirectMessages === 'verified_only' &&
+          !user.emailVerified
+        ) {
+          showToast('This member only accepts messages from email-verified accounts.');
+          return null;
+        }
+      } catch {
+        // Proceed gracefully if public profile lookup fails transiently
+      }
+
+      const cleanListingId = params.listing
+        ? params.listing.id
+        : params.shopId
+        ? `direct_shop_${params.shopId}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128)
+        : `direct_profile_${params.targetUserId}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+
+      const convId = `${cleanListingId}_${user.uid}`
+        .replace(/[^a-zA-Z0-9_-]/g, '_')
+        .slice(0, 128);
+
+      const existing = conversations.find(
+        (c) =>
+          c.id === convId ||
+          (!params.listing &&
+            ((c.buyerId === user.uid && c.sellerId === params.targetUserId) ||
+              (c.sellerId === user.uid && c.buyerId === params.targetUserId)))
+      );
+      if (existing) {
+        return existing.id;
+      }
+
+      const senderName = (userPublic?.displayName || user.displayName || 'Bikay Member').slice(0, 80);
+      const threadTitle = params.listing
+        ? params.listing.title.slice(0, 120)
+        : params.shopName
+        ? `Shop Inquiry · ${params.shopName}`.slice(0, 120)
+        : `Direct Message · ${params.targetName}`.slice(0, 120);
+      const previewText = (
+        params.initialMessage ||
+        (params.listing
+          ? `Hi, I'm interested in "${params.listing.title}"`
+          : params.shopName
+          ? `Hi ${params.shopName}, I have a question about your shop.`
+          : `Hi ${params.targetName}!`)
+      ).slice(0, 500);
+
+      try {
+        await setDoc(doc(db, 'conversations', convId), {
+          id: convId,
+          listingId: cleanListingId,
+          listingTitle: threadTitle,
+          listingPrice: params.listing ? Math.max(0, Number(params.listing.price) || 0) : 0,
+          listingCurrency: params.listing?.currency || currency,
+          buyerId: user.uid,
+          buyerName: senderName,
+          sellerId: params.targetUserId.slice(0, 128),
+          sellerName: (params.shopName || params.targetName).slice(0, 80),
+          lastMessage: previewText,
+          buyerLastReadAt: Date.now(),
+          status: 'active',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+
+        const firstMsgId = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        await setDoc(doc(db, 'conversations', convId, 'messages', firstMsgId), {
+          id: firstMsgId,
+          conversationId: convId,
+          senderId: user.uid,
+          senderName,
+          text: previewText,
+          createdAt: serverTimestamp(),
+        });
+
+        void createNotification({
+          userId: params.targetUserId,
+          type: 'new_message',
+          title: params.shopName ? `New Message for ${params.shopName}` : `New Direct Message`,
+          body: `${senderName}: ${previewText.slice(0, 140)}`,
+          linkTarget: 'messages',
+        });
+
+        return convId;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `conversations/${convId}`);
+        showToast('Could not open direct chat — please retry');
+        return null;
+      }
+    },
+    [
+      user,
+      userPublic,
+      conversations,
+      blockedSellerIds,
+      getPublicProfile,
+      currency,
+      openAuthModal,
+      createNotification,
+      showToast,
+    ]
+  );
+
+  const notifySubscribersOnPublish = useCallback(
+    async (listing: Listing) => {
+      if (!user) return;
+      const subscribers = socialConnections.filter(
+        (c) =>
+          c.subscribed &&
+          c.followerId !== user.uid &&
+          ((listing.shopId && c.targetType === 'shop' && c.targetId === listing.shopId) ||
+            (c.targetType === 'user' && c.targetId === listing.sellerId))
+      );
+      if (subscribers.length === 0) return;
+
+      const uniqueFollowerIds = Array.from(new Set(subscribers.map((s) => s.followerId))).slice(0, 15);
+      const actorLabel =
+        listing.listingMode === 'store_product' && listing.storeName
+          ? `${listing.storeName}${listing.shopUsername ? ` (@${listing.shopUsername})` : ''}`
+          : listing.sellerName;
+      const what =
+        listing.listingMode === 'store_product'
+          ? listing.videoUrl
+            ? 'uploaded a new product + short video'
+            : 'added a new shop product'
+          : 'posted a new classified ad';
+
+      await Promise.allSettled(
+        uniqueFollowerIds.map((followerUid) =>
+          createNotification({
+            userId: followerUid,
+            type: 'social_update',
+            title: `${actorLabel} · New Update`,
+            body: `${actorLabel} ${what}: "${listing.title.slice(0, 80)}"`,
+            linkTarget: listing.listingMode === 'store_product' ? 'shops' : 'explore',
+          })
+        )
+      );
+    },
+    [user, socialConnections, createNotification]
+  );
+
+  const boostListingWithPackage = useCallback(
+    async (params: {
+      listing: Listing;
+      tier: Exclude<BoostTier, 'none'> | 'free_48h';
+      amountUsd: number;
+      days: number;
+      payWithWallet?: boolean;
+      pin?: string;
+    }): Promise<boolean> => {
+      if (!user || !user.emailVerified) {
+        openAuthModal('login');
+        showToast('Sign in with a verified account to boost listings');
+        return false;
+      }
+      if (!isAdmin && params.listing.sellerId !== user.uid) {
+        showToast('You can only boost your own active listings');
+        return false;
+      }
+      if (params.listing.status !== 'active' && !isAdmin) {
+        showToast('Listing must be active before activating a Boost package');
+        return false;
+      }
+
+      if (params.tier === 'free_48h') {
+        if (userPublic?.freeFirstBoostUsed) {
+          showToast('Your free 48h first boost has already been used');
+          return false;
+        }
+        try {
+          const expiresAt = Date.now() + 48 * 60 * 60 * 1000;
+          await updateDoc(doc(db, 'listings', params.listing.id), {
+            boostTier: 'urgent',
+            boostExpiresAt: expiresAt,
+            updatedAt: serverTimestamp(),
+          });
+          await updateDoc(doc(db, 'usersPublic', user.uid), {
+            freeFirstBoostUsed: true,
+            updatedAt: serverTimestamp(),
+          });
+          showToast('Free 48h Urgent Boost activated!');
+          return true;
+        } catch (err) {
+          handleFirestoreError(err, OperationType.UPDATE, `listings/${params.listing.id}`);
+          return false;
+        }
+      }
+
+      const resolvedTier: Exclude<BoostTier, 'none'> = params.tier;
+      const baseNow =
+        params.listing.boostExpiresAt &&
+        params.listing.boostExpiresAt > Date.now() &&
+        params.listing.boostTier === resolvedTier
+          ? params.listing.boostExpiresAt
+          : Date.now();
+      const nextExpiresAt = baseNow + Math.max(1, params.days) * 24 * 60 * 60 * 1000;
+
+      if (params.payWithWallet) {
+        if (!isWalletEnabled) {
+          showToast(walletDisabledReason || 'Wallet is currently paused.');
+          return false;
+        }
+        const activeWal = await ensureWalletInitialized();
+        if (!activeWal) return false;
+        if (activeWal.selfLocked) {
+          showToast('Your Wallet is Self-Locked. Unlock it before paying with Wallet.');
+          return false;
+        }
+        if (params.pin && !(await assertWalletPinIfRequired(activeWal, params.pin))) {
+          return false;
+        }
+        const debitAmount =
+          Math.round(convertCurrency(params.amountUsd, 'USD', activeWal.currency) * 100) / 100;
+        if (!Number.isFinite(debitAmount) || debitAmount <= 0) {
+          showToast('Invalid boost amount');
+          return false;
+        }
+        if (activeWal.balance < debitAmount) {
+          showToast(
+            `Wallet balance too low (${formatCurrency(activeWal.balance, activeWal.currency, currency)}). Add funds or use instant checkout.`
+          );
+          return false;
+        }
+
+        const nextBalance = Math.round((activeWal.balance - debitAmount) * 100) / 100;
+        const nextTotalSpent = Math.round((activeWal.totalSpent + debitAmount) * 100) / 100;
+        const txId = `wtx_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+        try {
+          const batch = writeBatch(db);
+          batch.update(doc(db, 'wallets', user.uid), {
+            balance: nextBalance,
+            currency: activeWal.currency,
+            totalTopUp: activeWal.totalTopUp,
+            totalSpent: nextTotalSpent,
+            updatedAt: serverTimestamp(),
+          });
+          batch.set(doc(db, 'walletTransactions', txId), {
+            id: txId,
+            userId: user.uid,
+            type: 'purchase',
+            amount: debitAmount,
+            currency: activeWal.currency,
+            balanceAfter: nextBalance,
+            status: 'completed',
+            method: 'wallet_boost',
+            referenceId: params.listing.id.slice(0, 128),
+            note: `Boost (${resolvedTier.replace(/_/g, ' ')}) for "${params.listing.title.slice(0, 80)}"`.slice(0, 240),
+            actorId: user.uid,
+            createdAt: serverTimestamp(),
+          });
+          batch.update(doc(db, 'listings', params.listing.id), {
+            boostTier: resolvedTier,
+            boostExpiresAt: nextExpiresAt,
+            updatedAt: serverTimestamp(),
+          });
+          await batch.commit();
+          showToast(
+            `Boost activated via Wallet (${resolvedTier.replace(/_/g, ' ')}) for ${params.days}d!`
+          );
+          return true;
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, `listings/${params.listing.id}`);
+          return false;
+        }
+      }
+
+      try {
+        const intentRes = await apiFetch('/api/payments/create-checkout-intent', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            itemType: 'boost',
+            itemId: resolvedTier,
+            amountUsd: params.amountUsd,
+          }),
+        });
+        let refCode = '';
+        if (intentRes.ok) {
+          const data = (await intentRes.json()) as { reference?: string };
+          refCode = data.reference || '';
+        }
+        await updateDoc(doc(db, 'listings', params.listing.id), {
+          boostTier: resolvedTier,
+          boostExpiresAt: nextExpiresAt,
+          updatedAt: serverTimestamp(),
+        });
+        showToast(
+          refCode
+            ? `Boost activated (${resolvedTier.replace(/_/g, ' ')}) · Ref ${refCode}`
+            : `Boost activated for ${params.days} days!`
+        );
+        return true;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `listings/${params.listing.id}`);
+        return false;
+      }
+    },
+    [
+      user,
+      isAdmin,
+      userPublic?.freeFirstBoostUsed,
+      isWalletEnabled,
+      walletDisabledReason,
+      currency,
+      openAuthModal,
+      showToast,
+      ensureWalletInitialized,
+      assertWalletPinIfRequired,
+    ]
+  );
+
+  const clearListingBoost = useCallback(
+    async (listingId: string): Promise<boolean> => {
+      if (!user || !user.emailVerified) return false;
+      try {
+        await updateDoc(doc(db, 'listings', listingId), {
+          boostTier: 'none',
+          boostExpiresAt: 0,
+          updatedAt: serverTimestamp(),
+        });
+        showToast('Boost stopped on listing');
+        return true;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `listings/${listingId}`);
+        return false;
+      }
+    },
+    [user, showToast]
+  );
+
+  const extendAdvertisementCampaign = useCallback(
+    async (ad: Advertisement, extraDays: number): Promise<boolean> => {
+      if (!user || !user.emailVerified) {
+        openAuthModal('login');
+        return false;
+      }
+      if (!isAdmin && ad.ownerId !== user.uid) {
+        showToast('You can only extend your own ad campaigns');
+        return false;
+      }
+      const now = Date.now();
+      const base = ad.endsAtMs && ad.endsAtMs > now ? ad.endsAtMs : now;
+      const nextEndsAtMs = base + Math.max(1, extraDays) * 24 * 60 * 60 * 1000;
+      const payload: Record<string, unknown> = {
+        endsAtMs: nextEndsAtMs,
+        updatedAt: serverTimestamp(),
+      };
+      if (isAdmin && ad.status === 'ended') {
+        payload.status = 'active';
+      }
+      try {
+        await updateDoc(doc(db, 'advertisements', ad.id), payload);
+        showToast(
+          `Campaign extended +${extraDays} days (until ${new Date(nextEndsAtMs).toLocaleDateString()})`
+        );
+        return true;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `advertisements/${ad.id}`);
+        return false;
+      }
+    },
+    [user, isAdmin, openAuthModal, showToast]
+  );
+
   const value: BikayContextValue = {
     authReady,
     user,
@@ -6908,6 +8345,9 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     browseCountryCode,
     browseCountry,
     setBrowseCountryCode,
+    resetToHomeCountry,
+    showLocationPicker,
+    setShowLocationPicker,
     darkMode,
     toggleDarkMode,
     language,
@@ -6990,6 +8430,7 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     clearRecentSearches,
     recentlyViewedIds,
     recordListingView,
+    clearBrowsingHistory,
     followedSellerIds,
     toggleFollowSeller,
     reportedListingIds,
@@ -7025,6 +8466,9 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     adMetrics,
     refreshAdMetrics,
     trackAdEvent,
+    boostListingWithPackage,
+    clearListingBoost,
+    extendAdvertisementCampaign,
     seedSampleAdsToFirestore,
     seedDefaultAdSpacesToFirestore,
     tickDefinitions,
@@ -7091,6 +8535,19 @@ export const BikayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     importFeedItemsToListings,
     submitProfileClaim,
     resolveProfileClaim,
+    shops,
+    myShops,
+    createOrUpdateShop,
+    deleteShop,
+    socialConnections,
+    getTargetSocialStats,
+    toggleFollowTarget,
+    toggleSubscribeTarget,
+    listingEngagements,
+    getListingEngagementSummary,
+    toggleListingEngagement,
+    startDirectMessage,
+    notifySubscribersOnPublish,
     toastMessage,
     showToast,
   };

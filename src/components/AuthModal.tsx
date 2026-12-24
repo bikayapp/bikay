@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { LANGUAGES } from '../data/localization';
+import { evaluatePasswordStrength } from '../lib/privacySafety';
 import { useBikay } from '../context/BikayContext';
 import type { LanguageCode } from '../types/marketplace';
 
@@ -413,6 +414,13 @@ export const AuthModal: React.FC = () => {
                 </div>
               )}
 
+              {!showResetForm && (
+                <div className="flex items-center justify-center gap-1.5 rounded-xl border border-emerald-200/80 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/25 px-3 py-2 text-[11px] font-medium text-emerald-900 dark:text-emerald-200 text-center">
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  <span>Your phone &amp; exact area stay private · Free account · Zero spam</span>
+                </div>
+              )}
+
               {errorMsg && (
                 <div
                   role="alert"
@@ -509,6 +517,38 @@ export const AuthModal: React.FC = () => {
                         {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                       </button>
                     </div>
+                    {mode === 'register' && password.length > 0 && (() => {
+                      const strength = evaluatePasswordStrength(password);
+                      const barColors = [
+                        'bg-rose-500',
+                        'bg-amber-500',
+                        'bg-sky-500',
+                        'bg-emerald-500',
+                      ];
+                      const activeColor = barColors[strength.score];
+                      return (
+                        <div className="mt-2 space-y-1">
+                          <div className="grid grid-cols-3 gap-1">
+                            {[1, 2, 3].map((step) => (
+                              <span
+                                key={step}
+                                className={`h-1.5 rounded-full transition-colors ${
+                                  strength.score >= step
+                                    ? activeColor
+                                    : 'bg-slate-200 dark:bg-slate-800'
+                                }`}
+                              />
+                            ))}
+                          </div>
+                          <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                            <span className="font-semibold text-slate-800 dark:text-slate-200">
+                              {strength.label}
+                            </span>{' '}
+                            · {strength.hint}
+                          </p>
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
 

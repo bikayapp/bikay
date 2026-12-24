@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
   CheckCircle2,
+  Copy,
   LifeBuoy,
   Loader2,
   MapPin,
@@ -17,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { apiFetch } from '../lib/apiClient';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { formatCurrency } from '../data/localization';
 import { recordSupportBreadcrumb } from '../lib/supportDiagnostics';
@@ -111,17 +113,40 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     }
   }, [codEnabled, paymentMethod]);
 
+  const hasAutofilledRef = useRef(false);
+
   useEffect(() => {
-    if (!receiverName && (userPublic?.displayName || user?.displayName)) {
-      setReceiverName(userPublic?.displayName || user?.displayName || '');
+    if (hasAutofilledRef.current) return;
+    const nextName = userPublic?.displayName || user?.displayName || '';
+    const nextAddress =
+      userPrivate?.address ||
+      `${userPublic?.village ? `${userPublic.village}, ` : ''}${userPublic?.city || ''}, ${userPublic?.state || ''}`
+        .replace(/^,\s*/, '')
+        .trim();
+    const nextPhone = userPrivate?.phone || '';
+    if (nextName || nextAddress || nextPhone) {
+      if (!receiverName && nextName) setReceiverName(nextName);
+      if (!deliveryAddress && nextAddress) setDeliveryAddress(nextAddress);
+      if (!contactPhone && nextPhone) setContactPhone(nextPhone);
+      if (userPrivate?.address || userPrivate?.phone) {
+        hasAutofilledRef.current = true;
+      }
     }
-    if (!deliveryAddress && userPrivate?.address) {
-      setDeliveryAddress(userPrivate.address);
-    }
-    if (!contactPhone && userPrivate?.phone) {
-      setContactPhone(userPrivate.phone);
-    }
-  }, [userPublic?.displayName, user?.displayName, userPrivate?.address, userPrivate?.phone, receiverName, deliveryAddress, contactPhone]);
+  }, [userPublic?.displayName, userPublic?.village, userPublic?.city, userPublic?.state, user?.displayName, userPrivate?.address, userPrivate?.phone, receiverName, deliveryAddress, contactPhone]);
+
+  const handleUseProfileAddress = () => {
+    const nextName = userPublic?.displayName || user?.displayName || '';
+    const nextAddress =
+      userPrivate?.address ||
+      `${userPublic?.village ? `${userPublic.village}, ` : ''}${userPublic?.city || ''}, ${userPublic?.state || ''}`
+        .replace(/^,\s*/, '')
+        .trim();
+    const nextPhone = userPrivate?.phone || '';
+    if (nextName) setReceiverName(nextName);
+    if (nextAddress) setDeliveryAddress(nextAddress);
+    if (nextPhone) setContactPhone(nextPhone);
+    showToast(nextAddress ? 'Filled delivery details from your profile' : 'Save a delivery address in Profile Settings first');
+  };
 
   const sellerGroups = useMemo<SellerGroup[]>(() => {
     const map = new Map<string, SellerGroup>();
@@ -151,18 +176,22 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     let active = true;
     void Promise.all(
       sellerGroups.map((g) =>
-        getPublicProfile(g.sellerId, { displayName: g.sellerName }).then((prof) => ({
-          id: g.sellerId,
-          prof,
-        }))
+        getPublicProfile(g.sellerId, { displayName: g.sellerName })
+          .then((prof) => ({
+            id: g.sellerId,
+            prof,
+          }))
+          .catch(() => null)
       )
     ).then((entries) => {
       if (!active) return;
       const nextMap: Record<string, UserPublic> = {};
       entries.forEach((e) => {
-        nextMap[e.id] = e.prof;
+        if (e) nextMap[e.id] = e.prof;
       });
-      setSellerProfiles((prev) => ({ ...prev, ...nextMap }));
+      if (Object.keys(nextMap).length > 0) {
+        setSellerProfiles((prev) => ({ ...prev, ...nextMap }));
+      }
     });
     return () => {
       active = false;
@@ -234,7 +263,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         if (!paid) return;
       }
 
-      const intentRes = await fetch('/api/payments/create-intent', {
+      const intentRes = await apiFetch('/api/payments/create-intent', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -427,14 +456,29 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                       {formatCurrency(ord.totalAmount, ord.currency, displayCurrency)}
                     </span>
                   </div>
-                  <p className="text-[11px] text-slate-600 dark:text-slate-300">
-                    Handover PIN:{' '}
-                    <strong className="font-mono-tabular text-slate-900 dark:text-white">
-                      {ord.verificationCode}
-                    </strong>{' '}
-                    ·{' '}
-                    {ord.paymentMethod === 'cod_verified' ? 'Cash on Delivery' : 'Escrow Protected'}
-                  </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300">
+                    <span>
+                      Handover PIN:{' '}
+                      <strong className="font-mono-tabular text-slate-900 dark:text-white">
+                        {ord.verificationCode}
+                      </strong>{' '}
+                      ·{' '}
+                      {ord.paymentMethod === 'cod_verified' ? 'Cash on Delivery' : 'Escrow Protected'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(ord.verificationCode).then(
+                          () => showToast(`Copied handover PIN ${ord.verificationCode}`),
+                          () => showToast(`PIN: ${ord.verificationCode}`)
+                        );
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md border border-emerald-300 dark:border-emerald-700 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 cursor-pointer"
+                    >
+                      <Copy className="h-3 w-3" />
+                      Copy PIN
+                    </button>
+                  </div>
                   <div className="flex items-center gap-3">
                     {onOpenOrders && (
                       <button
@@ -490,10 +534,21 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             <>
               {/* Shared Delivery Destination & Payment Preference */}
               <div className="bk-surface border border-slate-200 dark:border-slate-800 bk-inset p-4 space-y-2.5">
-                <p className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                  <MapPin className="h-3.5 w-3.5 bk-accent-text" />
-                  Delivery Details ({homeCountry.name})
-                </p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                    <MapPin className="h-3.5 w-3.5 bk-accent-text" />
+                    Delivery Details ({homeCountry.name})
+                  </p>
+                  {(userPrivate?.address || userPublic?.city) && (
+                    <button
+                      type="button"
+                      onClick={handleUseProfileAddress}
+                      className="text-[11px] font-semibold bk-primary-text hover:underline cursor-pointer whitespace-nowrap"
+                    >
+                      Use Profile Address
+                    </button>
+                  )}
+                </div>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <input
                     type="text"
@@ -663,10 +718,11 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                             <button
                               type="button"
                               aria-label="Increase quantity"
+                              disabled={item.qty >= (item.maxStock ? Math.min(20, item.maxStock) : 20)}
                               onClick={() =>
                                 updateCartQty(item.listingId, item.variant, item.qty + 1)
                               }
-                              className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                              className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                             >
                               <Plus className="h-3 w-3" />
                             </button>

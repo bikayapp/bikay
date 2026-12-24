@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   Check,
@@ -17,6 +17,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { motion } from 'motion/react';
+import { toSafeExternalUrl } from '../lib/urlSafety';
 import { formatCurrency } from '../data/localization';
 import { useBikay } from '../context/BikayContext';
 import type { Advertisement, Listing, MarketplaceVertical } from '../types/marketplace';
@@ -26,6 +27,7 @@ interface InterstitialAdOverlayProps {
   previewAd?: Advertisement | null;
   onClosePreview?: () => void;
   onSelectListing?: (listing: Listing) => void;
+  onOpenShop?: (target: { shopId?: string; shopUsername?: string; ownerId?: string }) => void;
   onOpenCreateAd?: () => void;
 }
 
@@ -40,6 +42,7 @@ export const InterstitialAdOverlay: React.FC<InterstitialAdOverlayProps> = ({
   previewAd = null,
   onClosePreview,
   onSelectListing,
+  onOpenShop,
   onOpenCreateAd,
 }) => {
   const {
@@ -63,6 +66,7 @@ export const InterstitialAdOverlay: React.FC<InterstitialAdOverlayProps> = ({
   const [imgFailed, setImgFailed] = useState(false);
   const [videoMuted, setVideoMuted] = useState(true);
   const [copiedPromo, setCopiedPromo] = useState(false);
+  const lastTrackedOverlayIdRef = useRef<string | null>(null);
 
   const activeTakeoverAd = previewAd || autoAd;
 
@@ -135,13 +139,19 @@ export const InterstitialAdOverlay: React.FC<InterstitialAdOverlayProps> = ({
     return () => window.clearTimeout(timer);
   }, [previewAd, autoCandidate, hasBrowsingIntent]);
 
-  // Initialize skip countdown whenever an overlay ad opens
+  // Initialize skip countdown once per shown overlay ad
+  const activeTakeoverAdId = activeTakeoverAd?.id ?? null;
   useEffect(() => {
+    if (!activeTakeoverAdId || !activeTakeoverAd) {
+      lastTrackedOverlayIdRef.current = null;
+      return;
+    }
+    if (lastTrackedOverlayIdRef.current === activeTakeoverAdId) return;
+    lastTrackedOverlayIdRef.current = activeTakeoverAdId;
+
     setImgFailed(false);
     setCopiedPromo(false);
-    if (!activeTakeoverAd) return;
-
-    void trackAdEvent(activeTakeoverAd.id, 'impression');
+    void trackAdEvent(activeTakeoverAdId, 'impression');
 
     const matchingSpace = activeTakeoverAd.spaceId
       ? adSpaces.find((s) => s.id === activeTakeoverAd.spaceId)
@@ -159,7 +169,7 @@ export const InterstitialAdOverlay: React.FC<InterstitialAdOverlayProps> = ({
           (activeTakeoverAd.placement === 'full_page_interstitial' ? 5 : 3);
 
     setCountdown(Math.max(0, Math.min(30, previewAd ? Math.min(2, initialSec) : initialSec)));
-  }, [activeTakeoverAd, previewAd, adSpaces, trackAdEvent]);
+  }, [activeTakeoverAdId, activeTakeoverAd, previewAd, adSpaces, trackAdEvent]);
 
   useEffect(() => {
     if (!activeTakeoverAd || countdown <= 0) return;
@@ -194,10 +204,26 @@ export const InterstitialAdOverlay: React.FC<InterstitialAdOverlayProps> = ({
     dismissTakeover();
   };
 
+  const shopMatch = activeTakeoverAd.targetUrl?.trim().match(/(?:^|\/|\?|&)shop=([^&#]+)/i);
+  const resolvedShopTarget = shopMatch?.[1]
+    ? (() => {
+        const clean = decodeURIComponent(shopMatch[1]).trim().replace(/^@+/, '').toLowerCase();
+        return clean.startsWith('shop_') ? { shopId: clean } : { shopUsername: clean };
+      })()
+    : null;
+  const listingMatch = activeTakeoverAd.targetUrl?.trim().match(/(?:^|\/|\?|&)listing=([^&#]+)/i);
+  const effectiveLinkedListing =
+    linkedListing ||
+    (listingMatch?.[1]
+      ? listings.find((l) => l.id === decodeURIComponent(listingMatch[1]).trim()) || null
+      : null);
+
+  const safeExternalCtaUrl = toSafeExternalUrl(activeTakeoverAd.targetUrl);
   const isExternalCta =
-    !linkedListing &&
+    !effectiveLinkedListing &&
+    !resolvedShopTarget &&
     activeTakeoverAd.targetUrl !== '#promote' &&
-    Boolean(activeTakeoverAd.targetUrl && /^https?:\/\//i.test(activeTakeoverAd.targetUrl));
+    Boolean(safeExternalCtaUrl);
 
   const handleCta = () => {
     void trackAdEvent(activeTakeoverAd.id, 'click');
@@ -207,8 +233,12 @@ export const InterstitialAdOverlay: React.FC<InterstitialAdOverlayProps> = ({
       onOpenCreateAd();
       return;
     }
-    if (linkedListing && onSelectListing) {
-      onSelectListing(linkedListing);
+    if (effectiveLinkedListing && onSelectListing) {
+      onSelectListing(effectiveLinkedListing);
+      return;
+    }
+    if (resolvedShopTarget && onOpenShop) {
+      onOpenShop(resolvedShopTarget);
       return;
     }
     if (onOpenCreateAd) {
@@ -464,9 +494,9 @@ export const InterstitialAdOverlay: React.FC<InterstitialAdOverlayProps> = ({
                 Continue to Bikay
               </button>
             )}
-            {isExternalCta ? (
+            {isExternalCta && safeExternalCtaUrl ? (
               <a
-                href={activeTakeoverAd.targetUrl}
+                href={safeExternalCtaUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={() => {

@@ -358,6 +358,8 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             villages: [
               { name: 'Hafizabad City', lat: 32.071, lng: 73.6885 },
               { name: 'Pindi Bhattian', lat: 31.8975, lng: 73.2731 },
+              { name: 'Jalalpur Bhattian', lat: 32.0339, lng: 73.3728 },
+              { name: 'Sukhike Mandi', lat: 31.8658, lng: 73.5042 },
             ],
           },
           {
@@ -387,6 +389,8 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             villages: [
               { name: 'Pakpattan City', lat: 30.3435, lng: 73.3892 },
               { name: 'Arifwala', lat: 30.2906, lng: 73.0656 },
+              { name: 'Qaboola', lat: 30.1567, lng: 73.0017 },
+              { name: 'Malka Hans', lat: 30.4222, lng: 73.2856 },
             ],
           },
           {
@@ -426,6 +430,8 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             villages: [
               { name: 'Jauharabad', lat: 32.2906, lng: 72.2817 },
               { name: 'Noorpur Thal', lat: 31.9761, lng: 71.9089 },
+              { name: 'Khushab City', lat: 32.2967, lng: 72.3525 },
+              { name: 'Quaidabad', lat: 32.3017, lng: 71.8839 },
             ],
           },
           {
@@ -654,6 +660,8 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             villages: [
               { name: 'Kotri', lat: 25.3658, lng: 68.3083 },
               { name: 'Nooriabad', lat: 25.1342, lng: 67.8569 },
+              { name: 'Jamshoro Colony', lat: 25.4306, lng: 68.2689 },
+              { name: 'Sehwan Sharif', lat: 26.4258, lng: 67.8619 },
             ],
           },
         ],
@@ -786,6 +794,8 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             villages: [
               { name: 'Bannu Township', lat: 32.9861, lng: 70.625 },
               { name: 'Domel', lat: 32.95, lng: 70.5167 },
+              { name: 'Bannu City Bazaar', lat: 32.9889, lng: 70.6056 },
+              { name: 'Mandan', lat: 33.0156, lng: 70.5944 },
             ],
           },
           {
@@ -875,6 +885,8 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             villages: [
               { name: 'Civil Lines Khuzdar', lat: 27.8012, lng: 66.6144 },
               { name: 'Wadh', lat: 27.3456, lng: 66.3711 },
+              { name: 'Khuzdar Bazaar', lat: 27.8165, lng: 66.6177 },
+              { name: 'Zehri', lat: 28.0278, lng: 66.8542 },
             ],
           },
           {
@@ -894,6 +906,8 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             villages: [
               { name: 'Chaman City', lat: 30.921, lng: 66.459 },
               { name: 'Qila Abdullah', lat: 30.7281, lng: 66.6611 },
+              { name: 'Gulistan', lat: 30.6058, lng: 66.5881 },
+              { name: 'Boghra Road', lat: 30.928, lng: 66.447 },
             ],
           },
           {
@@ -903,6 +917,8 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             villages: [
               { name: 'Sibi Town', lat: 29.543, lng: 67.877 },
               { name: 'Dhadar', lat: 29.4747, lng: 67.6514 },
+              { name: 'Harnai', lat: 30.1008, lng: 67.9378 },
+              { name: 'Bhag', lat: 29.0419, lng: 67.8239 },
             ],
           },
           {
@@ -912,6 +928,8 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             villages: [
               { name: 'Zhob Cantt', lat: 31.341, lng: 69.449 },
               { name: 'Loralai City', lat: 30.3705, lng: 68.5979 },
+              { name: 'Qila Saifullah', lat: 30.7008, lng: 68.3597 },
+              { name: 'Duki', lat: 30.1539, lng: 68.5736 },
             ],
           },
           {
@@ -921,6 +939,8 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             villages: [
               { name: 'D.M. Jamali Town', lat: 28.546, lng: 68.223 },
               { name: 'Usta Muhammad', lat: 28.1794, lng: 68.0444 },
+              { name: 'Jhatpat', lat: 28.4317, lng: 68.3611 },
+              { name: 'Sohbatpur', lat: 28.52, lng: 68.54 },
             ],
           },
           {
@@ -930,6 +950,8 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             villages: [
               { name: 'Pishin Town', lat: 30.583, lng: 67.0 },
               { name: 'Ziarat Valley', lat: 30.3822, lng: 67.7256 },
+              { name: 'Saranan', lat: 30.5586, lng: 66.9122 },
+              { name: 'Yaru', lat: 30.4539, lng: 66.9686 },
             ],
           },
           {
@@ -939,6 +961,8 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             villages: [
               { name: 'Kalat Town', lat: 29.026, lng: 66.593 },
               { name: 'Mastung', lat: 29.7997, lng: 66.8453 },
+              { name: 'Surab', lat: 28.4914, lng: 66.2583 },
+              { name: 'Dasht', lat: 29.9394, lng: 66.9061 },
             ],
           },
           {
@@ -948,6 +972,8 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             villages: [
               { name: 'Chitkan Bazaar', lat: 26.971, lng: 64.095 },
               { name: 'Paroom', lat: 26.5, lng: 63.9 },
+              { name: 'Tasp', lat: 26.9889, lng: 64.1119 },
+              { name: 'Gichk', lat: 26.7833, lng: 64.2833 },
             ],
           },
         ],
@@ -1023,6 +1049,8 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             villages: [
               { name: 'Chilas Bazaar', lat: 35.42, lng: 74.097 },
               { name: 'Fairy Meadows / Raikot', lat: 35.3886, lng: 74.5789 },
+              { name: 'Babusar Top Road', lat: 35.1469, lng: 74.0472 },
+              { name: 'Darel Valley', lat: 35.6167, lng: 73.7167 },
             ],
           },
           {
@@ -1032,6 +1060,8 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             villages: [
               { name: 'Gahkuch (Ghizer)', lat: 36.1764, lng: 73.7658 },
               { name: 'Astore Valley', lat: 35.3667, lng: 74.85 },
+              { name: 'Phander Valley', lat: 36.1753, lng: 72.9422 },
+              { name: 'Rama Meadows', lat: 35.3522, lng: 74.8125 },
             ],
           },
         ],
@@ -1505,8 +1535,13 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             lng: 90.4125,
             villages: [
               { name: 'Gulshan', lat: 23.7925, lng: 90.4078 },
+              { name: 'Banani', lat: 23.7937, lng: 90.4066 },
+              { name: 'Bashundhara R/A', lat: 23.8191, lng: 90.4526 },
               { name: 'Dhanmondi', lat: 23.7461, lng: 90.3742 },
+              { name: 'Mirpur', lat: 23.8223, lng: 90.3654 },
+              { name: 'Mohammadpur', lat: 23.7658, lng: 90.3584 },
               { name: 'Uttara', lat: 23.8759, lng: 90.3795 },
+              { name: 'Motijheel', lat: 23.733, lng: 90.4172 },
               { name: 'Savar', lat: 23.8583, lng: 90.2667 },
             ],
           },
@@ -1516,7 +1551,19 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             lng: 90.4203,
             villages: [
               { name: 'Tongi', lat: 23.8915, lng: 90.4023 },
+              { name: 'Joydebpur', lat: 23.9999, lng: 90.4203 },
               { name: 'Sreepur', lat: 24.2028, lng: 90.4836 },
+            ],
+          },
+          {
+            name: 'Narayanganj',
+            lat: 23.6238,
+            lng: 90.5,
+            villages: [
+              { name: 'Chashara', lat: 23.6226, lng: 90.4998 },
+              { name: 'Fatullah', lat: 23.6353, lng: 90.4718 },
+              { name: 'Siddhirganj', lat: 23.6797, lng: 90.5117 },
+              { name: 'Sonargaon', lat: 23.65, lng: 90.6 },
             ],
           },
         ],
@@ -1529,8 +1576,12 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             lat: 22.3569,
             lng: 91.7832,
             villages: [
+              { name: 'GEC Circle', lat: 22.3591, lng: 91.8215 },
+              { name: 'Khulshi', lat: 22.362, lng: 91.8048 },
               { name: 'Nasirabad', lat: 22.3646, lng: 91.8199 },
               { name: 'Agrabad', lat: 22.3247, lng: 91.8136 },
+              { name: 'Halishahar', lat: 22.3338, lng: 91.7732 },
+              { name: 'Pahartali', lat: 22.3694, lng: 91.7747 },
               { name: 'Sitakunda', lat: 22.62, lng: 91.6594 },
             ],
           },
@@ -1540,9 +1591,20 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             lng: 92.0058,
             villages: [
               { name: 'Kolatoli', lat: 21.4158, lng: 91.9841 },
+              { name: 'Laboni Beach Point', lat: 21.4274, lng: 91.9708 },
               { name: 'Ramu Village', lat: 21.4306, lng: 92.1044 },
               { name: 'Saint Martin’s Island', lat: 20.6272, lng: 92.3231, isIsland: true },
               { name: 'Maheshkhali Island', lat: 21.55, lng: 91.95, isIsland: true },
+            ],
+          },
+          {
+            name: 'Cumilla (Comilla)',
+            lat: 23.4607,
+            lng: 91.1809,
+            villages: [
+              { name: 'Kandirpar', lat: 23.4619, lng: 91.1809 },
+              { name: 'Jhawtola', lat: 23.4578, lng: 91.1844 },
+              { name: 'Kotbari', lat: 23.4317, lng: 91.1328 },
             ],
           },
         ],
@@ -1556,7 +1618,96 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             lng: 91.8687,
             villages: [
               { name: 'Zindabazar', lat: 24.8958, lng: 91.8699 },
+              { name: 'Amberkhana', lat: 24.9048, lng: 91.8705 },
+              { name: 'Shahjalal Uposhohor', lat: 24.8825, lng: 91.8834 },
               { name: 'Beanibazar', lat: 24.8256, lng: 92.1647 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Rajshahi Division',
+        cities: [
+          {
+            name: 'Rajshahi',
+            lat: 24.3745,
+            lng: 88.6042,
+            villages: [
+              { name: 'Shaheb Bazar', lat: 24.3679, lng: 88.5999 },
+              { name: 'Uposhohor', lat: 24.3765, lng: 88.5877 },
+              { name: 'Padma Residential', lat: 24.3822, lng: 88.6225 },
+              { name: 'Motihar', lat: 24.3694, lng: 88.6368 },
+            ],
+          },
+          {
+            name: 'Bogura',
+            lat: 24.8465,
+            lng: 89.3773,
+            villages: [
+              { name: 'Satmatha', lat: 24.8482, lng: 89.3711 },
+              { name: 'Jaleswaritola', lat: 24.8427, lng: 89.3773 },
+              { name: 'Sherpur', lat: 24.6667, lng: 89.4167 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Khulna Division',
+        cities: [
+          {
+            name: 'Khulna',
+            lat: 22.8456,
+            lng: 89.5403,
+            villages: [
+              { name: 'Sonadanga', lat: 22.8153, lng: 89.5416 },
+              { name: 'Khalishpur', lat: 22.851, lng: 89.5387 },
+              { name: 'Shibbari More', lat: 22.8206, lng: 89.5536 },
+              { name: 'Daulatpur', lat: 22.8744, lng: 89.5206 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Rangpur Division',
+        cities: [
+          {
+            name: 'Rangpur',
+            lat: 25.7439,
+            lng: 89.2752,
+            villages: [
+              { name: 'Jahaj Company More', lat: 25.7484, lng: 89.2512 },
+              { name: 'Dhap', lat: 25.7586, lng: 89.2397 },
+              { name: 'Lalbagh', lat: 25.7219, lng: 89.2564 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Mymensingh Division',
+        cities: [
+          {
+            name: 'Mymensingh',
+            lat: 24.7471,
+            lng: 90.4203,
+            villages: [
+              { name: 'Ganginarpar', lat: 24.7564, lng: 90.4064 },
+              { name: 'Charpara', lat: 24.7433, lng: 90.4106 },
+              { name: 'Kewatkhali', lat: 24.7258, lng: 90.4267 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Barishal Division',
+        cities: [
+          {
+            name: 'Barishal',
+            lat: 22.701,
+            lng: 90.3535,
+            villages: [
+              { name: 'Sadar Road', lat: 22.7029, lng: 90.3694 },
+              { name: 'Nathullabad', lat: 22.7164, lng: 90.3556 },
+              { name: 'Rupatoli', lat: 22.6819, lng: 90.3478 },
             ],
           },
         ],
@@ -2118,6 +2269,14 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             villages: [
               { name: 'Kemang', lat: -6.2606, lng: 106.8154 },
               { name: 'Menteng', lat: -6.1947, lng: 106.8357 },
+              { name: 'Sudirman / SCBD', lat: -6.2248, lng: 106.8094 },
+              { name: 'Senayan', lat: -6.2275, lng: 106.7985 },
+              { name: 'Kelapa Gading', lat: -6.1586, lng: 106.9062 },
+              { name: 'Pondok Indah', lat: -6.2655, lng: 106.7834 },
+              { name: 'PIK (Pantai Indah Kapuk)', lat: -6.1088, lng: 106.7405 },
+              { name: 'Central Jakarta', lat: -6.1805, lng: 106.8284 },
+              { name: 'West Jakarta', lat: -6.1674, lng: 106.7637 },
+              { name: 'East Jakarta', lat: -6.225, lng: 106.9004 },
             ],
           },
         ],
@@ -2131,7 +2290,145 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             lng: 107.6191,
             villages: [
               { name: 'Dago', lat: -6.8794, lng: 107.6161 },
+              { name: 'Cihampelas', lat: -6.8936, lng: 107.6038 },
+              { name: 'Setiabudi', lat: -6.8634, lng: 107.594 },
+              { name: 'Buah Batu', lat: -6.9478, lng: 107.6383 },
+              { name: 'Pasteur', lat: -6.8947, lng: 107.5861 },
               { name: 'Lembang Village', lat: -6.8117, lng: 107.6175 },
+            ],
+          },
+          {
+            name: 'Bekasi',
+            lat: -6.2383,
+            lng: 106.9756,
+            villages: [
+              { name: 'Summarecon Bekasi', lat: -6.2255, lng: 107.0011 },
+              { name: 'Grand Galaxy', lat: -6.2683, lng: 106.9722 },
+              { name: 'Harapan Indah', lat: -6.1856, lng: 106.9754 },
+            ],
+          },
+          {
+            name: 'Depok',
+            lat: -6.4025,
+            lng: 106.7942,
+            villages: [
+              { name: 'Margonda', lat: -6.3728, lng: 106.8323 },
+              { name: 'Cinere', lat: -6.3378, lng: 106.7844 },
+              { name: 'Cibubur', lat: -6.3694, lng: 106.8961 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Banten',
+        cities: [
+          {
+            name: 'Tangerang',
+            lat: -6.1783,
+            lng: 106.6319,
+            villages: [
+              { name: 'BSD City', lat: -6.3016, lng: 106.652 },
+              { name: 'Gading Serpong', lat: -6.2442, lng: 106.6253 },
+              { name: 'Alam Sutera', lat: -6.2229, lng: 106.6566 },
+              { name: 'Bintaro', lat: -6.2775, lng: 106.7261 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'East Java',
+        cities: [
+          {
+            name: 'Surabaya',
+            lat: -7.2575,
+            lng: 112.7521,
+            villages: [
+              { name: 'Gubeng', lat: -7.2654, lng: 112.7522 },
+              { name: 'Tegalsari', lat: -7.2747, lng: 112.7375 },
+              { name: 'Pakuwon / West Surabaya', lat: -7.2896, lng: 112.6752 },
+              { name: 'Rungkut', lat: -7.3216, lng: 112.7689 },
+            ],
+          },
+          {
+            name: 'Malang',
+            lat: -7.9666,
+            lng: 112.6326,
+            villages: [
+              { name: 'Lowokwaru', lat: -7.9436, lng: 112.6156 },
+              { name: 'Ijen Boulevard', lat: -7.9718, lng: 112.6231 },
+              { name: 'Batu', lat: -7.8671, lng: 112.5239 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Central Java & Yogyakarta',
+        cities: [
+          {
+            name: 'Semarang',
+            lat: -6.9667,
+            lng: 110.4167,
+            villages: [
+              { name: 'Simpang Lima', lat: -6.9904, lng: 110.4229 },
+              { name: 'Banyumanik', lat: -7.0672, lng: 110.4264 },
+              { name: 'Tembalang', lat: -7.0539, lng: 110.4408 },
+            ],
+          },
+          {
+            name: 'Yogyakarta',
+            lat: -7.7956,
+            lng: 110.3695,
+            villages: [
+              { name: 'Malioboro', lat: -7.7926, lng: 110.3658 },
+              { name: 'Sleman', lat: -7.716, lng: 110.3556 },
+              { name: 'Bantul', lat: -7.8878, lng: 110.3289 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'North Sumatra',
+        cities: [
+          {
+            name: 'Medan',
+            lat: 3.5952,
+            lng: 98.6722,
+            villages: [
+              { name: 'Medan Petisah', lat: 3.5889, lng: 98.6589 },
+              { name: 'Medan Polonia', lat: 3.5625, lng: 98.6722 },
+              { name: 'Medan Johor', lat: 3.5328, lng: 98.665 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'South Sulawesi',
+        cities: [
+          {
+            name: 'Makassar',
+            lat: -5.1477,
+            lng: 119.4327,
+            villages: [
+              { name: 'Panakkukang', lat: -5.1525, lng: 119.4461 },
+              { name: 'Losari Waterfront', lat: -5.1436, lng: 119.4078 },
+              { name: 'Tamalanrea', lat: -5.1342, lng: 119.4936 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Riau Islands',
+        isIsland: true,
+        cities: [
+          {
+            name: 'Batam',
+            lat: 1.0456,
+            lng: 104.0305,
+            isIsland: true,
+            villages: [
+              { name: 'Nagoya', lat: 1.1478, lng: 104.0119, isIsland: true },
+              { name: 'Batam Center', lat: 1.1301, lng: 104.0529, isIsland: true },
+              { name: 'Bintan Island', lat: 1.0919, lng: 104.4822, isIsland: true },
             ],
           },
         ],
@@ -2148,6 +2445,9 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             villages: [
               { name: 'Ubud Village', lat: -8.5069, lng: 115.2625, isIsland: true },
               { name: 'Canggu', lat: -8.6478, lng: 115.1385, isIsland: true },
+              { name: 'Seminyak', lat: -8.6913, lng: 115.1682, isIsland: true },
+              { name: 'Kuta', lat: -8.7185, lng: 115.1686, isIsland: true },
+              { name: 'Sanur', lat: -8.6783, lng: 115.2639, isIsland: true },
               { name: 'Nusa Penida Island', lat: -8.7278, lng: 115.5444, isIsland: true },
               { name: 'Gili Trawangan Island', lat: -8.3483, lng: 116.0384, isIsland: true },
             ],
@@ -2172,8 +2472,28 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             lat: 3.139,
             lng: 101.6869,
             villages: [
+              { name: 'KLCC', lat: 3.1579, lng: 101.7116 },
+              { name: 'Bukit Bintang', lat: 3.1466, lng: 101.7113 },
               { name: 'Bangsar', lat: 3.1292, lng: 101.6713 },
+              { name: 'Mont Kiara', lat: 3.1714, lng: 101.6528 },
+              { name: 'Cheras', lat: 3.1068, lng: 101.7259 },
+              { name: 'Setapak', lat: 3.2044, lng: 101.7153 },
               { name: 'Kampung Baru', lat: 3.1642, lng: 101.7034 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Putrajaya',
+        cities: [
+          {
+            name: 'Putrajaya',
+            lat: 2.9264,
+            lng: 101.6964,
+            villages: [
+              { name: 'Precinct 1', lat: 2.9369, lng: 101.6928 },
+              { name: 'Precinct 8', lat: 2.9292, lng: 101.6797 },
+              { name: 'Precinct 15', lat: 2.9425, lng: 101.7222 },
             ],
           },
         ],
@@ -2188,6 +2508,84 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             villages: [
               { name: 'Damansara Utama', lat: 3.1384, lng: 101.6227 },
               { name: 'Subang Jaya', lat: 3.0567, lng: 101.5851 },
+              { name: 'Sunway', lat: 3.0731, lng: 101.6067 },
+              { name: 'Puchong', lat: 3.0327, lng: 101.6188 },
+            ],
+          },
+          {
+            name: 'Shah Alam',
+            lat: 3.0733,
+            lng: 101.5185,
+            villages: [
+              { name: 'Section 7', lat: 3.0706, lng: 101.4912 },
+              { name: 'Setia Alam', lat: 3.1003, lng: 101.4549 },
+              { name: 'Kota Kemuning', lat: 3.0056, lng: 101.5353 },
+            ],
+          },
+          {
+            name: 'Klang',
+            lat: 3.0449,
+            lng: 101.4456,
+            villages: [
+              { name: 'Bandar Bukit Tinggi', lat: 3.0072, lng: 101.4383 },
+              { name: 'Port Klang', lat: 3.0, lng: 101.3917 },
+              { name: 'Klang Town', lat: 3.0449, lng: 101.4456 },
+            ],
+          },
+          {
+            name: 'Kajang & Cyberjaya',
+            lat: 2.9935,
+            lng: 101.7874,
+            villages: [
+              { name: 'Cyberjaya', lat: 2.9213, lng: 101.6559 },
+              { name: 'Bangi', lat: 2.9522, lng: 101.7586 },
+              { name: 'Kajang Town', lat: 2.9935, lng: 101.7874 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Johor',
+        cities: [
+          {
+            name: 'Johor Bahru',
+            lat: 1.4927,
+            lng: 103.7414,
+            villages: [
+              { name: 'JB City Center', lat: 1.4626, lng: 103.7631 },
+              { name: 'Iskandar Puteri', lat: 1.4239, lng: 103.6358 },
+              { name: 'Skudai', lat: 1.5389, lng: 103.6578 },
+              { name: 'Mount Austin', lat: 1.5642, lng: 103.7764 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Perak',
+        cities: [
+          {
+            name: 'Ipoh',
+            lat: 4.5975,
+            lng: 101.0901,
+            villages: [
+              { name: 'Ipoh Old Town', lat: 4.5974, lng: 101.0764 },
+              { name: 'Greentown', lat: 4.5994, lng: 101.0958 },
+              { name: 'Station 18', lat: 4.5453, lng: 101.0706 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Melaka',
+        cities: [
+          {
+            name: 'Melaka City',
+            lat: 2.1896,
+            lng: 102.2501,
+            villages: [
+              { name: 'Jonker Street', lat: 2.1952, lng: 102.2481 },
+              { name: 'Ayer Keroh', lat: 2.2734, lng: 102.2889 },
+              { name: 'Bandar Hilir', lat: 2.1896, lng: 102.2501 },
             ],
           },
         ],
@@ -2202,9 +2600,41 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             lng: 100.3288,
             isIsland: true,
             villages: [
+              { name: 'Gurney Drive', lat: 5.4375, lng: 100.3099, isIsland: true },
+              { name: 'Bayan Lepas', lat: 5.2946, lng: 100.2654, isIsland: true },
               { name: 'Batu Ferringhi', lat: 5.4737, lng: 100.2454, isIsland: true },
               { name: 'Balik Pulau', lat: 5.3514, lng: 100.2367, isIsland: true },
               { name: 'Langkawi Island', lat: 6.35, lng: 99.8, isIsland: true },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Sabah',
+        cities: [
+          {
+            name: 'Kota Kinabalu',
+            lat: 5.9804,
+            lng: 116.0735,
+            villages: [
+              { name: 'Gaya Street', lat: 5.9844, lng: 116.0772 },
+              { name: 'Luyang', lat: 5.9597, lng: 116.0875 },
+              { name: 'Penampang', lat: 5.9219, lng: 116.1031 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Sarawak',
+        cities: [
+          {
+            name: 'Kuching',
+            lat: 1.5533,
+            lng: 110.3592,
+            villages: [
+              { name: 'Kuching Waterfront', lat: 1.559, lng: 110.3458 },
+              { name: 'Pending', lat: 1.5472, lng: 110.3867 },
+              { name: 'Tabuan Jaya', lat: 1.5194, lng: 110.3811 },
             ],
           },
         ],
@@ -2229,11 +2659,70 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             lng: 103.8198,
             isIsland: true,
             villages: [
+              { name: 'Orchard', lat: 1.3048, lng: 103.8318 },
+              { name: 'Marina Bay', lat: 1.2834, lng: 103.8607 },
+              { name: 'Bugis', lat: 1.3008, lng: 103.856 },
               { name: 'Tiong Bahru', lat: 1.2862, lng: 103.8273 },
               { name: 'Kampong Glam', lat: 1.3022, lng: 103.8596 },
               { name: 'Holland Village', lat: 1.3119, lng: 103.7962 },
+              { name: 'Bishan', lat: 1.3526, lng: 103.8352 },
+              { name: 'Ang Mo Kio', lat: 1.3691, lng: 103.8454 },
+              { name: 'Serangoon', lat: 1.3554, lng: 103.8679 },
               { name: 'Sentosa Island', lat: 1.2494, lng: 103.8303, isIsland: true },
               { name: 'Pulau Ubin Island', lat: 1.4126, lng: 103.9577, isIsland: true },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'East Region',
+        isIsland: true,
+        cities: [
+          {
+            name: 'Tampines & Bedok',
+            lat: 1.3496,
+            lng: 103.9568,
+            isIsland: true,
+            villages: [
+              { name: 'Tampines', lat: 1.3496, lng: 103.9568 },
+              { name: 'Bedok', lat: 1.3236, lng: 103.9273 },
+              { name: 'Pasir Ris', lat: 1.3721, lng: 103.9474 },
+              { name: 'Changi', lat: 1.3644, lng: 103.9915 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'West Region',
+        isIsland: true,
+        cities: [
+          {
+            name: 'Jurong & Clementi',
+            lat: 1.3329,
+            lng: 103.7436,
+            isIsland: true,
+            villages: [
+              { name: 'Jurong East', lat: 1.3329, lng: 103.7436 },
+              { name: 'Clementi', lat: 1.3162, lng: 103.7649 },
+              { name: 'Bukit Batok', lat: 1.359, lng: 103.7637 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'North & North-East Region',
+        isIsland: true,
+        cities: [
+          {
+            name: 'Woodlands & Punggol',
+            lat: 1.4382,
+            lng: 103.789,
+            isIsland: true,
+            villages: [
+              { name: 'Woodlands', lat: 1.4382, lng: 103.789 },
+              { name: 'Yishun', lat: 1.4304, lng: 103.8354 },
+              { name: 'Hougang', lat: 1.3612, lng: 103.8863 },
+              { name: 'Punggol', lat: 1.3984, lng: 103.9072 },
             ],
           },
         ],
@@ -2620,8 +3109,34 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             lng: 85.324,
             villages: [
               { name: 'Thamel', lat: 27.7154, lng: 85.3123 },
-              { name: 'Patan', lat: 27.6766, lng: 85.3247 },
+              { name: 'Baneshwor', lat: 27.6915, lng: 85.342 },
+              { name: 'Maharajgunj', lat: 27.7368, lng: 85.33 },
+              { name: 'Lazimpat', lat: 27.7219, lng: 85.3219 },
+              { name: 'Boudha', lat: 27.7215, lng: 85.362 },
+              { name: 'Koteshwor', lat: 27.6756, lng: 85.3459 },
+              { name: 'Kalanki', lat: 27.6933, lng: 85.2816 },
               { name: 'Bhaktapur', lat: 27.671, lng: 85.4298 },
+            ],
+          },
+          {
+            name: 'Lalitpur',
+            lat: 27.6588,
+            lng: 85.3247,
+            villages: [
+              { name: 'Patan', lat: 27.6766, lng: 85.3247 },
+              { name: 'Jawalakhel', lat: 27.6725, lng: 85.3131 },
+              { name: 'Kupondole', lat: 27.6869, lng: 85.3161 },
+              { name: 'Jhamsikhel', lat: 27.6797, lng: 85.3089 },
+            ],
+          },
+          {
+            name: 'Bharatpur (Chitwan)',
+            lat: 27.6833,
+            lng: 84.4333,
+            villages: [
+              { name: 'Narayangarh', lat: 27.7, lng: 84.4167 },
+              { name: 'Chaubiskothi', lat: 27.6792, lng: 84.4328 },
+              { name: 'Sauraha', lat: 27.575, lng: 84.4944 },
             ],
           },
         ],
@@ -2635,7 +3150,65 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             lng: 83.9856,
             villages: [
               { name: 'Lakeside', lat: 28.209, lng: 83.9595 },
+              { name: 'Mahendrapul', lat: 28.2219, lng: 83.9886 },
+              { name: 'Chipledhunga', lat: 28.2244, lng: 83.9856 },
+              { name: 'Damside', lat: 28.1981, lng: 83.9631 },
               { name: 'Sarangkot Village', lat: 28.2442, lng: 83.9478 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Koshi Province',
+        cities: [
+          {
+            name: 'Biratnagar',
+            lat: 26.4525,
+            lng: 87.2718,
+            villages: [
+              { name: 'Traffic Chowk', lat: 26.4547, lng: 87.2797 },
+              { name: 'Rani', lat: 26.4056, lng: 87.2833 },
+              { name: 'Bargachhi', lat: 26.4733, lng: 87.2775 },
+            ],
+          },
+          {
+            name: 'Dharan',
+            lat: 26.812,
+            lng: 87.2836,
+            villages: [
+              { name: 'Bhanu Chowk', lat: 26.8136, lng: 87.2831 },
+              { name: 'Putali Line', lat: 26.8172, lng: 87.2806 },
+              { name: 'Ghopa', lat: 26.8133, lng: 87.2694 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Madhesh Province',
+        cities: [
+          {
+            name: 'Birgunj',
+            lat: 27.0104,
+            lng: 84.8774,
+            villages: [
+              { name: 'Ghantaghar', lat: 27.0117, lng: 84.8794 },
+              { name: 'Adarshanagar', lat: 27.0072, lng: 84.8831 },
+              { name: 'Raxaul Border', lat: 26.9822, lng: 84.8539 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Lumbini Province',
+        cities: [
+          {
+            name: 'Butwal',
+            lat: 27.7006,
+            lng: 83.4483,
+            villages: [
+              { name: 'Traffic Chowk Butwal', lat: 27.6994, lng: 83.4644 },
+              { name: 'Milanchowk', lat: 27.6828, lng: 83.4658 },
+              { name: 'Golpark', lat: 27.7069, lng: 83.4628 },
             ],
           },
         ],
@@ -2652,14 +3225,33 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
     states: [
       {
         name: 'Western Province',
+        isIsland: true,
         cities: [
           {
             name: 'Colombo',
             lat: 6.9271,
             lng: 79.8612,
+            isIsland: true,
             villages: [
-              { name: 'Cinnamon Gardens', lat: 6.912, lng: 79.8648 },
+              { name: 'Kollupitiya (Colombo 03)', lat: 6.9061, lng: 79.8529 },
+              { name: 'Bambalapitiya (Colombo 04)', lat: 6.8935, lng: 79.8554 },
+              { name: 'Cinnamon Gardens (Colombo 07)', lat: 6.912, lng: 79.8648 },
+              { name: 'Wellawatte', lat: 6.8741, lng: 79.8606 },
               { name: 'Dehiwala', lat: 6.8511, lng: 79.8659 },
+              { name: 'Mount Lavinia', lat: 6.8301, lng: 79.865 },
+              { name: 'Rajagiriya', lat: 6.9094, lng: 79.8958 },
+              { name: 'Maharagama', lat: 6.848, lng: 79.9265 },
+            ],
+          },
+          {
+            name: 'Negombo',
+            lat: 7.2008,
+            lng: 79.8737,
+            isIsland: true,
+            villages: [
+              { name: 'Negombo Town', lat: 7.2083, lng: 79.8358 },
+              { name: 'Lewis Place', lat: 7.2325, lng: 79.8414 },
+              { name: 'Duwa Island', lat: 7.2067, lng: 79.8264, isIsland: true },
             ],
           },
         ],
@@ -2672,8 +3264,42 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             lat: 7.2906,
             lng: 80.6337,
             villages: [
+              { name: 'Kandy City Center', lat: 7.2925, lng: 80.6369 },
               { name: 'Peradeniya', lat: 7.2698, lng: 80.5938 },
               { name: 'Katugastota', lat: 7.3347, lng: 80.6256 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Southern Province',
+        cities: [
+          {
+            name: 'Galle',
+            lat: 6.0535,
+            lng: 80.221,
+            villages: [
+              { name: 'Galle Fort', lat: 6.0267, lng: 80.217 },
+              { name: 'Unawatuna', lat: 6.0174, lng: 80.2489 },
+              { name: 'Karapitiya', lat: 6.0669, lng: 80.2256 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Northern Province',
+        isIsland: true,
+        cities: [
+          {
+            name: 'Jaffna',
+            lat: 9.6615,
+            lng: 80.0255,
+            isIsland: true,
+            villages: [
+              { name: 'Jaffna Town', lat: 9.6615, lng: 80.0255 },
+              { name: 'Nallur', lat: 9.6744, lng: 80.0294 },
+              { name: 'Kayts Island', lat: 9.6992, lng: 79.865, isIsland: true },
+              { name: 'Mannar Island', lat: 8.981, lng: 79.9044, isIsland: true },
             ],
           },
         ],
@@ -2770,6 +3396,12 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             lng: 69.2075,
             villages: [
               { name: 'Shahr-e-Naw', lat: 34.5342, lng: 69.1706 },
+              { name: 'Wazir Akbar Khan', lat: 34.5382, lng: 69.1887 },
+              { name: 'Kart-e-Char', lat: 34.5042, lng: 69.1319 },
+              { name: 'Macroyan', lat: 34.5325, lng: 69.2236 },
+              { name: 'Khair Khana', lat: 34.5764, lng: 69.1372 },
+              { name: 'Dasht-e-Barchi', lat: 34.5008, lng: 69.0928 },
+              { name: 'Taimani', lat: 34.5494, lng: 69.1528 },
               { name: 'Paghman Village', lat: 34.5889, lng: 68.9522 },
             ],
           },
@@ -2784,7 +3416,69 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             lng: 62.204,
             villages: [
               { name: 'Shahr-e-Naw Herat', lat: 34.3497, lng: 62.2108 },
+              { name: 'Darb-e-Malik', lat: 34.3458, lng: 62.1928 },
+              { name: 'District 1 (Old City)', lat: 34.3419, lng: 62.1997 },
               { name: 'Injil', lat: 34.3033, lng: 62.2442 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Balkh Province',
+        cities: [
+          {
+            name: 'Mazar-i-Sharif',
+            lat: 36.709,
+            lng: 67.1109,
+            villages: [
+              { name: 'Blue Mosque District', lat: 36.7081, lng: 67.1108 },
+              { name: 'Kart-e-Sulh', lat: 36.6956, lng: 67.1219 },
+              { name: 'Balkh Town', lat: 36.7564, lng: 66.8975 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Kandahar Province',
+        cities: [
+          {
+            name: 'Kandahar',
+            lat: 31.6289,
+            lng: 65.7372,
+            villages: [
+              { name: 'Shahr-e-Naw Kandahar', lat: 31.6175, lng: 65.7106 },
+              { name: 'Aino Mina', lat: 31.635, lng: 65.7689 },
+              { name: 'Arghandab', lat: 31.6667, lng: 65.65 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Nangarhar Province',
+        cities: [
+          {
+            name: 'Jalalabad',
+            lat: 34.4341,
+            lng: 70.4479,
+            villages: [
+              { name: 'District 1 Bazaar', lat: 34.4281, lng: 70.4519 },
+              { name: 'Behsud', lat: 34.4517, lng: 70.455 },
+              { name: 'Surkh Rod', lat: 34.4256, lng: 70.3519 },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Kunduz Province',
+        cities: [
+          {
+            name: 'Kunduz',
+            lat: 36.7289,
+            lng: 68.857,
+            villages: [
+              { name: 'Kunduz Center', lat: 36.7289, lng: 68.857 },
+              { name: 'Khanabad', lat: 36.6825, lng: 69.1156 },
+              { name: 'Imam Sahib', lat: 37.1889, lng: 68.9364 },
             ],
           },
         ],
@@ -2954,8 +3648,30 @@ export function getCountriesByRegionGroup(regionGroup: WorldRegionGroup | 'ALL')
   return ALL_WORLD_COUNTRIES.filter((c) => getCountryRegionGroup(c.code) === regionGroup);
 }
 
+const LANDLOCKED_COUNTRY_CODES = new Set([
+  'AF','AD','AM','AT','AZ','BY','BT','BO','BW','BF','BI','CF','TD','CZ','ET',
+  'HU','KZ','KG','LA','LS','LI','LU','MW','ML','MD','MN','NP','NE','MK','PY',
+  'RW','SM','RS','SK','SS','CH','TJ','TM','UG','UZ','VA','ZM','ZW',
+]);
+
+export function isLandlockedCountry(countryCode: string): boolean {
+  return LANDLOCKED_COUNTRY_CODES.has((countryCode || '').toUpperCase());
+}
+
 export function isIslandNationCode(countryCode: string): boolean {
   return ISLAND_NATION_CODES.has((countryCode || '').toUpperCase());
+}
+
+/**
+ * Returns true only if the given country is an island nation or has catalogued
+ * sea/coastal islands. Prevents showing irrelevant "Island" fields in countries
+ * like Afghanistan, Nepal, Switzerland, Kazakhstan, etc.
+ */
+export function countryHasIslands(countryCode: string): boolean {
+  const upper = (countryCode || '').toUpperCase();
+  if (!upper || LANDLOCKED_COUNTRY_CODES.has(upper)) return false;
+  if (ISLAND_NATION_CODES.has(upper)) return true;
+  return getCountryIslands(upper).length > 0;
 }
 
 export function getCountryGeoStats(countryCode: string): {
@@ -3014,6 +3730,10 @@ const TIMEZONE_TO_COUNTRY: Record<string, string> = {
   'Asia/Kuwait': 'KW',
   'Asia/Muscat': 'OM',
   'Asia/Bahrain': 'BH',
+  'Asia/Amman': 'JO',
+  'Asia/Beirut': 'LB',
+  'Asia/Baghdad': 'IQ',
+  'Asia/Tehran': 'IR',
   'Asia/Nicosia': 'CY',
   'Asia/Baku': 'AZ',
   'Asia/Almaty': 'KZ',
@@ -3026,12 +3746,26 @@ const TIMEZONE_TO_COUNTRY: Record<string, string> = {
   'Africa/Nairobi': 'KE',
   'Africa/Accra': 'GH',
   'Africa/Casablanca': 'MA',
+  'Africa/Algiers': 'DZ',
+  'Africa/Tunis': 'TN',
+  'Africa/Addis_Ababa': 'ET',
   'Europe/London': 'GB',
   'Europe/Dublin': 'IE',
   'Europe/Berlin': 'DE',
   'Europe/Paris': 'FR',
   'Europe/Madrid': 'ES',
   'Europe/Rome': 'IT',
+  'Europe/Lisbon': 'PT',
+  'Europe/Vienna': 'AT',
+  'Europe/Brussels': 'BE',
+  'Europe/Athens': 'GR',
+  'Europe/Prague': 'CZ',
+  'Europe/Budapest': 'HU',
+  'Europe/Bucharest': 'RO',
+  'Europe/Stockholm': 'SE',
+  'Europe/Oslo': 'NO',
+  'Europe/Copenhagen': 'DK',
+  'Europe/Helsinki': 'FI',
   'Europe/Istanbul': 'TR',
   'Europe/Amsterdam': 'NL',
   'Europe/Zurich': 'CH',
@@ -3123,13 +3857,13 @@ export function autoDetectLocationFromSignals(coords?: {
   lng: number;
 }): AutoDetectedLocation {
   if (coords) {
-    let bestCountry = FEATURED_WORLD_COUNTRIES[0];
+    let bestCountry = ALL_WORLD_COUNTRIES[0];
     let bestState = bestCountry.states[0];
     let bestCity = bestState.cities[0];
     let bestVillage = bestCity.villages[0];
     let minDist = Infinity;
 
-    for (const country of FEATURED_WORLD_COUNTRIES) {
+    for (const country of ALL_WORLD_COUNTRIES) {
       for (const state of country.states) {
         for (const city of state.cities) {
           const cityDist = haversineKm(coords.lat, coords.lng, city.lat, city.lng);

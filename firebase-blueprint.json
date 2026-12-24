@@ -47,6 +47,7 @@
         "phoneVerified": { "type": "boolean" },
         "customMaxAdPosts": { "type": "number" },
         "customMaxStoreProducts": { "type": "number" },
+        "customMaxShops": { "type": "number" },
         "walletEnabled": { "type": "boolean" },
         "isUnclaimedProfile": { "type": "boolean" },
         "claimStatus": { "type": "string", "enum": ["unclaimed", "claim_pending", "claimed"] },
@@ -136,6 +137,10 @@
         "listingMode": { "type": "string", "enum": ["classified_ad", "store_product"] },
         "codAvailable": { "type": "boolean" },
         "storeName": { "type": "string", "maxLength": 80 },
+        "shopId": { "type": "string", "maxLength": 128 },
+        "shopUsername": { "type": "string", "maxLength": 32 },
+        "buyLink": { "type": "string", "maxLength": 500 },
+        "hashtags": { "type": "array" },
         "sellerUsername": { "type": "string", "maxLength": 32 },
         "stockQty": { "type": "number" },
         "variants": { "type": "array" },
@@ -158,6 +163,14 @@
         "lastSyncedAt": { "type": "number" },
         "expiresAt": { "type": "number" },
         "addedByAdminUid": { "type": "string", "maxLength": 128 },
+        "hubId": { "type": "string", "maxLength": 64 },
+        "categoryId": { "type": "string", "maxLength": 80 },
+        "subcategoryId": { "type": "string", "maxLength": 80 },
+        "productTypeId": { "type": "string", "maxLength": 96 },
+        "dynamicAttributes": { "type": "object" },
+        "areaValue": { "type": "number" },
+        "areaUnit": { "type": "string", "maxLength": 24 },
+        "schemaVersion": { "type": "string", "maxLength": 32 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -266,7 +279,7 @@
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "type": { "type": "string", "enum": ["listing_approved", "listing_rejected", "new_message", "order_update", "verification_update", "new_review", "price_drop", "dispute_update", "support_reply", "report_update"] },
+        "type": { "type": "string", "enum": ["listing_approved", "listing_rejected", "new_message", "order_update", "verification_update", "new_review", "price_drop", "dispute_update", "support_reply", "report_update", "social_update", "product_engagement"] },
         "title": { "type": "string", "minLength": 1, "maxLength": 100 },
         "body": { "type": "string", "minLength": 1, "maxLength": 240 },
         "linkTarget": { "type": "string", "maxLength": 120 },
@@ -388,6 +401,7 @@
         "badgeColor": { "type": "string", "minLength": 4, "maxLength": 16 },
         "maxAdPosts": { "type": "number" },
         "maxStoreProducts": { "type": "number" },
+        "maxShops": { "type": "number" },
         "grantedTickId": { "type": "string", "maxLength": 40 },
         "features": { "type": "array" },
         "active": { "type": "boolean" },
@@ -406,14 +420,17 @@
         "featureKey": {
           "type": "string",
           "enum": [
-            "classified_ads_posting", "storefront_cod", "real_estate_hub", "auto_vehicles_hub",
+            "platform_online_status", "page_explore", "page_shops_directory", "page_sell_post",
+            "page_messages", "page_activity_hub", "page_profile_settings",
+            "classified_ads_posting", "storefront_cod", "shop_registration_multi",
+            "real_estate_hub", "auto_vehicles_hub",
             "escrow_payments", "wallet_payments", "wallet_deposit", "wallet_withdraw",
             "wallet_p2p_transfer", "wallet_gifts_rewards", "chat_offers", "voice_chat_notes",
-            "video_media_uploads", "sponsored_ads", "popup_interstitial_ads", "self_serve_ad_campaigns",
-            "google_maps_view", "ai_search_verify", "tick_applications", "subscription_upgrades",
-            "saved_alerts_pins", "seller_reviews", "support_help_center", "abuse_reporting",
-            "dark_mode_switching", "currency_selector", "pwa_install_prompt",
-            "public_profile_discovery", "privacy_safety_locks"
+            "video_media_uploads", "short_video_reels", "sponsored_ads", "popup_interstitial_ads",
+            "self_serve_ad_campaigns", "google_maps_view", "ai_search_verify", "tick_applications",
+            "subscription_upgrades", "saved_alerts_pins", "seller_reviews", "social_follow_subscribe",
+            "support_help_center", "abuse_reporting", "dark_mode_switching", "currency_selector",
+            "pwa_install_prompt", "public_profile_discovery", "privacy_safety_locks"
           ]
         },
         "scopeType": { "type": "string", "enum": ["global", "country", "region_area", "state", "city", "village", "island", "user"] },
@@ -806,6 +823,113 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "targetProfileId", "targetProfileName", "claimantUid", "claimantName", "claimantEmail", "businessPhone", "note", "countryCode", "status", "createdAt", "updatedAt"]
+    },
+    "Shop": {
+      "title": "Shop",
+      "description": "Dedicated merchant shop storefront with its own unique @shopUsername separate from personal profile @username (Free=1, Pro=5, Gold=10).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "ownerUsername": { "type": "string", "maxLength": 32 },
+        "shopName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "shopUsername": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-z0-9_]{3,32}$" },
+        "tagline": { "type": "string", "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 1500 },
+        "category": { "type": "string", "maxLength": 64 },
+        "logoUrl": { "type": "string", "maxLength": 500 },
+        "coverUrl": { "type": "string", "maxLength": 500 },
+        "countryCode": { "type": "string", "minLength": 2, "maxLength": 2 },
+        "state": { "type": "string", "maxLength": 80 },
+        "city": { "type": "string", "maxLength": 80 },
+        "village": { "type": "string", "maxLength": 80 },
+        "codEnabled": { "type": "boolean" },
+        "localDeliveryFee": { "type": "number" },
+        "nationalDeliveryFee": { "type": "number" },
+        "buyLink": { "type": "string", "maxLength": 500 },
+        "whatsappOrPhone": { "type": "string", "maxLength": 32 },
+        "active": { "type": "boolean" },
+        "verified": { "type": "boolean" },
+        "primaryCategoryId": { "type": "string", "maxLength": 80 },
+        "approvedCategoryIds": { "type": "array" },
+        "shopTypeId": { "type": "string", "maxLength": 64 },
+        "businessVerificationStatus": { "type": "string", "enum": ["unverified", "pending", "verified", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "ownerName", "shopName", "shopUsername", "countryCode", "codEnabled", "active", "verified", "createdAt", "updatedAt"]
+    },
+    "SocialConnection": {
+      "title": "SocialConnection",
+      "description": "User follow & update subscription relationship toward another user profile or registered shop.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "followerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "followerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "targetType": { "type": "string", "enum": ["user", "shop"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetOwnerId": { "type": "string", "maxLength": 128 },
+        "targetName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "targetUsername": { "type": "string", "maxLength": 32 },
+        "subscribed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "followerId", "followerName", "targetType", "targetId", "targetName", "subscribed", "createdAt", "updatedAt"]
+    },
+    "ListingEngagement": {
+      "title": "ListingEngagement",
+      "description": "Per-user engagement state for a listing or shop product (Like, Interested, Recommend).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "listingId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sellerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "shopId": { "type": "string", "maxLength": 128 },
+        "liked": { "type": "boolean" },
+        "interested": { "type": "boolean" },
+        "recommended": { "type": "boolean" },
+        "recommendNote": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "userName", "listingId", "sellerId", "liked", "interested", "recommended", "createdAt", "updatedAt"]
+    },
+    "TaxonomyMeta": {
+      "title": "TaxonomyMeta",
+      "description": "Compact versioned global taxonomy override payload managed exclusively by admins.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "version": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "payloadJson": { "type": "string", "minLength": 2, "maxLength": 450000 },
+        "summary": { "type": "string", "maxLength": 240 },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAtMs": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "version", "payloadJson", "summary", "updatedByUid", "updatedAtMs", "updatedAt"]
+    },
+    "TaxonomyVersion": {
+      "title": "TaxonomyVersion",
+      "description": "Immutable audit snapshot recorded each time an admin publishes a global taxonomy version.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "version": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "summary": { "type": "string", "maxLength": 240 },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hubsCount": { "type": "number" },
+        "categoriesCount": { "type": "number" },
+        "countriesCount": { "type": "number" },
+        "updatedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "version", "summary", "updatedByUid", "hubsCount", "categoriesCount", "countriesCount", "updatedAtMs", "createdAt"]
     }
   },
   "firestore": {
@@ -928,6 +1052,26 @@
     "/profileClaims/{claimId}": {
       "schema": { "$ref": "#/entities/ProfileClaimRequest" },
       "description": "Owner verification requests to claim unclaimed directory stores/profiles and transfer listings."
+    },
+    "/shops/{shopId}": {
+      "schema": { "$ref": "#/entities/Shop" },
+      "description": "Member-registered retail shops with unique @shopUsername handles and multi-shop plan quotas."
+    },
+    "/socialConnections/{connectionId}": {
+      "schema": { "$ref": "#/entities/SocialConnection" },
+      "description": "Follow and update-subscription connections between users and profiles/shops."
+    },
+    "/listingEngagements/{engagementId}": {
+      "schema": { "$ref": "#/entities/ListingEngagement" },
+      "description": "Per-user Like, Interested, and Recommend engagements on classified ads and shop products."
+    },
+    "/taxonomy_meta/{metaId}": {
+      "schema": { "$ref": "#/entities/TaxonomyMeta" },
+      "description": "Publicly readable, admin-only writable compact global taxonomy override state (1 read per session)."
+    },
+    "/taxonomy_versions/{versionId}": {
+      "schema": { "$ref": "#/entities/TaxonomyVersion" },
+      "description": "Publicly readable, admin-only append-only version audit log for global taxonomy releases."
     }
   }
 }

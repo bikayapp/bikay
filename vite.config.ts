@@ -155,8 +155,9 @@ export default defineConfig(() => {
         Boolean(process.env.APP_URL) ||
         Boolean(process.env.K_SERVICE);
       return {
-        // HMR is disabled when DISABLE_HMR=true or running behind Cloud Run/AI Studio proxies.
+        // HMR and WebSocket client are disabled when DISABLE_HMR=true or behind Cloud Run/AI Studio proxies.
         hmr: !hmrDisabled,
+        ws: hmrDisabled ? false : undefined,
         watch: hmrDisabled ? null : {},
       };
     })(),

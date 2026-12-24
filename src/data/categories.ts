@@ -1,4 +1,5 @@
 import type { Listing, ListingCategory, MarketplaceVertical } from '../types/marketplace';
+import { countryHasIslands, isLandlockedCountry } from './worldLocations';
 
 export interface CategoryMeta {
   category: ListingCategory;
@@ -557,24 +558,100 @@ export function getCategoryMeta(category: ListingCategory): CategoryMeta {
   return CATEGORY_META_MAP[category] || CATEGORY_CATALOG[0];
 }
 
-export function getCategoriesMetaForVertical(vertical: MarketplaceVertical): CategoryMeta[] {
-  return CATEGORY_CATALOG.filter((c) => c.vertical === vertical);
+const NON_ISLAND_SUBCATEGORY_REPLACEMENTS: Record<string, string> = {
+  'Serviced & Island Condo': 'Serviced Apartment / Condo',
+  'Waterfront, Island & Beach Villa': 'Luxury Villa & Estate',
+  'Waterfront, Coastal & Island Land': 'Premium & Corner Land',
+};
+
+const LANDLOCKED_HIDDEN_SUBCATEGORIES = new Set([
+  'Waterfront, Coastal & Island Land',
+]);
+
+const SUBCATEGORY_CANONICAL_MAP: Record<string, string> = {
+  'Serviced Apartment / Condo': 'Serviced & Island Condo',
+  'Luxury Villa & Estate': 'Waterfront, Island & Beach Villa',
+  'Premium & Corner Land': 'Waterfront, Coastal & Island Land',
+};
+
+export function isCategoryRelevantForCountry(
+  category: ListingCategory,
+  countryCode?: string
+): boolean {
+  if (!countryCode) return true;
+  if (category === 'Boats & Marine' && isLandlockedCountry(countryCode)) {
+    return false;
+  }
+  return true;
 }
 
-export function getSubcategoriesForCategory(category: ListingCategory | 'All'): string[] {
+export function getCategoryShortDescForCountry(
+  category: ListingCategory,
+  countryCode?: string
+): string {
+  const meta = getCategoryMeta(category);
+  if (!countryCode || countryHasIslands(countryCode)) {
+    return meta.shortDesc;
+  }
+  if (category === 'Land & Plots') {
+    return 'Residential, commercial & investment plots';
+  }
+  if (category === 'Houses & Villas') {
+    return 'Marla, Kanal, townhouses, villas & farmhouses';
+  }
+  return meta.shortDesc;
+}
+
+export function getCategoriesMetaForVertical(
+  vertical: MarketplaceVertical,
+  countryCode?: string
+): CategoryMeta[] {
+  return CATEGORY_CATALOG.filter(
+    (c) => c.vertical === vertical && isCategoryRelevantForCountry(c.category, countryCode)
+  ).map((meta) => {
+    if (!countryCode || countryHasIslands(countryCode)) return meta;
+    return {
+      ...meta,
+      shortDesc: getCategoryShortDescForCountry(meta.category, countryCode),
+      subcategories: getSubcategoriesForCategory(meta.category, countryCode),
+    };
+  });
+}
+
+export function getSubcategoriesForCategory(
+  category: ListingCategory | 'All',
+  countryCode?: string
+): string[] {
   if (category === 'All') return [];
-  return CATEGORY_META_MAP[category]?.subcategories || [];
+  const base = CATEGORY_META_MAP[category]?.subcategories || [];
+  if (!countryCode) return base;
+  const hasIslands = countryHasIslands(countryCode);
+  const landlocked = isLandlockedCountry(countryCode);
+  if (hasIslands && !landlocked) return base;
+  const out: string[] = [];
+  for (const sub of base) {
+    if (landlocked && LANDLOCKED_HIDDEN_SUBCATEGORIES.has(sub)) {
+      continue;
+    }
+    out.push(!hasIslands ? (NON_ISLAND_SUBCATEGORY_REPLACEMENTS[sub] || sub) : sub);
+  }
+  return out;
 }
 
 /**
  * Matches a listing against a selected subcategory.
- * Uses exact `listing.subcategory` when present, and gracefully falls back to
- * keyword matching on title/description/seoKeywords for legacy items without `subcategory`.
+ * Uses exact `listing.subcategory` when present (including non-island display aliases),
+ * and gracefully falls back to keyword matching for legacy items without `subcategory`.
  */
 export function matchesSubcategoryFilter(listing: Listing, selectedSubcategory: string): boolean {
   if (!selectedSubcategory || selectedSubcategory === 'All') return true;
   if (listing.subcategory) {
-    return listing.subcategory === selectedSubcategory;
+    const selectedCanon = SUBCATEGORY_CANONICAL_MAP[selectedSubcategory] || selectedSubcategory;
+    const listingCanon = SUBCATEGORY_CANONICAL_MAP[listing.subcategory] || listing.subcategory;
+    return (
+      listing.subcategory === selectedSubcategory ||
+      listingCanon === selectedCanon
+    );
   }
   const haystack = `${listing.title} ${listing.description} ${(listing.seoKeywords || []).join(' ')}`.toLowerCase();
   const tokens = selectedSubcategory

@@ -1,133 +1,62 @@
-import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { collection, doc, getDoc, getDocs, limit, query, where } from 'firebase/firestore';
-import { AlertTriangle, KeyRound, ShieldCheck, Users, WifiOff } from 'lucide-react';
+import { AlertTriangle, Globe, KeyRound, LifeBuoy, LogIn, Power, ShieldCheck, Users, WifiOff } from 'lucide-react';
 import { db } from './lib/firebase';
+import { BIKAY_MARK_PATH } from './data/catalogSeed';
 import { DynamicAdZone } from './components/AdBannerSlot';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Header, type AppView } from './components/Header';
 import { MarketplaceExplore } from './components/MarketplaceExplore';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { ThemeIcon } from './components/ThemeIcon';
-import { useSpatialNavigation } from './hooks/useSpatialNavigation';
-
-const loadActivityDashboard = () =>
-  import('./components/ActivityDashboard').then((m) => ({ default: m.ActivityDashboard }));
-const loadAdminDashboard = () =>
-  import('./components/AdminDashboard').then((m) => ({ default: m.AdminDashboard }));
-const loadAdminTeamDashboard = () =>
-  import('./components/AdminTeamDashboard').then((m) => ({ default: m.AdminTeamDashboard }));
-const loadAuthModal = () =>
-  import('./components/AuthModal').then((m) => ({ default: m.AuthModal }));
-const loadCartDrawer = () =>
-  import('./components/CartDrawer').then((m) => ({ default: m.CartDrawer }));
-const loadChatWorkspace = () =>
-  import('./components/ChatWorkspace').then((m) => ({ default: m.ChatWorkspace }));
-const loadCreateAdModal = () =>
-  import('./components/CreateAdModal').then((m) => ({ default: m.CreateAdModal }));
-const loadInterstitialAdOverlay = () =>
-  import('./components/InterstitialAdOverlay').then((m) => ({ default: m.InterstitialAdOverlay }));
-const loadListingDetailPage = () =>
-  import('./components/ListingDetailModal').then((m) => ({ default: m.ListingDetailPage }));
-const loadProfileSettingsView = () =>
-  import('./components/ProfileSettingsView').then((m) => ({ default: m.ProfileSettingsView }));
-const loadPublicUserProfileModal = () =>
-  import('./components/PublicUserProfileModal').then((m) => ({ default: m.PublicUserProfileModal }));
-const loadRegistrationLocationModal = () =>
-  import('./components/RegistrationLocationModal').then((m) => ({
-    default: m.RegistrationLocationModal,
-  }));
-const loadReportTargetModal = () =>
-  import('./components/ReportTargetModal').then((m) => ({ default: m.ReportTargetModal }));
-const loadSellListingModal = () =>
-  import('./components/SellListingModal').then((m) => ({ default: m.SellListingModal }));
-const loadShopsDirectoryView = () =>
-  import('./components/ShopsDirectoryView').then((m) => ({ default: m.ShopsDirectoryView }));
-const loadSlideMenuDrawer = () =>
-  import('./components/SlideMenuDrawer').then((m) => ({ default: m.SlideMenuDrawer }));
-const loadSupportCenterModal = () =>
-  import('./components/SupportCenterModal').then((m) => ({ default: m.SupportCenterModal }));
-const loadWalletModal = () =>
-  import('./components/WalletModal').then((m) => ({ default: m.WalletModal }));
-
-const ActivityDashboard = lazy(loadActivityDashboard);
-const AdminDashboard = lazy(loadAdminDashboard);
-const AdminTeamDashboard = lazy(loadAdminTeamDashboard);
-const AuthModal = lazy(loadAuthModal);
-const CartDrawer = lazy(loadCartDrawer);
-const ChatWorkspace = lazy(loadChatWorkspace);
-const CreateAdModal = lazy(loadCreateAdModal);
-const InterstitialAdOverlay = lazy(loadInterstitialAdOverlay);
-const ListingDetailPage = lazy(loadListingDetailPage);
-const ProfileSettingsView = lazy(loadProfileSettingsView);
-const PublicUserProfileModal = lazy(loadPublicUserProfileModal);
-const RegistrationLocationModal = lazy(loadRegistrationLocationModal);
-const ReportTargetModal = lazy(loadReportTargetModal);
-const SellListingModal = lazy(loadSellListingModal);
-const ShopsDirectoryView = lazy(loadShopsDirectoryView);
-const SlideMenuDrawer = lazy(loadSlideMenuDrawer);
-const SupportCenterModal = lazy(loadSupportCenterModal);
-const WalletModal = lazy(loadWalletModal);
-
-const ViewSkeletonFallback: React.FC = () => (
-  <div className="bk-container px-4 py-6 sm:px-6 lg:px-8 space-y-5 animate-pulse" aria-busy="true">
-    <div className="h-8 w-56 rounded-xl bg-slate-200 dark:bg-slate-800" />
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-      <div className="h-44 rounded-2xl bg-slate-200/80 dark:bg-slate-800/70" />
-      <div className="h-44 rounded-2xl bg-slate-200/80 dark:bg-slate-800/70" />
-      <div className="hidden lg:block h-44 rounded-2xl bg-slate-200/80 dark:bg-slate-800/70" />
-    </div>
-    <div className="h-64 rounded-2xl bg-slate-200/60 dark:bg-slate-800/50" />
-  </div>
-);
+import { useOnlineStatus, useSpatialNavigation } from './hooks';
 import {
   BikayProvider,
   useBikay,
   type PinnedLocationFilter,
   type SavedSearchPreset,
 } from './context/BikayContext';
-import { useOnlineStatus } from './hooks/useOnlineStatus';
+import { getWorldCountry } from './data/worldLocations';
 import { PENDING_CRASH_REPORT_KEY, type PendingCrashReport } from './lib/supportDiagnostics';
-import type { Advertisement, Listing, ListingMode, MarketplaceVertical } from './types/marketplace';
-
-interface ProfileTargetState {
-  userId: string;
-  displayName?: string;
-  verified?: boolean;
-  countryCode?: string;
-  username?: string;
-}
-
-function updateListingQueryParam(listingId: string | null) {
-  try {
-    const url = new URL(window.location.href);
-    if (listingId) {
-      url.searchParams.set('listing', listingId);
-    } else {
-      url.searchParams.delete('listing');
-    }
-    window.history.replaceState(window.history.state, '', url.toString());
-  } catch {
-    // ignore restricted history errors
-  }
-}
-
-function updateProfileQueryParams(target: ProfileTargetState | null) {
-  try {
-    const url = new URL(window.location.href);
-    url.searchParams.delete('store');
-    url.searchParams.delete('seller');
-    if (target) {
-      if (target.username) {
-        url.searchParams.set('store', target.username);
-      } else {
-        url.searchParams.set('seller', target.userId);
-      }
-    }
-    window.history.replaceState(window.history.state, '', url.toString());
-  } catch {
-    // ignore restricted history errors
-  }
-}
+import type { Advertisement, Listing, ListingMode, MarketplaceVertical, Shop } from './types/marketplace';
+import type { ShopNavigationTarget } from './modules/shops';
+import {
+  updateListingQueryParam,
+  updateProfileQueryParams,
+  updateShopQueryParam,
+  type ProfileTargetState,
+} from './app/urlSync';
+import { ViewSkeletonFallback } from './app/ViewSkeletonFallback';
+import {
+  ActivityDashboard,
+  AdminDashboard,
+  AdminTeamDashboard,
+  AuthModal,
+  CartDrawer,
+  ChatWorkspace,
+  CreateAdModal,
+  InterstitialAdOverlay,
+  ListingDetailPage,
+  LocationExplorerModal,
+  ProfileSettingsView,
+  PublicUserProfileModal,
+  RegistrationLocationModal,
+  ReportTargetModal,
+  SellListingModal,
+  ShopsDirectoryView,
+  SlideMenuDrawer,
+  SupportCenterModal,
+  WalletModal,
+  loadActivityDashboard,
+  loadAdminDashboard,
+  loadAdminTeamDashboard,
+  loadAuthModal,
+  loadChatWorkspace,
+  loadListingDetailPage,
+  loadProfileSettingsView,
+  loadSellListingModal,
+  loadShopsDirectoryView,
+} from './modules/lazyViews';
 
 const BikayShell: React.FC = () => {
   const {
@@ -139,9 +68,22 @@ const BikayShell: React.FC = () => {
     showWalletModal,
     setShowWalletModal,
     setLanguage,
+    browseCountryCode,
+    browseCountry,
+    setBrowseCountryCode,
+    selectedState,
     setSelectedState,
+    selectedCity,
     setSelectedCity,
+    selectedVillage,
     setSelectedVillage,
+    selectedIsland,
+    setSelectedIsland,
+    setUserCoords,
+    runAutoLocationDetector,
+    showLocationPicker,
+    setShowLocationPicker,
+    showToast,
     needsLocationRegistration,
     cancelLocationRegistration,
     reportModalTarget,
@@ -150,6 +92,7 @@ const BikayShell: React.FC = () => {
     openSupportCenter,
     closeSupportCenter,
     authModalState,
+    openAuthModal,
     closeAuthModal,
     siteTheme,
     isAdmin,
@@ -159,9 +102,68 @@ const BikayShell: React.FC = () => {
     user,
     userPublic,
     exitImpersonation,
+    featureToggleRules,
     isFeatureEnabled,
   } = useBikay();
   const isOnline = useOnlineStatus();
+  const [locatingGpsGlobal, setLocatingGpsGlobal] = useState(false);
+
+  const globalExtraCities = React.useMemo(() => {
+    const seen = new Set<string>();
+    return listings
+      .filter(
+        (l) =>
+          l.countryCode === browseCountryCode &&
+          (selectedState === 'ALL' || l.state === selectedState) &&
+          l.city
+      )
+      .filter((l) => {
+        if (seen.has(l.city)) return false;
+        seen.add(l.city);
+        return true;
+      })
+      .map((l) => ({ name: l.city, lat: l.lat, lng: l.lng }));
+  }, [listings, browseCountryCode, selectedState]);
+
+  const globalExtraVillages = React.useMemo(() => {
+    const seen = new Set<string>();
+    const results: { name: string; lat: number; lng: number }[] = [];
+    for (const l of listings) {
+      if (
+        l.countryCode === browseCountryCode &&
+        (selectedState === 'ALL' || l.state === selectedState) &&
+        (selectedCity === 'ALL' || l.city === selectedCity) &&
+        l.village &&
+        !seen.has(l.village)
+      ) {
+        seen.add(l.village);
+        results.push({ name: l.village, lat: l.lat, lng: l.lng });
+      }
+    }
+    return results;
+  }, [listings, browseCountryCode, selectedState, selectedCity]);
+
+  const platformOnline = isFeatureEnabled('platform_online_status');
+  const pageExploreEnabled = isFeatureEnabled('page_explore');
+  const pageShopsEnabled = isFeatureEnabled('page_shops_directory');
+  const pageSellEnabled = isFeatureEnabled('page_sell_post');
+  const pageMessagesEnabled = isFeatureEnabled('page_messages');
+  const pageActivityEnabled = isFeatureEnabled('page_activity_hub');
+  const pageProfileEnabled = isFeatureEnabled('page_profile_settings');
+
+  const offlineCustomNote = React.useMemo(() => {
+    const rule = featureToggleRules.find(
+      (r) =>
+        r.featureKey === 'platform_online_status' &&
+        !r.enabled &&
+        (r.countryCode === browseCountryCode || r.countryCode === 'GLOBAL') &&
+        r.note &&
+        !r.note.startsWith('Switchboard:') &&
+        !r.note.startsWith('Country switchboard:') &&
+        !r.note.startsWith('Preset ')
+    );
+    return rule?.note || '';
+  }, [featureToggleRules, browseCountryCode]);
 
   const realEstateEnabled = isFeatureEnabled('real_estate_hub');
   const autoEnabled = isFeatureEnabled('auto_vehicles_hub');
@@ -170,14 +172,30 @@ const BikayShell: React.FC = () => {
 
   const [viewHistory, setViewHistory] = useState<AppView[]>(() => {
     try {
-      const viewParam = new URLSearchParams(window.location.search).get('view');
-      if (viewParam === 'shops') return ['explore', 'shops'];
+      const params = new URLSearchParams(window.location.search);
+      const viewParam = params.get('view');
+      const shopParam = params.get('shop');
+      if (viewParam === 'shops' || Boolean(shopParam && shopParam.trim())) {
+        return ['explore', 'shops'];
+      }
     } catch {
       // ignore
     }
     return ['explore'];
   });
   const activeView = viewHistory[viewHistory.length - 1];
+  const [activeShopTarget, setActiveShopTarget] = useState<ShopNavigationTarget | null>(() => {
+    try {
+      const rawShop = new URLSearchParams(window.location.search).get('shop')?.trim();
+      if (!rawShop) return null;
+      const clean = rawShop.replace(/^@+/, '').toLowerCase();
+      return rawShop.startsWith('shop_')
+        ? { shopId: rawShop }
+        : { shopUsername: clean };
+    } catch {
+      return null;
+    }
+  });
   const [activeVertical, setActiveVertical] = useState<MarketplaceVertical>(() => {
     try {
       const v = new URLSearchParams(window.location.search).get('vertical');
@@ -195,6 +213,7 @@ const BikayShell: React.FC = () => {
     open: boolean;
     initialMode?: ListingMode;
     initialVertical?: MarketplaceVertical;
+    initialShopId?: string;
   }>({
     open: false,
   });
@@ -202,6 +221,8 @@ const BikayShell: React.FC = () => {
   const [adModalState, setAdModalState] = useState<{
     open: boolean;
     prefillListing?: Listing | null;
+    prefillShop?: Shop | null;
+    initialGoal?: 'boost' | 'campaign';
     editingAd?: Advertisement | null;
     duplicateFromAd?: Advertisement | null;
   }>({ open: false });
@@ -413,6 +434,10 @@ const BikayShell: React.FC = () => {
     updateListingQueryParam(null);
     setViewedProfileTarget(null);
     updateProfileQueryParams(null);
+    if (nextView !== 'shops') {
+      setActiveShopTarget(null);
+      updateShopQueryParam(null);
+    }
     setViewHistory((prev) => {
       const current = prev[prev.length - 1];
       if (current === nextView) return prev;
@@ -425,6 +450,28 @@ const BikayShell: React.FC = () => {
     });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
+
+  const handleOpenShop = useCallback(
+    (target: ShopNavigationTarget) => {
+      setActiveShopTarget(target);
+      updateShopQueryParam(target);
+      navigateTo('shops');
+    },
+    [navigateTo]
+  );
+
+  const handleSelectShopTarget = useCallback((target: ShopNavigationTarget | null) => {
+    setActiveShopTarget(target);
+    updateShopQueryParam(target);
+  }, []);
+
+  const handleOpenChatFromAnywhere = useCallback(
+    (conversationId: string) => {
+      setActiveConversationId(conversationId);
+      navigateTo('messages');
+    },
+    [navigateTo]
+  );
 
   const openActivityAt = useCallback(
     (target: 'my_ads' | 'orders' | 'saved' | 'packages' | 'alerts') => {
@@ -455,15 +502,19 @@ const BikayShell: React.FC = () => {
   }, []);
 
   const openSellModal = useCallback(
-    (initialMode?: ListingMode, initialVertical?: MarketplaceVertical) => {
-      setSellModalState({ open: true, initialMode, initialVertical });
+    (initialMode?: ListingMode, initialVertical?: MarketplaceVertical, initialShopId?: string) => {
+      if (!isAdmin && (!platformOnline || !pageSellEnabled)) {
+        showToast('Sell & Post Studio is currently turned OFF by Admin.');
+        return;
+      }
+      setSellModalState({ open: true, initialMode, initialVertical, initialShopId });
       try {
         window.history.pushState({ bikayModal: 'sell' }, '');
       } catch {
         // ignore
       }
     },
-    []
+    [isAdmin, platformOnline, pageSellEnabled, showToast]
   );
 
   const openSlideMenu = useCallback(() => {
@@ -495,10 +546,17 @@ const BikayShell: React.FC = () => {
   }, []);
 
   const openCreateAdModal = useCallback(
-    (prefillListing?: Listing, editingAd?: Advertisement, duplicateFromAd?: Advertisement) => {
+    (
+      prefillListing?: Listing,
+      editingAd?: Advertisement,
+      duplicateFromAd?: Advertisement,
+      options?: { prefillShop?: Shop; initialGoal?: 'boost' | 'campaign' }
+    ) => {
       setAdModalState({
         open: true,
         prefillListing: prefillListing || null,
+        prefillShop: options?.prefillShop || null,
+        initialGoal: options?.initialGoal,
         editingAd: editingAd || null,
         duplicateFromAd: duplicateFromAd || null,
       });
@@ -758,8 +816,86 @@ const BikayShell: React.FC = () => {
         </div>
       )}
 
+      {/* Admin Bypass Bar when Platform is Offline for Visitors */}
+      {isAdmin && !platformOnline && (
+        <div
+          role="status"
+          className="border-b border-rose-300 dark:border-rose-900 bg-rose-600 px-4 py-2 text-white"
+        >
+          <div className="bk-container flex flex-wrap items-center justify-between gap-2 text-xs font-semibold">
+            <span className="inline-flex items-center gap-1.5">
+              <Power className="h-3.5 w-3.5 shrink-0" />
+              Platform Offline for Visitors ({browseCountry.name}) · Admin Bypass Active
+            </span>
+            <button
+              type="button"
+              onClick={() => navigateTo(isSuperAdmin ? 'admin' : 'team')}
+              className="rounded-lg bg-white/15 px-3 py-1 text-xs font-bold text-white hover:bg-white/25 whitespace-nowrap cursor-pointer"
+            >
+              Open Switchboard
+            </button>
+          </div>
+        </div>
+      )}
+
       <main className="flex-1">
-        {viewedProfileTarget ? (
+        {!platformOnline && !isAdmin && activeView !== 'admin' && activeView !== 'team' ? (
+          <section className="bk-container px-4 py-12 sm:py-20">
+            <div className="mx-auto max-w-lg rounded-2xl border border-slate-200 dark:border-slate-800 bk-surface p-6 sm:p-10 text-center space-y-5 shadow-sm">
+              <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-2">
+                <img
+                  src={BIKAY_MARK_PATH}
+                  alt={`${siteTheme.brandName || 'Bikay'} logo`}
+                  referrerPolicy="no-referrer"
+                  className="h-full w-full object-contain"
+                />
+              </div>
+              <div className="space-y-2">
+                <p className="inline-flex items-center gap-1.5 font-mono-tabular text-xs font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400">
+                  <Power className="h-3.5 w-3.5" />
+                  Site Offline · {browseCountry.name}
+                </p>
+                <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white">
+                  {siteTheme.brandName || 'Bikay'} is temporarily offline
+                </h1>
+                <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                  {offlineCustomNote ||
+                    'We are performing scheduled updates to keep the marketplace fast and reliable. Please check back shortly.'}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowLocationPicker(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2.5 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-h-[44px]"
+                >
+                  <Globe className="h-4 w-4 bk-accent-text" />
+                  Switch Country ({browseCountry.code})
+                </button>
+                {supportEnabled && (
+                  <button
+                    type="button"
+                    onClick={() => openSupportCenter({ initialTab: 'contact', pageContext: 'offline' })}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2.5 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-h-[44px]"
+                  >
+                    <LifeBuoy className="h-4 w-4 bk-primary-text" />
+                    Help Center
+                  </button>
+                )}
+                {!user && (
+                  <button
+                    type="button"
+                    onClick={() => openAuthModal('login')}
+                    className="inline-flex items-center gap-1.5 rounded-xl bk-btn-primary px-4 py-2.5 text-xs sm:text-sm font-semibold cursor-pointer min-h-[44px]"
+                  >
+                    <LogIn className="h-4 w-4" />
+                    Admin / Team Sign In
+                  </button>
+                )}
+              </div>
+            </div>
+          </section>
+        ) : viewedProfileTarget ? (
           <Suspense fallback={<ViewSkeletonFallback />}>
             <PublicUserProfileModal
               userId={viewedProfileTarget.userId}
@@ -774,6 +910,8 @@ const BikayShell: React.FC = () => {
                 closePublicProfile();
                 navigateTo('profile');
               }}
+              onOpenShop={handleOpenShop}
+              onOpenChat={handleOpenChatFromAnywhere}
             />
           </Suspense>
         ) : selectedListing ? (
@@ -781,119 +919,261 @@ const BikayShell: React.FC = () => {
             <ListingDetailPage
               listing={selectedListing}
               onClose={closeListingDetail}
-              onOpenChat={(convId) => {
-                setActiveConversationId(convId);
-                navigateTo('messages');
-              }}
+              onOpenChat={handleOpenChatFromAnywhere}
               onOrderCreated={() => navigateTo('activity')}
               onSwitchListing={openListingDetail}
               onViewProfile={openPublicProfile}
               onPromoteListing={(item) => openCreateAdModal(item)}
+              onOpenShop={handleOpenShop}
             />
           </Suspense>
         ) : (
           <>
-            {activeView === 'explore' && (
-              <MarketplaceExplore
-                activeVertical={activeVertical}
-                onChangeVertical={setActiveVertical}
-                verifiedOnly={verifiedOnly}
-                onToggleVerifiedOnly={() => setVerifiedOnly((v) => !v)}
-                compactMode={compactMode}
-                onToggleCompactMode={() => setCompactMode((v) => !v)}
-                appliedSearchPreset={appliedSearchPreset}
-                onClearAppliedSearch={() => setAppliedSearchPreset(null)}
-                onOpenSlideMenu={openSlideMenu}
-                onSelectListing={openListingDetail}
-                onOpenSell={(mode, vert) => openSellModal(mode, vert ?? activeVertical)}
-                onOpenShops={() => navigateTo('shops')}
-                onViewProfile={openPublicProfile}
-                onOpenCreateAd={(listing) => openCreateAdModal(listing)}
-              />
-            )}
-
-            {activeView === 'shops' && (
-              <Suspense fallback={<ViewSkeletonFallback />}>
-                <ShopsDirectoryView
+            {activeView === 'explore' &&
+              (!isAdmin && !pageExploreEnabled ? (
+                <section className="bk-container px-4 py-12">
+                  <div className="mx-auto max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bk-surface p-6 text-center space-y-4">
+                    <Power className="mx-auto h-8 w-8 text-amber-500" />
+                    <h2 className="font-display text-xl font-bold text-slate-900 dark:text-white">
+                      Explore Feed is Offline
+                    </h2>
+                    <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+                      This page is currently turned off by Admin for {browseCountry.name}.
+                    </p>
+                    <div className="flex flex-wrap justify-center gap-2">
+                      {pageShopsEnabled && (
+                        <button
+                          type="button"
+                          onClick={() => navigateTo('shops')}
+                          className="rounded-xl bk-btn-primary px-4 py-2.5 text-xs font-semibold cursor-pointer min-h-[44px]"
+                        >
+                          Open Shops
+                        </button>
+                      )}
+                      {supportEnabled && (
+                        <button
+                          type="button"
+                          onClick={() => openSupportCenter({ initialTab: 'solutions', pageContext: 'explore_offline' })}
+                          className="rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2.5 text-xs font-semibold cursor-pointer min-h-[44px]"
+                        >
+                          Help Center
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </section>
+              ) : (
+                <MarketplaceExplore
+                  activeVertical={activeVertical}
+                  onChangeVertical={setActiveVertical}
+                  verifiedOnly={verifiedOnly}
+                  onToggleVerifiedOnly={() => setVerifiedOnly((v) => !v)}
+                  compactMode={compactMode}
+                  onToggleCompactMode={() => setCompactMode((v) => !v)}
+                  appliedSearchPreset={appliedSearchPreset}
+                  onClearAppliedSearch={() => setAppliedSearchPreset(null)}
+                  onOpenSlideMenu={openSlideMenu}
                   onSelectListing={openListingDetail}
-                  onViewProfile={openPublicProfile}
-                  onOpenSellStoreProduct={() => openSellModal('store_product', 'products')}
-                  onNavigateExplore={() => navigateTo('explore')}
-                />
-              </Suspense>
-            )}
-
-            {activeView === 'messages' && (
-              <Suspense fallback={<ViewSkeletonFallback />}>
-                <div className="bk-container px-4 pt-4 sm:px-6 lg:px-8">
-                  <DynamicAdZone
-                    pageLocation="messages_top"
-                    activeVertical={activeVertical}
-                    onSelectListing={openListingDetail}
-                    onOpenCreateAd={() => openCreateAdModal()}
-                  />
-                </div>
-                <ChatWorkspace
-                  initialConversationId={activeConversationId}
-                  onOpenListing={openListingDetail}
-                  onViewProfile={openPublicProfile}
-                />
-              </Suspense>
-            )}
-
-            {activeView === 'activity' && (
-              <Suspense fallback={<ViewSkeletonFallback />}>
-                <div className="bk-container px-4 pt-4 sm:px-6 lg:px-8">
-                  <DynamicAdZone
-                    pageLocation="activity_top"
-                    activeVertical={activeVertical}
-                    onSelectListing={openListingDetail}
-                    onOpenCreateAd={() => openCreateAdModal()}
-                  />
-                </div>
-                <ActivityDashboard
-                  activityIntent={activityIntent}
-                  onSelectListing={openListingDetail}
-                  onOpenSell={(mode) => openSellModal(mode)}
-                  onNavigateExplore={() => navigateTo('explore')}
-                  onApplySavedSearch={(preset) => {
-                    setAppliedSearchPreset(preset);
-                    navigateTo('explore');
+                  onOpenSell={(mode, vert) => openSellModal(mode, vert ?? activeVertical)}
+                  onOpenShops={() => {
+                    handleSelectShopTarget(null);
+                    navigateTo('shops');
                   }}
+                  onOpenShop={handleOpenShop}
                   onViewProfile={openPublicProfile}
-                  onOpenCreateAd={openCreateAdModal}
-                  onPreviewAd={(ad) => setPreviewInterstitialAd(ad)}
+                  onOpenCreateAd={(listing) => openCreateAdModal(listing)}
                 />
-              </Suspense>
-            )}
+              ))}
 
-            {activeView === 'profile' && (
-              <Suspense fallback={<ViewSkeletonFallback />}>
-                <div className="bk-container px-4 pt-4 sm:px-6 lg:px-8">
-                  <DynamicAdZone
-                    pageLocation="profile_top"
-                    activeVertical={activeVertical}
+            {activeView === 'shops' &&
+              (!isAdmin && !pageShopsEnabled ? (
+                <section className="bk-container px-4 py-12">
+                  <div className="mx-auto max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bk-surface p-6 text-center space-y-4">
+                    <Power className="mx-auto h-8 w-8 text-amber-500" />
+                    <h2 className="font-display text-xl font-bold text-slate-900 dark:text-white">
+                      Shops Directory is Offline
+                    </h2>
+                    <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+                      Storefronts and Shops Directory are currently turned off in {browseCountry.name}.
+                    </p>
+                    {pageExploreEnabled && (
+                      <button
+                        type="button"
+                        onClick={() => navigateTo('explore')}
+                        className="rounded-xl bk-btn-primary px-4 py-2.5 text-xs font-semibold cursor-pointer min-h-[44px]"
+                      >
+                        Back to Marketplace
+                      </button>
+                    )}
+                  </div>
+                </section>
+              ) : (
+                <Suspense fallback={<ViewSkeletonFallback />}>
+                  <ShopsDirectoryView
                     onSelectListing={openListingDetail}
-                    onOpenCreateAd={() => openCreateAdModal()}
+                    onViewProfile={openPublicProfile}
+                    onOpenSellStoreProduct={(shopId) =>
+                      openSellModal('store_product', 'products', shopId)
+                    }
+                    onNavigateExplore={() => navigateTo('explore')}
+                    selectedShopTarget={activeShopTarget}
+                    onSelectShopTarget={handleSelectShopTarget}
+                    onOpenChat={handleOpenChatFromAnywhere}
+                    onSponsorShop={(shop) =>
+                      openCreateAdModal(undefined, undefined, undefined, { prefillShop: shop })
+                    }
+                    onPromoteProduct={(item) =>
+                      openCreateAdModal(item, undefined, undefined, { initialGoal: 'boost' })
+                    }
                   />
-                </div>
-                <ProfileSettingsView
-                  onSelectListing={openListingDetail}
-                  onOpenSell={(mode) => openSellModal(mode)}
-                  onApplyPinnedFilter={handleApplyPinnedFilter}
-                  onViewProfile={openPublicProfile}
-                  onOpenCreateAd={openCreateAdModal}
-                  onPreviewAd={(ad) => setPreviewInterstitialAd(ad)}
-                  onOpenActivity={openActivityAt}
-                  onNavigateExplore={() => navigateTo('explore')}
-                  onNavigateAdmin={
-                    isSuperAdmin || isTeamMember
-                      ? () => navigateTo(isSuperAdmin ? 'admin' : 'team')
-                      : undefined
-                  }
-                />
-              </Suspense>
-            )}
+                </Suspense>
+              ))}
+
+            {activeView === 'messages' &&
+              (!isAdmin && !pageMessagesEnabled ? (
+                <section className="bk-container px-4 py-12">
+                  <div className="mx-auto max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bk-surface p-6 text-center space-y-4">
+                    <Power className="mx-auto h-8 w-8 text-amber-500" />
+                    <h2 className="font-display text-xl font-bold text-slate-900 dark:text-white">
+                      Messages Inbox is Offline
+                    </h2>
+                    <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+                      Buyer &amp; seller messaging is currently disabled by Admin for {browseCountry.name}.
+                    </p>
+                    {pageExploreEnabled && (
+                      <button
+                        type="button"
+                        onClick={() => navigateTo('explore')}
+                        className="rounded-xl bk-btn-primary px-4 py-2.5 text-xs font-semibold cursor-pointer min-h-[44px]"
+                      >
+                        Back to Marketplace
+                      </button>
+                    )}
+                  </div>
+                </section>
+              ) : (
+                <Suspense fallback={<ViewSkeletonFallback />}>
+                  <div className="bk-container px-4 pt-4 sm:px-6 lg:px-8">
+                    <DynamicAdZone
+                      pageLocation="messages_top"
+                      activeVertical={activeVertical}
+                      onSelectListing={openListingDetail}
+                      onOpenShop={handleOpenShop}
+                      onOpenCreateAd={() => openCreateAdModal()}
+                    />
+                  </div>
+                  <ChatWorkspace
+                    initialConversationId={activeConversationId}
+                    onOpenListing={openListingDetail}
+                    onViewProfile={openPublicProfile}
+                  />
+                </Suspense>
+              ))}
+
+            {activeView === 'activity' &&
+              (!isAdmin && !pageActivityEnabled ? (
+                <section className="bk-container px-4 py-12">
+                  <div className="mx-auto max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bk-surface p-6 text-center space-y-4">
+                    <Power className="mx-auto h-8 w-8 text-amber-500" />
+                    <h2 className="font-display text-xl font-bold text-slate-900 dark:text-white">
+                      Activity &amp; Orders Hub is Offline
+                    </h2>
+                    <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+                      This page is currently turned off by Admin for {browseCountry.name}.
+                    </p>
+                    {pageExploreEnabled && (
+                      <button
+                        type="button"
+                        onClick={() => navigateTo('explore')}
+                        className="rounded-xl bk-btn-primary px-4 py-2.5 text-xs font-semibold cursor-pointer min-h-[44px]"
+                      >
+                        Back to Marketplace
+                      </button>
+                    )}
+                  </div>
+                </section>
+              ) : (
+                <Suspense fallback={<ViewSkeletonFallback />}>
+                  <div className="bk-container px-4 pt-4 sm:px-6 lg:px-8">
+                    <DynamicAdZone
+                      pageLocation="activity_top"
+                      activeVertical={activeVertical}
+                      onSelectListing={openListingDetail}
+                      onOpenShop={handleOpenShop}
+                      onOpenCreateAd={() => openCreateAdModal()}
+                    />
+                  </div>
+                  <ActivityDashboard
+                    activityIntent={activityIntent}
+                    onSelectListing={openListingDetail}
+                    onOpenSell={(mode) => openSellModal(mode)}
+                    onNavigateExplore={() => navigateTo('explore')}
+                    onApplySavedSearch={(preset) => {
+                      setAppliedSearchPreset(preset);
+                      navigateTo('explore');
+                    }}
+                    onViewProfile={openPublicProfile}
+                    onOpenCreateAd={openCreateAdModal}
+                    onPreviewAd={(ad) => setPreviewInterstitialAd(ad)}
+                  />
+                </Suspense>
+              ))}
+
+            {activeView === 'profile' &&
+              (!isAdmin && !pageProfileEnabled ? (
+                <section className="bk-container px-4 py-12">
+                  <div className="mx-auto max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bk-surface p-6 text-center space-y-4">
+                    <Power className="mx-auto h-8 w-8 text-amber-500" />
+                    <h2 className="font-display text-xl font-bold text-slate-900 dark:text-white">
+                      Profile &amp; Settings Page is Offline
+                    </h2>
+                    <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+                      Account Settings are temporarily turned off by Admin for {browseCountry.name}.
+                    </p>
+                    {pageExploreEnabled && (
+                      <button
+                        type="button"
+                        onClick={() => navigateTo('explore')}
+                        className="rounded-xl bk-btn-primary px-4 py-2.5 text-xs font-semibold cursor-pointer min-h-[44px]"
+                      >
+                        Back to Marketplace
+                      </button>
+                    )}
+                  </div>
+                </section>
+              ) : (
+                <Suspense fallback={<ViewSkeletonFallback />}>
+                  <div className="bk-container px-4 pt-4 sm:px-6 lg:px-8">
+                    <DynamicAdZone
+                      pageLocation="profile_top"
+                      activeVertical={activeVertical}
+                      onSelectListing={openListingDetail}
+                      onOpenShop={handleOpenShop}
+                      onOpenCreateAd={() => openCreateAdModal()}
+                    />
+                  </div>
+                  <ProfileSettingsView
+                    onSelectListing={openListingDetail}
+                    onOpenSell={(mode) => openSellModal(mode)}
+                    onApplyPinnedFilter={handleApplyPinnedFilter}
+                    onViewProfile={openPublicProfile}
+                    onOpenCreateAd={openCreateAdModal}
+                    onPreviewAd={(ad) => setPreviewInterstitialAd(ad)}
+                    onOpenActivity={openActivityAt}
+                    onNavigateExplore={() => navigateTo('explore')}
+                    onOpenShop={handleOpenShop}
+                    onNavigateShops={() => {
+                      handleSelectShopTarget(null);
+                      navigateTo('shops');
+                    }}
+                    onNavigateAdmin={
+                      isSuperAdmin || isTeamMember
+                        ? () => navigateTo(isSuperAdmin ? 'admin' : 'team')
+                        : undefined
+                    }
+                  />
+                </Suspense>
+              ))}
 
             {activeView === 'admin' && (
               <Suspense fallback={<ViewSkeletonFallback />}>
@@ -1044,6 +1324,8 @@ const BikayShell: React.FC = () => {
           <CreateAdModal
             onClose={() => setAdModalState({ open: false })}
             prefillListing={adModalState.prefillListing}
+            prefillShop={adModalState.prefillShop}
+            initialGoal={adModalState.initialGoal}
             editingAd={adModalState.editingAd}
             duplicateFromAd={adModalState.duplicateFromAd}
           />
@@ -1055,8 +1337,13 @@ const BikayShell: React.FC = () => {
           <SellListingModal
             initialMode={sellModalState.initialMode}
             initialVertical={sellModalState.initialVertical ?? activeVertical}
+            initialShopId={sellModalState.initialShopId}
             onClose={() => setSellModalState({ open: false })}
             onSubmitted={() => navigateTo('activity')}
+            onSwitchToPromote={() => {
+              setSellModalState({ open: false });
+              openCreateAdModal(undefined, undefined, undefined, { initialGoal: 'boost' });
+            }}
           />
         </Suspense>
       )}
@@ -1067,9 +1354,108 @@ const BikayShell: React.FC = () => {
           previewAd={previewInterstitialAd}
           onClosePreview={() => setPreviewInterstitialAd(null)}
           onSelectListing={openListingDetail}
+          onOpenShop={handleOpenShop}
           onOpenCreateAd={() => openCreateAdModal()}
         />
       </Suspense>
+
+      {showLocationPicker && (
+        <Suspense fallback={null}>
+          <LocationExplorerModal
+            open={showLocationPicker}
+            onClose={() => setShowLocationPicker(false)}
+            countryCode={browseCountryCode}
+            onChangeCountry={(nextCode) => setBrowseCountryCode(nextCode)}
+            stateName={selectedState}
+            onChangeState={(nextState) => {
+              setSelectedState(nextState);
+              setSelectedIsland('ALL');
+              const foundState = browseCountry.states.find((s) => s.name === nextState);
+              if (foundState?.cities[0]) {
+                setUserCoords({
+                  lat: foundState.cities[0].lat,
+                  lng: foundState.cities[0].lng,
+                  label: `${foundState.name}, ${browseCountry.name}`,
+                });
+              }
+            }}
+            cityName={selectedCity}
+            onChangeCity={(nextCity) => {
+              setSelectedCity(nextCity);
+              setSelectedIsland('ALL');
+              const foundCity = browseCountry.states
+                .flatMap((s) => s.cities)
+                .find((c) => c.name === nextCity);
+              if (foundCity) {
+                setUserCoords({
+                  lat: foundCity.lat,
+                  lng: foundCity.lng,
+                  label: `${foundCity.name}, ${browseCountry.name}`,
+                });
+              }
+            }}
+            villageName={selectedVillage}
+            onChangeVillage={(nextVillage) => {
+              setSelectedVillage(nextVillage);
+              const matched = globalExtraVillages.find((v) => v.name === nextVillage);
+              if (matched) {
+                setUserCoords({
+                  lat: matched.lat,
+                  lng: matched.lng,
+                  label: `${matched.name}, ${selectedCity !== 'ALL' ? selectedCity : browseCountry.name}`,
+                });
+              }
+            }}
+            islandName={selectedIsland}
+            onChangeIsland={(nextIsl) => setSelectedIsland(nextIsl || 'ALL')}
+            onPickQuickMatch={(match) => {
+              if (match.countryCode !== browseCountryCode) {
+                setBrowseCountryCode(match.countryCode);
+              }
+              setSelectedState(match.stateName);
+              setSelectedCity(match.cityName);
+              setSelectedVillage(match.villageName);
+              setSelectedIsland(match.islandName || 'ALL');
+              setUserCoords({
+                lat: match.lat,
+                lng: match.lng,
+                label: match.displayLabel,
+              });
+              showToast(`Exploring ${match.displayLabel}`);
+            }}
+            onDetectGps={async () => {
+              setLocatingGpsGlobal(true);
+              try {
+                const detected = await runAutoLocationDetector(true);
+                if (detected.countryCode !== browseCountryCode) {
+                  setBrowseCountryCode(detected.countryCode);
+                }
+                setSelectedState(detected.stateName);
+                setSelectedCity(detected.cityName);
+                setSelectedVillage(detected.villageName);
+                setSelectedIsland(detected.islandName || 'ALL');
+                showToast(
+                  `GPS centered at ${detected.islandName || detected.villageName}, ${detected.cityName} (${detected.countryName})`
+                );
+              } finally {
+                setLocatingGpsGlobal(false);
+              }
+            }}
+            detectingGps={locatingGpsGlobal}
+            onReset={() => {
+              setSelectedState('ALL');
+              setSelectedCity('ALL');
+              setSelectedVillage('ALL');
+              setSelectedIsland('ALL');
+              const c = getWorldCountry(browseCountryCode);
+              setUserCoords({ lat: c.lat, lng: c.lng, label: c.name });
+            }}
+            onSetCoords={setUserCoords}
+            extraDynamicCities={globalExtraCities}
+            extraDynamicVillages={globalExtraVillages}
+          />
+        </Suspense>
+      )}
 
       {needsLocationRegistration && (
         <Suspense fallback={null}>
