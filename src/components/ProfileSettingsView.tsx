@@ -1207,45 +1207,47 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
           <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
             <div className="flex flex-col sm:flex-row sm:items-start gap-4 min-w-0 flex-1">
               <div className="min-w-0 flex-1 space-y-1.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-900 dark:text-white truncate">
+                <div className="space-y-1">
+                  <h1 className="font-display text-xl sm:text-2xl font-bold leading-tight text-slate-900 dark:text-white break-words">
                     {userPublic?.displayName || user.displayName}
                   </h1>
-                  {userPublic?.username && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void navigator.clipboard?.writeText(storefrontDirectUrl);
-                        showToast(`Copied storefront link (@${userPublic.username})`);
+                  <div className="flex flex-wrap items-center gap-2">
+                    {userPublic?.username && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(storefrontDirectUrl);
+                          showToast(`Copied storefront link (@${userPublic.username})`);
+                        }}
+                        className="font-mono-tabular text-xs font-semibold bk-primary-text hover:underline cursor-pointer break-all"
+                        title="Copy direct @username storefront link"
+                      >
+                        @{userPublic.username}
+                      </button>
+                    )}
+                    <VerificationTicksBadge
+                      grantedTicks={userPublic?.grantedTicks}
+                      legacyVerified={userPublic?.verificationStatus === 'verified'}
+                      teamRoleTitle={userPublic?.teamRoleTitle}
+                      subscriptionTier={userPublic?.subscriptionTier}
+                      showLabels
+                    />
+                    {userPublic?.phoneVerified && (
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                        <Phone className="h-3 w-3 shrink-0" />
+                        Phone Verified
+                      </span>
+                    )}
+                    <PresenceStatusBadge
+                      profile={{
+                        isOnline: privacySettings.showOnlineStatus !== false,
+                        lastActiveAt: userPublic?.lastActiveAt || Date.now(),
+                        privacySettings,
                       }}
-                      className="font-mono-tabular text-xs font-semibold bk-primary-text hover:underline cursor-pointer"
-                      title="Copy direct @username storefront link"
-                    >
-                      @{userPublic.username}
-                    </button>
-                  )}
-                  <VerificationTicksBadge
-                    grantedTicks={userPublic?.grantedTicks}
-                    legacyVerified={userPublic?.verificationStatus === 'verified'}
-                    teamRoleTitle={userPublic?.teamRoleTitle}
-                    subscriptionTier={userPublic?.subscriptionTier}
-                    showLabels
-                  />
-                  {userPublic?.phoneVerified && (
-                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-                      <Phone className="h-3 w-3" />
-                      Phone Verified
-                    </span>
-                  )}
-                  <PresenceStatusBadge
-                    profile={{
-                      isOnline: privacySettings.showOnlineStatus !== false,
-                      lastActiveAt: userPublic?.lastActiveAt || Date.now(),
-                      privacySettings,
-                    }}
-                    language={language}
-                    size="sm"
-                  />
+                      language={language}
+                      size="sm"
+                    />
+                  </div>
                 </div>
                 <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
                   {user.email} · {[countryHasIslands(homeCountry.code) ? island : '', activeCity.name, activeState.name, homeCountry.name].filter(Boolean).join(', ')}
@@ -2215,12 +2217,15 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
                       key={shop.id}
                       className="bk-surface flex items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-700 p-3"
                     >
-                      <div className="min-w-0">
-                        <p className="truncate text-xs font-bold text-slate-900 dark:text-white">
+                      <div className="min-w-0 space-y-0.5">
+                        <p className="text-sm font-bold leading-snug text-slate-900 dark:text-white break-words">
                           {shop.shopName}
                         </p>
-                        <p className="truncate text-[11px] font-semibold bk-primary-text">
-                          @{shop.shopUsername} · {shopProdCount} products · {sStats.followersCount} followers
+                        <p className="font-mono-tabular text-xs font-semibold bk-primary-text break-all">
+                          @{shop.shopUsername}
+                        </p>
+                        <p className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                          {shopProdCount} products · {sStats.followersCount} followers
                         </p>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
@@ -2567,7 +2572,7 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
                   <span>{uploadingVideo ? 'Uploading Video...' : 'Upload 10–15s Video'}</span>
                   <input
                     type="file"
-                    accept="video/mp4,video/webm"
+                    accept="video/*"
                     disabled={uploadingVideo}
                     onChange={(e) => void handleProfileVideoUpload(e)}
                     className="hidden"
@@ -3951,8 +3956,9 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
                 <div className="space-y-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bk-inset p-3.5">
                   {myReviewBreakdown.map((row) => (
                     <div key={row.stars} className="flex items-center gap-2 text-[11px]">
-                      <span className="w-8 font-mono-tabular font-semibold text-slate-700 dark:text-slate-300">
-                        {row.stars} ★
+                      <span className="inline-flex w-9 items-center gap-1 font-mono-tabular font-semibold text-slate-700 dark:text-slate-300">
+                        <span>{row.stars}</span>
+                        <Star className="h-3 w-3 fill-amber-400 text-amber-500 shrink-0" />
                       </span>
                       <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
                         <div

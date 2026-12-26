@@ -6,15 +6,47 @@ import type { PublicServiceRoutingConfig } from '../types/marketplace';
 
 let activeServiceRouting: PublicServiceRoutingConfig = DEFAULT_PUBLIC_SERVICE_ROUTING;
 
+// In-memory health caches so dead cloud providers or non-presign backends never stall repeat uploads
+const PROVIDER_COOLDOWN_MS = 10 * 60 * 1000;
+const PRESIGN_RELAY_CACHE_MS = 5 * 60 * 1000;
+const providerCooldownUntil = new Map<string, number>();
+let presignRelayCachedUntil = 0;
+
+function isProviderCoolingDown(providerId: string): boolean {
+  const until = providerCooldownUntil.get(providerId) || 0;
+  return until > Date.now();
+}
+
+function markProviderFailed(providerId: string): void {
+  if (!providerId || providerId === 'media_local' || providerId === 'local') return;
+  providerCooldownUntil.set(providerId, Date.now() + PROVIDER_COOLDOWN_MS);
+}
+
 /**
  * Keeps the browser uploader synchronized with Admin's Primary + Fallback provider routing.
  */
 export function setActiveServiceRoutingConfig(cfg: PublicServiceRoutingConfig): void {
+  const changed =
+    cfg.mediaPrimaryId !== activeServiceRouting.mediaPrimaryId ||
+    cfg.mediaFallbackId !== activeServiceRouting.mediaFallbackId ||
+    cfg.cloudinaryCloudName !== activeServiceRouting.cloudinaryCloudName ||
+    cfg.cloudinaryUploadPreset !== activeServiceRouting.cloudinaryUploadPreset;
   activeServiceRouting = cfg;
+  if (changed) {
+    providerCooldownUntil.clear();
+    presignRelayCachedUntil = 0;
+  }
 }
 
 export function getActiveServiceRoutingConfig(): PublicServiceRoutingConfig {
   return activeServiceRouting;
+}
+
+function normalizeProviderKey(providerId: string): string {
+  if (providerId === 'cloudinary') return 'media_cloudinary';
+  if (providerId === 'firebase_storage') return 'media_firebase_storage';
+  if (providerId === 'local') return 'media_local';
+  return providerId;
 }
 
 function generateRandomMediaName(ext: string): string {
@@ -30,20 +62,46 @@ function generateRandomMediaName(ext: string): string {
   return `${hex}.${ext}`;
 }
 
-function dataUrlToBlob(dataUrl: string): { blob: Blob; mimeType: string; ext: 'webp' | 'jpg' | 'png' } {
-  const match = /^data:(image\/(webp|jpeg|jpg|png));base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
-  if (!match) {
-    throw new Error('Unsupported image encoding.');
+export function isSupportedImageFile(file: File): boolean {
+  if (file.type && file.type.startsWith('image/')) return true;
+  return /\.(png|jpe?g|webp|gif|avif|bmp)$/i.test(file.name);
+}
+
+export function isSupportedVideoFile(file: File): boolean {
+  if (file.type && file.type.startsWith('video/')) return true;
+  return /\.(mp4|webm|mov|m4v|3gp|3gpp|mkv|avi)$/i.test(file.name);
+}
+
+function resolveVideoMimeAndExt(file: Blob): { mimeType: string; ext: string } {
+  const rawName = file instanceof File ? file.name.toLowerCase() : '';
+  const rawType = (file.type || '').toLowerCase().split(';')[0];
+
+  if (rawType === 'video/quicktime' || rawName.endsWith('.mov')) {
+    return { mimeType: 'video/quicktime', ext: 'mov' };
   }
-  const mimeType = match[1];
-  const rawExt = match[2];
-  const ext: 'webp' | 'jpg' | 'png' = rawExt === 'webp' ? 'webp' : rawExt === 'png' ? 'png' : 'jpg';
-  const binary = atob(match[3]);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) {
-    bytes[i] = binary.charCodeAt(i);
+  if (rawType === 'video/3gpp' || rawType === 'video/3gpp2' || rawName.endsWith('.3gp')) {
+    return { mimeType: 'video/3gpp', ext: '3gp' };
   }
-  return { blob: new Blob([bytes], { type: mimeType }), mimeType, ext };
+  if (rawType === 'video/webm' || rawName.endsWith('.webm')) {
+    return { mimeType: 'video/webm', ext: 'webm' };
+  }
+  if (rawType === 'video/x-m4v' || rawType === 'video/mp4' || rawName.endsWith('.mp4') || rawName.endsWith('.m4v')) {
+    return { mimeType: 'video/mp4', ext: 'mp4' };
+  }
+  if (rawType.includes('matroska') || rawName.endsWith('.mkv')) {
+    return { mimeType: 'video/x-matroska', ext: 'mkv' };
+  }
+  return { mimeType: rawType || 'video/mp4', ext: 'mp4' };
+}
+
+function resolveAudioMimeAndExt(file: Blob): { mimeType: string; ext: string } {
+  const rawType = (file.type || '').toLowerCase().split(';')[0];
+  if (rawType.includes('webm')) return { mimeType: 'audio/webm', ext: 'webm' };
+  if (rawType.includes('ogg')) return { mimeType: 'audio/ogg', ext: 'ogg' };
+  if (rawType.includes('wav')) return { mimeType: 'audio/wav', ext: 'wav' };
+  if (rawType.includes('mpeg') || rawType.includes('mp3')) return { mimeType: 'audio/mpeg', ext: 'mp3' };
+  if (rawType.includes('mp4') || rawType.includes('m4a')) return { mimeType: 'audio/mp4', ext: 'm4a' };
+  return { mimeType: rawType || 'audio/webm', ext: 'webm' };
 }
 
 async function tryPresignedDirectUpload(
@@ -52,16 +110,26 @@ async function tryPresignedDirectUpload(
   mimeType: string,
   mediaKind: 'image' | 'video' | 'audio'
 ): Promise<string | null> {
+  if (presignRelayCachedUntil > Date.now()) {
+    return null;
+  }
+
   try {
     const presignRes = await apiFetch('/api/uploads/presign', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ mediaKind, ext, sizeBytes: blob.size }),
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(3500),
     });
-    if (!presignRes.ok) return null;
+    if (!presignRes.ok) {
+      presignRelayCachedUntil = Date.now() + PRESIGN_RELAY_CACHE_MS;
+      return null;
+    }
     const contentType = presignRes.headers.get('content-type') || '';
-    if (!contentType.includes('application/json')) return null;
+    if (!contentType.includes('application/json')) {
+      presignRelayCachedUntil = Date.now() + PRESIGN_RELAY_CACHE_MS;
+      return null;
+    }
 
     const json = (await presignRes.json()) as {
       mode?: 'presigned_put' | 'cloudinary_signed' | 'server_relay';
@@ -71,7 +139,12 @@ async function tryPresignedDirectUpload(
       fields?: Record<string, string>;
     };
 
-    const uploadTimeoutMs = mediaKind === 'video' ? 25000 : 15000;
+    if (json.mode === 'server_relay') {
+      presignRelayCachedUntil = Date.now() + PRESIGN_RELAY_CACHE_MS;
+      return null;
+    }
+
+    const uploadTimeoutMs = mediaKind === 'video' ? 25000 : 12000;
 
     if (json.mode === 'presigned_put' && json.uploadUrl && json.publicUrl) {
       const putRes = await fetch(json.uploadUrl, {
@@ -113,6 +186,7 @@ async function tryCloudinaryUnsignedDirectUpload(
   ext: string,
   mediaKind: 'image' | 'video' | 'audio'
 ): Promise<string | null> {
+  if (isProviderCoolingDown('media_cloudinary')) return null;
   const cloudName = activeServiceRouting.cloudinaryCloudName?.trim();
   const uploadPreset = activeServiceRouting.cloudinaryUploadPreset?.trim();
   if (!cloudName || !uploadPreset) return null;
@@ -128,13 +202,17 @@ async function tryCloudinaryUnsignedDirectUpload(
       {
         method: 'POST',
         body: form,
-        signal: AbortSignal.timeout(mediaKind === 'video' ? 25000 : 15000),
+        signal: AbortSignal.timeout(mediaKind === 'video' ? 25000 : 12000),
       }
     );
-    if (!res.ok) return null;
+    if (!res.ok) {
+      markProviderFailed('media_cloudinary');
+      return null;
+    }
     const json = (await res.json()) as { secure_url?: string };
     return json.secure_url && json.secure_url.startsWith('https://') ? json.secure_url : null;
   } catch {
+    markProviderFailed('media_cloudinary');
     return null;
   }
 }
@@ -145,10 +223,11 @@ async function tryFirebaseStorageDirectUpload(
   mimeType: string,
   mediaKind: 'image' | 'video' | 'audio'
 ): Promise<string | null> {
+  if (isProviderCoolingDown('media_firebase_storage')) return null;
   const uid = auth.currentUser?.uid;
   if (!uid) return null;
 
-  const timeoutMs = mediaKind === 'video' ? 20000 : 8000;
+  const timeoutMs = mediaKind === 'video' ? 10000 : 3500;
   try {
     const folder = mediaKind === 'image' ? 'images' : mediaKind === 'video' ? 'videos' : 'audio';
     const fileRef = ref(storage, `bikay_media/${uid}/${folder}/${generateRandomMediaName(ext)}`);
@@ -156,12 +235,19 @@ async function tryFirebaseStorageDirectUpload(
       await uploadBytes(fileRef, blob, { contentType: mimeType });
       return getDownloadURL(fileRef);
     };
+    let timerId: number | undefined;
     const timeoutGuard = new Promise<null>((resolve) => {
-      setTimeout(() => resolve(null), timeoutMs);
+      timerId = window.setTimeout(() => resolve(null), timeoutMs);
     });
     const url = await Promise.race([uploadWork(), timeoutGuard]);
-    return url || null;
+    if (timerId !== undefined) window.clearTimeout(timerId);
+    if (!url) {
+      markProviderFailed('media_firebase_storage');
+      return null;
+    }
+    return url;
   } catch {
+    markProviderFailed('media_firebase_storage');
     return null;
   }
 }
@@ -171,12 +257,17 @@ async function tryDirectConfiguredProvider(
   blob: Blob,
   ext: string,
   mimeType: string,
-  mediaKind: 'image' | 'video' | 'audio'
+  mediaKind: 'image' | 'video' | 'audio',
+  tried: Set<string>
 ): Promise<string | null> {
-  if (providerId === 'media_cloudinary' || providerId === 'cloudinary') {
+  const key = normalizeProviderKey(providerId);
+  if (!key || key === 'media_local' || tried.has(key)) return null;
+  tried.add(key);
+
+  if (key === 'media_cloudinary') {
     return tryCloudinaryUnsignedDirectUpload(blob, ext, mediaKind);
   }
-  if (providerId === 'media_firebase_storage' || providerId === 'firebase_storage') {
+  if (key === 'media_firebase_storage') {
     return tryFirebaseStorageDirectUpload(blob, ext, mimeType, mediaKind);
   }
   return null;
@@ -192,6 +283,44 @@ async function blobToDataUrl(blob: Blob): Promise<string> {
     reader.onerror = () => reject(new Error('Failed to read selected file.'));
     reader.readAsDataURL(blob);
   });
+}
+
+async function tryRawBinaryServerUpload(
+  blob: Blob,
+  ext: string,
+  mimeType: string,
+  mediaKind: 'image' | 'video' | 'audio'
+): Promise<{ url: string; mediaType?: 'video' | 'audio'; sizeBytes: number } | null> {
+  try {
+    const res = await apiFetch(
+      `/api/uploads/raw?kind=${encodeURIComponent(mediaKind)}&ext=${encodeURIComponent(ext)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': mimeType || 'application/octet-stream' },
+        body: blob,
+        signal: AbortSignal.timeout(mediaKind === 'video' ? 45000 : 15000),
+      }
+    );
+    const ct = res.headers.get('content-type') || '';
+    if (res.ok && ct.includes('application/json')) {
+      const data = (await res.json()) as {
+        url?: string;
+        mediaType?: 'video' | 'audio';
+        sizeBytes?: number;
+        bytes?: number;
+      };
+      if (data.url) {
+        return {
+          url: data.url,
+          mediaType: data.mediaType,
+          sizeBytes: data.sizeBytes ?? data.bytes ?? blob.size,
+        };
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 async function isAnimatedWebp(file: File): Promise<boolean> {
@@ -211,40 +340,69 @@ async function isAnimatedWebp(file: File): Promise<boolean> {
   }
 }
 
+function canvasToBlobAsync(
+  canvas: HTMLCanvasElement,
+  mimeType: string,
+  quality: number
+): Promise<Blob | null> {
+  return new Promise((resolve) => {
+    try {
+      canvas.toBlob((blob) => resolve(blob), mimeType, quality);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
 async function uploadBlobWithCascade(
   blob: Blob,
   ext: string,
   mimeType: string,
-  fileName: string,
-  preEncodedDataUrl?: string
+  fileName: string
 ): Promise<string> {
-  // 1. Try direct browser upload to Primary (Firebase Storage / Cloudinary Unsigned)
+  const tried = new Set<string>();
+  const primaryKey = normalizeProviderKey(activeServiceRouting.mediaPrimaryId);
+
+  // 1. Direct browser upload to configured cloud Primary (if not media_local / cooling down)
   const primaryDirectUrl = await tryDirectConfiguredProvider(
-    activeServiceRouting.mediaPrimaryId,
+    primaryKey,
     blob,
     ext,
     mimeType,
-    'image'
+    'image',
+    tried
   );
   if (primaryDirectUrl) {
     return primaryDirectUrl;
   }
 
-  // 2. Try Server-Presigned Direct-to-Cloud Upload (Cloudflare R2 / S3 / GCS / Signed Cloudinary)
-  const presignedUrl = await tryPresignedDirectUpload(blob, ext, mimeType, 'image');
-  if (presignedUrl) {
-    return presignedUrl;
+  // 2. Server-Presigned Direct-to-Cloud Upload (skipped automatically when server_relay is cached)
+  if (primaryKey !== 'media_local') {
+    const presignedUrl = await tryPresignedDirectUpload(blob, ext, mimeType, 'image');
+    if (presignedUrl) {
+      return presignedUrl;
+    }
   }
 
-  // 3. Try Server Upload Relay (/api/uploads/image -> Primary -> Fallback -> Local ./uploads)
+  // 3. Fast raw binary relay (zero base64 overhead)
+  const rawCap = ext === 'gif' || ext === 'webp' ? 5 * 1024 * 1024 : 3 * 1024 * 1024;
+  if (blob.size <= rawCap) {
+    const rawSaved = await tryRawBinaryServerUpload(blob, ext, mimeType, 'image');
+    if (rawSaved?.url) {
+      return rawSaved.url;
+    }
+  }
+
+  // 4. Backward-compatible JSON relay fallback
   const relayCap = ext === 'gif' || ext === 'webp' ? 5 * 1024 * 1024 : 2 * 1024 * 1024;
   if (blob.size <= relayCap) {
     try {
-      const dataUrl = preEncodedDataUrl || (await blobToDataUrl(blob));
+      const dataUrl = await blobToDataUrl(blob);
       const res = await apiFetch('/api/uploads/image', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ dataUrl, fileName }),
+        signal: AbortSignal.timeout(15000),
       });
       const ct = res.headers.get('content-type') || '';
       if (res.ok && ct.includes('application/json')) {
@@ -256,33 +414,39 @@ async function uploadBlobWithCascade(
     }
   }
 
-  // 4. Backup Direct Provider Cascade (Vercel-safe fallback)
+  // 5. Untried backup direct cloud provider cascade
   const fallbackCandidates = [
     activeServiceRouting.mediaFallbackId,
     'media_cloudinary',
     'media_firebase_storage',
-  ].filter((id, idx, arr) => Boolean(id) && arr.indexOf(id) === idx);
+  ];
 
   for (const candidate of fallbackCandidates) {
-    const backupUrl = await tryDirectConfiguredProvider(candidate, blob, ext, mimeType, 'image');
+    const backupUrl = await tryDirectConfiguredProvider(
+      candidate,
+      blob,
+      ext,
+      mimeType,
+      'image',
+      tried
+    );
     if (backupUrl) return backupUrl;
   }
 
   throw new Error(
-    'Image upload unavailable right now. Please sign in or keep animated GIF/WebP files under 5 MB.'
+    'Image upload unavailable right now. Please sign in and try again (photos under 3 MB, GIFs under 5 MB).'
   );
 }
 
 /**
- * Client-side image compression and resilient multi-provider upload utility.
- * Automatically preserves animated GIF and animated WebP frames when `preserveAnimation`
- * is enabled (default true) so avatars and animated wall covers keep full motion!
+ * Fast client-side image compression (async `canvas.toBlob` WebP/JPEG) and resilient
+ * multi-provider upload utility. Preserves animated GIF and WebP motion when requested.
  */
 export async function compressAndUploadImage(
   file: File,
   options?: { preserveAnimation?: boolean; maxDim?: number }
 ): Promise<string> {
-  if (!file.type.startsWith('image/')) {
+  if (!isSupportedImageFile(file)) {
     throw new Error('Please choose a valid image or animated GIF/WebP file.');
   }
 
@@ -304,11 +468,11 @@ export async function compressAndUploadImage(
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
       el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('Could not decode selected image.'));
+      el.onerror = () => reject(new Error('Could not decode selected image. Try JPG, PNG, or WebP.'));
       el.src = bitmapUrl;
     });
 
-    const maxDim = options?.maxDim ?? 1600;
+    const maxDim = options?.maxDim ?? 1440;
     const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
     const targetW = Math.max(1, Math.round(img.width * scale));
     const targetH = Math.max(1, Math.round(img.height * scale));
@@ -322,23 +486,29 @@ export async function compressAndUploadImage(
     }
     ctx.drawImage(img, 0, 0, targetW, targetH);
 
-    const encodeAtQuality = (q: number): string => {
-      const webp = canvas.toDataURL('image/webp', q);
-      if (webp.startsWith('data:image/webp')) return webp;
-      return canvas.toDataURL('image/jpeg', q);
+    // Prefer native async WebP blob; gracefully fall back to JPEG blob
+    const encodeBlob = async (q: number): Promise<{ blob: Blob; mimeType: string; ext: 'webp' | 'jpg' }> => {
+      const webpBlob = await canvasToBlobAsync(canvas, 'image/webp', q);
+      if (webpBlob && webpBlob.type === 'image/webp' && webpBlob.size > 0) {
+        return { blob: webpBlob, mimeType: 'image/webp', ext: 'webp' };
+      }
+      const jpgBlob = await canvasToBlobAsync(canvas, 'image/jpeg', q);
+      if (jpgBlob && jpgBlob.size > 0) {
+        return { blob: jpgBlob, mimeType: 'image/jpeg', ext: 'jpg' };
+      }
+      throw new Error('Could not compress selected image.');
     };
 
-    const maxDataUrlLen = 2_450_000;
-    let dataUrl = encodeAtQuality(0.84);
-    if (dataUrl.length > maxDataUrlLen) {
-      dataUrl = encodeAtQuality(0.68);
+    const maxBytes = 1_850_000;
+    let encoded = await encodeBlob(0.82);
+    if (encoded.blob.size > maxBytes) {
+      encoded = await encodeBlob(0.66);
     }
-    if (dataUrl.length > maxDataUrlLen) {
-      dataUrl = encodeAtQuality(0.5);
+    if (encoded.blob.size > maxBytes) {
+      encoded = await encodeBlob(0.48);
     }
 
-    const { blob, mimeType, ext } = dataUrlToBlob(dataUrl);
-    return uploadBlobWithCascade(blob, ext, mimeType, file.name, dataUrl);
+    return uploadBlobWithCascade(encoded.blob, encoded.ext, encoded.mimeType, file.name);
   } finally {
     URL.revokeObjectURL(bitmapUrl);
   }
@@ -354,7 +524,7 @@ export function getVideoDurationSeconds(file: Blob): Promise<number> {
     video.preload = 'metadata';
     const timer = window.setTimeout(() => {
       URL.revokeObjectURL(url);
-      reject(new Error('Timed out reading video length. Try a shorter MP4 or WebM clip.'));
+      reject(new Error('Timed out reading video length. Try a shorter MP4, MOV, or WebM clip.'));
     }, 6000);
 
     video.onloadedmetadata = () => {
@@ -366,7 +536,7 @@ export function getVideoDurationSeconds(file: Blob): Promise<number> {
     video.onerror = () => {
       window.clearTimeout(timer);
       URL.revokeObjectURL(url);
-      reject(new Error('Could not read video metadata. Use MP4 or WebM format.'));
+      reject(new Error('Could not read video metadata. Use MP4, MOV, or WebM format.'));
     };
     video.src = url;
   });
@@ -379,8 +549,8 @@ export async function uploadProfileShortVideo(
   file: File,
   maxDurationSec = 15.5
 ): Promise<{ url: string; durationSec: number; sizeBytes: number }> {
-  if (!file.type.startsWith('video/')) {
-    throw new Error('Please choose a valid MP4 or WebM short video.');
+  if (!isSupportedVideoFile(file)) {
+    throw new Error('Please choose a valid MP4, MOV, or WebM short video.');
   }
   const durationSec = await getVideoDurationSeconds(file);
   if (durationSec > maxDurationSec) {
@@ -397,83 +567,73 @@ export async function uploadProfileShortVideo(
 }
 
 /**
- * Uploads a short listing walkaround video (MP4/WebM) or chat voice note
- * using direct-to-cloud uploads first (bypassing Vercel's 4.5 MB payload cap)
- * with automatic backup fallback and server relay support.
+ * Uploads a listing walkaround video (MP4/WebM/MOV/3GP) or chat voice note
+ * using a fast raw binary relay (zero base64 overhead, up to 15 MB video) with
+ * automatic cloud provider cascade and cooldown skipping.
  */
 export async function uploadMediaFile(
   file: Blob,
   kind: 'video' | 'audio'
 ): Promise<{ url: string; mediaType: 'video' | 'audio'; sizeBytes: number }> {
   const directCloudCap = 25 * 1024 * 1024;
-  const serverRelayCap = kind === 'video' ? 6 * 1024 * 1024 : 2 * 1024 * 1024;
+  const rawServerCap = kind === 'video' ? 15 * 1024 * 1024 : 2 * 1024 * 1024;
+  const jsonRelayCap = kind === 'video' ? 6 * 1024 * 1024 : 2 * 1024 * 1024;
 
-  if (file.size < 64 || file.size > (kind === 'video' ? directCloudCap : serverRelayCap)) {
+  if (file.size < 64 || file.size > (kind === 'video' ? directCloudCap : rawServerCap)) {
     throw new Error(
       kind === 'video'
-        ? 'Video walkaround must be 25 MB or smaller (MP4/WebM).'
+        ? 'Video must be 15 MB or smaller (up to 25 MB with Cloud CDN).'
         : 'Voice note must be 2 MB or smaller.'
     );
   }
 
-  const mimeType = file.type || (kind === 'video' ? 'video/mp4' : 'audio/webm');
-  const ext = mimeType.includes('webm')
-    ? 'webm'
-    : mimeType.includes('mp4')
-    ? kind === 'video'
-      ? 'mp4'
-      : 'm4a'
-    : mimeType.includes('quicktime')
-    ? 'mov'
-    : mimeType.includes('3gpp')
-    ? '3gp'
-    : mimeType.includes('matroska') || mimeType.includes('mkv')
-    ? 'mkv'
-    : mimeType.includes('ogg')
-    ? 'ogg'
-    : mimeType.includes('wav')
-    ? 'wav'
-    : mimeType.includes('mpeg') || mimeType.includes('mp3')
-    ? 'mp3'
-    : kind === 'video'
-    ? 'mp4'
-    : 'webm';
+  const { mimeType, ext } =
+    kind === 'video' ? resolveVideoMimeAndExt(file) : resolveAudioMimeAndExt(file);
+  const tried = new Set<string>();
+  const primaryKey = normalizeProviderKey(activeServiceRouting.mediaPrimaryId);
 
-  // 1. Direct configured browser provider (Firebase Storage / Cloudinary Unsigned)
+  // 1. Direct configured cloud provider (skipped when media_local or cooling down)
   const primaryDirect = await tryDirectConfiguredProvider(
-    activeServiceRouting.mediaPrimaryId,
+    primaryKey,
     file,
     ext,
     mimeType,
-    kind
+    kind,
+    tried
   );
   if (primaryDirect) {
     return { url: primaryDirect, mediaType: kind, sizeBytes: file.size };
   }
 
   // 2. Signed Presigned Direct PUT / Cloudinary Signed Upload
-  const presignedUrl = await tryPresignedDirectUpload(file, ext, mimeType, kind);
-  if (presignedUrl) {
-    return { url: presignedUrl, mediaType: kind, sizeBytes: file.size };
+  if (primaryKey !== 'media_local') {
+    const presignedUrl = await tryPresignedDirectUpload(file, ext, mimeType, kind);
+    if (presignedUrl) {
+      return { url: presignedUrl, mediaType: kind, sizeBytes: file.size };
+    }
   }
 
-  // 3. Server Upload Relay when within relay size limits
-  if (file.size <= serverRelayCap) {
-    try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => {
-          if (typeof reader.result === 'string') resolve(reader.result);
-          else reject(new Error('Could not read media file.'));
-        };
-        reader.onerror = () => reject(new Error('Failed to read media file.'));
-        reader.readAsDataURL(file);
-      });
+  // 3. Fast raw binary relay (zero base64 overhead, up to 15 MB video / 2 MB audio)
+  if (file.size <= rawServerCap) {
+    const rawSaved = await tryRawBinaryServerUpload(file, ext, mimeType, kind);
+    if (rawSaved?.url) {
+      return {
+        url: rawSaved.url,
+        mediaType: rawSaved.mediaType || kind,
+        sizeBytes: rawSaved.sizeBytes,
+      };
+    }
+  }
 
+  // 4. Backward-compatible JSON relay fallback (<= 6 MB video / <= 2 MB audio)
+  if (file.size <= jsonRelayCap) {
+    try {
+      const dataUrl = await blobToDataUrl(file);
       const res = await apiFetch('/api/uploads/media', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ dataUrl, kind }),
+        signal: AbortSignal.timeout(30000),
       });
       const ct = res.headers.get('content-type') || '';
       if (res.ok && ct.includes('application/json')) {
@@ -495,23 +655,30 @@ export async function uploadMediaFile(
     }
   }
 
-  // 4. Backup Direct Provider Cascade
+  // 5. Untried backup direct cloud provider cascade
   const fallbackCandidates = [
     activeServiceRouting.mediaFallbackId,
     'media_cloudinary',
     'media_firebase_storage',
-  ].filter((id, idx, arr) => Boolean(id) && arr.indexOf(id) === idx);
+  ];
 
   for (const candidate of fallbackCandidates) {
-    const backupUrl = await tryDirectConfiguredProvider(candidate, file, ext, mimeType, kind);
+    const backupUrl = await tryDirectConfiguredProvider(
+      candidate,
+      file,
+      ext,
+      mimeType,
+      kind,
+      tried
+    );
     if (backupUrl) {
       return { url: backupUrl, mediaType: kind, sizeBytes: file.size };
     }
   }
 
   throw new Error(
-    file.size > serverRelayCap
-      ? 'Videos over 6 MB require Firebase Storage, Cloudinary, or Cloudflare R2 configured in Admin → Service Providers.'
-      : `${kind === 'video' ? 'Video' : 'Voice note'} upload failed. Please configure a Cloud Storage provider in Admin → Service Providers.`
+    file.size > rawServerCap
+      ? 'Videos over 15 MB require Cloud Storage (R2, Cloudinary, or Firebase Storage) in Admin → Service Providers.'
+      : `${kind === 'video' ? 'Video' : 'Voice note'} upload failed. Please sign in and try a shorter MP4, MOV, or WebM clip.`
   );
 }

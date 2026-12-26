@@ -39,8 +39,13 @@ import {
 } from 'lucide-react';
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { apiFetch } from '../lib/apiClient';
-import { db } from '../lib/firebase';
-import { compressAndUploadImage, uploadMediaFile } from '../lib/imageUploader';
+import { auth, db } from '../lib/firebase';
+import {
+  compressAndUploadImage,
+  isSupportedImageFile,
+  isSupportedVideoFile,
+  uploadMediaFile,
+} from '../lib/imageUploader';
 import { toSafeExternalUrl, toSafeMediaUrl } from '../lib/urlSafety';
 import {
   buildSmartDescription,
@@ -152,6 +157,375 @@ function readSellDraft(): SavedSellDraft | null {
   }
 }
 
+const ALLOWED_HUB_IDS = new Set([
+  'hub_products',
+  'hub_motors',
+  'hub_real_estate',
+  'hub_jobs',
+  'hub_services',
+  'hub_business',
+  'hub_agriculture',
+  'hub_lifestyle',
+  'hub_community',
+]);
+
+const ALLOWED_AREA_UNITS = new Set([
+  'sqft',
+  'sqyd',
+  'sqm',
+  'marla',
+  'kanal',
+  'acre',
+  'hectare',
+  'katha_bd',
+  'decimal_bd',
+  'ropani_np',
+  'aana_np',
+  'paisa_np',
+  'daam_np',
+  'bigha_np',
+  'kattha_np',
+  'dhur_np',
+  'km',
+  'mi',
+]);
+
+const ALLOWED_LISTING_KEYS = new Set([
+  'id', 'sellerId', 'sellerName', 'sellerUsername', 'sellerVerified', 'vertical',
+  'listingMode', 'codAvailable', 'storeName', 'shopId', 'shopUsername', 'buyLink', 'hashtags', 'stockQty',
+  'variants', 'boostTier', 'boostExpiresAt', 'autoRelist', 'previousPrice', 'safeZoneLabel',
+  'title', 'description', 'category', 'subcategory',
+  'hubId', 'categoryId', 'subcategoryId', 'productTypeId',
+  'dynamicAttributes', 'areaValue', 'areaUnit', 'schemaVersion',
+  'condition', 'price', 'currency',
+  'countryCode', 'state', 'city', 'village', 'lat', 'lng', 'imageUrls', 'videoUrl',
+  'status', 'moderationNote', 'aiQualitySummary', 'seoKeywords',
+  'listingIntent', 'bedrooms', 'areaSqFt', 'makeModel', 'modelYear',
+  'mileageKm', 'fuelType', 'viewsCount',
+  'sourceFeedId', 'sourceFeedName', 'externalSourceId', 'sourceUrl', 'lastSyncedAt', 'expiresAt', 'addedByAdminUid',
+  'createdAt', 'updatedAt',
+]);
+
+const REQUIRED_LISTING_KEYS = [
+  'id', 'sellerId', 'sellerName', 'sellerVerified', 'vertical', 'title',
+  'description', 'category', 'condition', 'price', 'currency',
+  'countryCode', 'state', 'city', 'lat', 'lng', 'imageUrls', 'status',
+  'viewsCount', 'createdAt', 'updatedAt',
+];
+
+const ALLOWED_LISTING_CATEGORIES = new Set<string>(
+  CATEGORY_CATALOG.map((c) => c.category)
+);
+const ALLOWED_CURRENCIES = new Set<string>(CURRENCIES);
+
+function collectListingRuleFailures(
+  payload: Record<string, unknown>,
+  listingId: string
+): string[] {
+  const fails: string[] = [];
+  const keys = Object.keys(payload);
+  for (const req of REQUIRED_LISTING_KEYS) {
+    if (!(req in payload)) fails.push(`missing:${req}`);
+  }
+  for (const k of keys) {
+    if (!ALLOWED_LISTING_KEYS.has(k)) fails.push(`extraKey:${k}`);
+  }
+  if (!BLUEPRINT_LIMITS.ID_PATTERN.test(listingId)) fails.push('invalid:listingId');
+  if (payload.id !== listingId) fails.push('mismatch:id');
+  if (typeof payload.sellerId !== 'string' || !BLUEPRINT_LIMITS.ID_PATTERN.test(payload.sellerId)) {
+    fails.push('invalid:sellerId');
+  }
+  if (
+    typeof payload.sellerName !== 'string' ||
+    payload.sellerName.length < 1 ||
+    payload.sellerName.length > 80
+  ) {
+    fails.push('invalid:sellerName');
+  }
+  if (
+    'sellerUsername' in payload &&
+    (typeof payload.sellerUsername !== 'string' || payload.sellerUsername.length > 32)
+  ) {
+    fails.push('invalid:sellerUsername');
+  }
+  if (typeof payload.sellerVerified !== 'boolean') fails.push('invalid:sellerVerified');
+  if (!['products', 'real_estate', 'auto'].includes(String(payload.vertical))) {
+    fails.push('invalid:vertical');
+  }
+  if (
+    'listingMode' in payload &&
+    !['classified_ad', 'store_product'].includes(String(payload.listingMode))
+  ) {
+    fails.push('invalid:listingMode');
+  }
+  if ('codAvailable' in payload && typeof payload.codAvailable !== 'boolean') {
+    fails.push('invalid:codAvailable');
+  }
+  if (
+    'storeName' in payload &&
+    (typeof payload.storeName !== 'string' || payload.storeName.length > 80)
+  ) {
+    fails.push('invalid:storeName');
+  }
+  if (
+    'shopId' in payload &&
+    (typeof payload.shopId !== 'string' || payload.shopId.length > 128)
+  ) {
+    fails.push('invalid:shopId');
+  }
+  if (
+    'buyLink' in payload &&
+    (typeof payload.buyLink !== 'string' || payload.buyLink.length > 500)
+  ) {
+    fails.push('invalid:buyLink');
+  }
+  if (
+    'stockQty' in payload &&
+    (typeof payload.stockQty !== 'number' ||
+      !Number.isFinite(payload.stockQty) ||
+      payload.stockQty < 1 ||
+      payload.stockQty > 10000)
+  ) {
+    fails.push('invalid:stockQty');
+  }
+  if (
+    'variants' in payload &&
+    (!Array.isArray(payload.variants) ||
+      payload.variants.length > 12 ||
+      payload.variants.some((v) => typeof v !== 'string' || v.length > 40))
+  ) {
+    fails.push('invalid:variants');
+  }
+  if ('autoRelist' in payload && typeof payload.autoRelist !== 'boolean') {
+    fails.push('invalid:autoRelist');
+  }
+  if (
+    'safeZoneLabel' in payload &&
+    (typeof payload.safeZoneLabel !== 'string' || payload.safeZoneLabel.length > 80)
+  ) {
+    fails.push('invalid:safeZoneLabel');
+  }
+  if (
+    typeof payload.title !== 'string' ||
+    payload.title.length < 3 ||
+    payload.title.length > 120
+  ) {
+    fails.push('invalid:title');
+  }
+  if (
+    typeof payload.description !== 'string' ||
+    payload.description.length < 10 ||
+    payload.description.length > 1500
+  ) {
+    fails.push('invalid:description');
+  }
+  if (!ALLOWED_LISTING_CATEGORIES.has(String(payload.category))) {
+    fails.push('invalid:category');
+  }
+  if (
+    'subcategory' in payload &&
+    (typeof payload.subcategory !== 'string' || payload.subcategory.length > 64)
+  ) {
+    fails.push('invalid:subcategory');
+  }
+  if (!['New', 'Like New', 'Good', 'Fair'].includes(String(payload.condition))) {
+    fails.push('invalid:condition');
+  }
+  if (
+    typeof payload.price !== 'number' ||
+    !Number.isFinite(payload.price) ||
+    payload.price <= 0 ||
+    payload.price > 100000000000
+  ) {
+    fails.push('invalid:price');
+  }
+  if (!ALLOWED_CURRENCIES.has(String(payload.currency))) {
+    fails.push('invalid:currency');
+  }
+  if (typeof payload.countryCode !== 'string' || !/^[A-Z]{2}$/.test(payload.countryCode)) {
+    fails.push('invalid:countryCode');
+  }
+  if (typeof payload.state !== 'string' || payload.state.length < 1 || payload.state.length > 80) {
+    fails.push('invalid:state');
+  }
+  if (typeof payload.city !== 'string' || payload.city.length < 1 || payload.city.length > 80) {
+    fails.push('invalid:city');
+  }
+  if (
+    'village' in payload &&
+    (typeof payload.village !== 'string' || payload.village.length > 80)
+  ) {
+    fails.push('invalid:village');
+  }
+  if (
+    typeof payload.lat !== 'number' ||
+    !Number.isFinite(payload.lat) ||
+    payload.lat < -90 ||
+    payload.lat > 90
+  ) {
+    fails.push('invalid:lat');
+  }
+  if (
+    typeof payload.lng !== 'number' ||
+    !Number.isFinite(payload.lng) ||
+    payload.lng < -180 ||
+    payload.lng > 180
+  ) {
+    fails.push('invalid:lng');
+  }
+  if (
+    !Array.isArray(payload.imageUrls) ||
+    payload.imageUrls.length > 5 ||
+    payload.imageUrls.some((u) => typeof u !== 'string' || u.length > 500)
+  ) {
+    fails.push('invalid:imageUrls');
+  }
+  if (
+    'videoUrl' in payload &&
+    (typeof payload.videoUrl !== 'string' || payload.videoUrl.length > 500)
+  ) {
+    fails.push('invalid:videoUrl');
+  }
+  if (
+    'moderationNote' in payload &&
+    (typeof payload.moderationNote !== 'string' || payload.moderationNote.length > 300)
+  ) {
+    fails.push('invalid:moderationNote');
+  }
+  if (
+    'aiQualitySummary' in payload &&
+    (typeof payload.aiQualitySummary !== 'string' || payload.aiQualitySummary.length > 240)
+  ) {
+    fails.push('invalid:aiQualitySummary');
+  }
+  if (
+    'hashtags' in payload &&
+    (!Array.isArray(payload.hashtags) ||
+      payload.hashtags.length > 5 ||
+      payload.hashtags.some((h) => typeof h !== 'string' || h.length > 40))
+  ) {
+    fails.push('invalid:hashtags');
+  }
+  if (
+    'seoKeywords' in payload &&
+    (!Array.isArray(payload.seoKeywords) ||
+      payload.seoKeywords.length > 8 ||
+      payload.seoKeywords.some((kw) => typeof kw !== 'string' || kw.length > 40))
+  ) {
+    fails.push('invalid:seoKeywords');
+  }
+  if ('hubId' in payload && !ALLOWED_HUB_IDS.has(String(payload.hubId))) {
+    fails.push('invalid:hubId');
+  }
+  if (
+    'categoryId' in payload &&
+    (typeof payload.categoryId !== 'string' ||
+      payload.categoryId.length > 64 ||
+      !/^[a-z0-9_]+$/.test(payload.categoryId))
+  ) {
+    fails.push('invalid:categoryId');
+  }
+  if (
+    'subcategoryId' in payload &&
+    (typeof payload.subcategoryId !== 'string' ||
+      payload.subcategoryId.length > 80 ||
+      !/^[a-z0-9_]+$/.test(payload.subcategoryId))
+  ) {
+    fails.push('invalid:subcategoryId');
+  }
+  if (
+    'schemaVersion' in payload &&
+    (typeof payload.schemaVersion !== 'string' || payload.schemaVersion.length > 24)
+  ) {
+    fails.push('invalid:schemaVersion');
+  }
+  if (
+    'dynamicAttributes' in payload &&
+    (!payload.dynamicAttributes ||
+      typeof payload.dynamicAttributes !== 'object' ||
+      Array.isArray(payload.dynamicAttributes) ||
+      Object.keys(payload.dynamicAttributes as Record<string, unknown>).length > 24)
+  ) {
+    fails.push('invalid:dynamicAttributes');
+  }
+  if (
+    'areaValue' in payload &&
+    (typeof payload.areaValue !== 'number' ||
+      !Number.isFinite(payload.areaValue) ||
+      payload.areaValue <= 0 ||
+      payload.areaValue > 10000000)
+  ) {
+    fails.push('invalid:areaValue');
+  }
+  if ('areaUnit' in payload && !ALLOWED_AREA_UNITS.has(String(payload.areaUnit))) {
+    fails.push('invalid:areaUnit');
+  }
+  if (
+    'areaSqFt' in payload &&
+    (typeof payload.areaSqFt !== 'number' ||
+      !Number.isFinite(payload.areaSqFt) ||
+      payload.areaSqFt <= 0 ||
+      payload.areaSqFt > 10000000)
+  ) {
+    fails.push('invalid:areaSqFt');
+  }
+  if (
+    'bedrooms' in payload &&
+    (typeof payload.bedrooms !== 'number' ||
+      !Number.isFinite(payload.bedrooms) ||
+      payload.bedrooms < 0 ||
+      payload.bedrooms > 50)
+  ) {
+    fails.push('invalid:bedrooms');
+  }
+  if (
+    'listingIntent' in payload &&
+    !['For Sale', 'For Rent'].includes(String(payload.listingIntent))
+  ) {
+    fails.push('invalid:listingIntent');
+  }
+  if (
+    'makeModel' in payload &&
+    (typeof payload.makeModel !== 'string' || payload.makeModel.length > 80)
+  ) {
+    fails.push('invalid:makeModel');
+  }
+  if (
+    'modelYear' in payload &&
+    (typeof payload.modelYear !== 'number' ||
+      !Number.isFinite(payload.modelYear) ||
+      payload.modelYear < 1900 ||
+      payload.modelYear > 2035)
+  ) {
+    fails.push('invalid:modelYear');
+  }
+  if (
+    'mileageKm' in payload &&
+    (typeof payload.mileageKm !== 'number' ||
+      !Number.isFinite(payload.mileageKm) ||
+      payload.mileageKm < 0 ||
+      payload.mileageKm > 5000000)
+  ) {
+    fails.push('invalid:mileageKm');
+  }
+  if (
+    'fuelType' in payload &&
+    !['Petrol', 'Diesel', 'Electric', 'Hybrid'].includes(String(payload.fuelType))
+  ) {
+    fails.push('invalid:fuelType');
+  }
+  if (
+    'shopUsername' in payload &&
+    (typeof payload.shopUsername !== 'string' ||
+      (payload.shopUsername !== '' && !BLUEPRINT_LIMITS.USERNAME_PATTERN.test(payload.shopUsername)))
+  ) {
+    fails.push('invalid:shopUsername');
+  }
+  if (payload.status !== 'pending_verification') fails.push('invalid:status');
+  if (payload.viewsCount !== 0) fails.push('invalid:viewsCount');
+  return fails;
+}
+
 /**
  * 15-Second "Snap & Sell" Studio:
  * - Default single-screen canvas: Snap/upload photos -> Title (auto-picks category) -> Price & Condition -> Publish.
@@ -218,6 +592,9 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
   const initCategory = initCategories[0];
   const initSubcategory = getSubcategoriesForCategory(initCategory)[0] || '';
 
+  const [activeStep, setActiveStep] = useState<1 | 2 | 3>(1);
+  const [showVideoSection, setShowVideoSection] = useState(false);
+  const [showBrandSpecs, setShowBrandSpecs] = useState(false);
   const [showCategoryPicker, setShowCategoryPicker] = useState(false);
   const [showClonePicker, setShowClonePicker] = useState(false);
   const [listingMode, setListingMode] = useState<ListingMode>(initialMode);
@@ -886,7 +1263,7 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
   };
 
   const processPhotoFiles = async (files: File[]) => {
-    const imageFiles = files.filter((f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif)$/i.test(f.name));
+    const imageFiles = files.filter(isSupportedImageFile);
     if (imageFiles.length === 0) {
       showToast('Select PNG, JPG, WebP, or GIF photo files.');
       return;
@@ -900,21 +1277,32 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
     setUploadingPhotos(true);
     setPhotoUploadProgress({ current: 0, total: batch.length });
     const uploaded: string[] = [];
+    let completed = 0;
     let lastErrorMsg = '';
     try {
-      for (let i = 0; i < batch.length; i += 1) {
-        setPhotoUploadProgress({ current: i + 1, total: batch.length });
-        try {
-          const uploadedUrl = await compressAndUploadImage(batch[i]);
-          uploaded.push(uploadedUrl);
-          setImageUrls((prev) =>
-            prev.includes(uploadedUrl) ? prev : [...prev, uploadedUrl].slice(0, BLUEPRINT_LIMITS.MAX_IMAGES)
-          );
-        } catch (err) {
-          lastErrorMsg = err instanceof Error ? err.message : 'Photo upload failed';
-          recordSupportBreadcrumb('listing_photo_upload', lastErrorMsg);
+      const concurrency = Math.min(3, batch.length);
+      let cursor = 0;
+      const runWorker = async () => {
+        while (cursor < batch.length) {
+          const idx = cursor;
+          cursor += 1;
+          const file = batch[idx];
+          try {
+            const uploadedUrl = await compressAndUploadImage(file);
+            uploaded.push(uploadedUrl);
+            setImageUrls((prev) =>
+              prev.includes(uploadedUrl) ? prev : [...prev, uploadedUrl].slice(0, BLUEPRINT_LIMITS.MAX_IMAGES)
+            );
+          } catch (err) {
+            lastErrorMsg = err instanceof Error ? err.message : 'Photo upload failed';
+            recordSupportBreadcrumb('listing_photo_upload', lastErrorMsg);
+          } finally {
+            completed += 1;
+            setPhotoUploadProgress({ current: completed, total: batch.length });
+          }
         }
-      }
+      };
+      await Promise.all(Array.from({ length: concurrency }, () => runWorker()));
       if (uploaded.length > 0) {
         setShowPresetPhotos(false);
         showToast(
@@ -978,19 +1366,20 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
   };
 
   const processVideoFile = async (file: File) => {
-    const normalizedType = file.type.toLowerCase();
-    const isAllowedVideo =
-      normalizedType.startsWith('video/') ||
-      (!normalizedType && /\.(mp4|webm|mov|m4v|3gp|3gpp|mkv|avi)$/i.test(file.name));
-    if (!isAllowedVideo) {
-      showToast('Please choose or record a valid video file.');
+    if (!isSupportedVideoFile(file)) {
+      showToast('Please choose or record a valid video file (MP4, MOV, WebM, 3GP).');
+      return;
+    }
+    if (file.size > 25 * 1024 * 1024) {
+      showToast('Video is too large. Please keep it under 15 MB (or 25 MB with Cloud CDN).');
       return;
     }
     setUploadingVideo(true);
+    setFormError(null);
     try {
       const res = await uploadMediaFile(file, 'video');
       setVideoUrl(res.url);
-      showToast('Video walkaround uploaded!');
+      showToast('Video uploaded!');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Video upload failed';
       recordSupportBreadcrumb('listing_video_upload', msg);
@@ -1145,15 +1534,18 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
     const numPrice = Number(price);
 
     if (cleanTitle.length < BLUEPRINT_LIMITS.TITLE_MIN) {
+      setActiveStep(2);
       setFormError('Enter an item or ad title (at least 3 characters).');
       return;
     }
     if (cleanDesc.length < BLUEPRINT_LIMITS.DESCRIPTION_MIN) {
+      setActiveStep(3);
       setShowMoreDetails(true);
       setFormError('Description must be at least 10 characters (or leave it empty to auto-write).');
       return;
     }
     if (!Number.isFinite(numPrice) || numPrice <= 0 || numPrice > 1000000000) {
+      setActiveStep(3);
       setFormError('Enter a valid price above 0.');
       return;
     }
@@ -1177,6 +1569,7 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
     );
     const parsedStock = Math.max(1, Math.min(10000, Math.round(Number(stockQty) || 1)));
     if (listingMode === 'store_product' && cleanStoreName.length < 2) {
+      setActiveStep(2);
       setFormError('Enter your Store Name to publish a Store Product with COD.');
       return;
     }
@@ -1212,7 +1605,7 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
       .slice(0, 10);
 
     const listingId = `lst_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    const marketCountryCode = userPublic.countryCode || homeCountry.code;
+    const marketCountryCode = (userPublic.countryCode || homeCountry.code).trim().toUpperCase();
     const cleanSubcategory = subcategory.trim().slice(0, 64);
 
     const baseKeywords = (
@@ -1238,7 +1631,7 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
       .filter(Boolean);
 
     const finalHashtags = hashtagsList
-      .map((h) => h.trim().toLowerCase())
+      .map((h) => h.trim().toLowerCase().slice(0, 40))
       .filter(Boolean)
       .slice(0, BLUEPRINT_LIMITS.MAX_HASHTAGS);
 
@@ -1260,6 +1653,10 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
       )
     ).slice(0, BLUEPRINT_LIMITS.MAX_KEYWORDS);
 
+    let lastPayloadForDiag: Record<string, unknown> | null = null;
+    let retryCode: string | null = null;
+    let stage2Code: string | null = null;
+    let stage3Code: string | null = null;
     setSubmitting(true);
     try {
       try {
@@ -1291,10 +1688,30 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
         // Non-blocking fallback
       }
 
+      const safeState = (activeState.name.trim() || homeCountry.states[0]?.name || 'State').slice(
+        0,
+        BLUEPRINT_LIMITS.STATE_MAX
+      );
+      const safeCity = (cityName.trim() || activeCity.name.trim() || 'City').slice(
+        0,
+        BLUEPRINT_LIMITS.CITY_MAX
+      );
+      const safeLat =
+        Number.isFinite(effectiveCoords.lat) && effectiveCoords.lat >= -90 && effectiveCoords.lat <= 90
+          ? effectiveCoords.lat
+          : activeCity.lat;
+      const safeLng =
+        Number.isFinite(effectiveCoords.lng) && effectiveCoords.lng >= -180 && effectiveCoords.lng <= 180
+          ? effectiveCoords.lng
+          : activeCity.lng;
+
       const payload: Record<string, unknown> = {
         id: listingId,
         sellerId: user.uid,
-        sellerName: (userPublic.displayName || user.displayName || 'Bikay Seller').slice(0, 80),
+        sellerName: (userPublic.displayName?.trim() || user.displayName?.trim() || 'Bikay Seller').slice(
+          0,
+          80
+        ),
         sellerVerified: userPublic.verificationStatus === 'verified',
         listingMode,
         vertical,
@@ -1305,11 +1722,11 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
         price: numPrice,
         currency,
         countryCode: marketCountryCode,
-        state: activeState.name.slice(0, BLUEPRINT_LIMITS.STATE_MAX),
-        city: (cityName.trim() || activeCity.name).slice(0, BLUEPRINT_LIMITS.CITY_MAX),
+        state: safeState,
+        city: safeCity,
         village: cleanVillage,
-        lat: effectiveCoords.lat,
-        lng: effectiveCoords.lng,
+        lat: safeLat,
+        lng: safeLng,
         imageUrls: finalImages,
         autoRelist,
         status: 'pending_verification',
@@ -1349,9 +1766,18 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
         payload.storeName = cleanStoreName;
         payload.stockQty = parsedStock;
         if (activeSelectedShop) {
-          payload.shopId = activeSelectedShop.id;
-          payload.shopUsername = activeSelectedShop.shopUsername;
-          payload.storeName = activeSelectedShop.shopName;
+          payload.shopId = activeSelectedShop.id.slice(0, 128);
+          const candidateShopUsername = (activeSelectedShop.shopUsername || '').trim().toLowerCase();
+          if (BLUEPRINT_LIMITS.USERNAME_PATTERN.test(candidateShopUsername)) {
+            payload.shopUsername = candidateShopUsername;
+          }
+          const resolvedShopName = activeSelectedShop.shopName.trim().slice(
+            0,
+            BLUEPRINT_LIMITS.STORE_NAME_MAX
+          );
+          if (resolvedShopName) {
+            payload.storeName = resolvedShopName;
+          }
         }
       }
 
@@ -1384,10 +1810,26 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
       // Attach Global Taxonomy v4 permanent IDs & structured dynamic attributes (non-destructive alongside legacy fields)
       const taxMapped = mapLegacyCategoryToTaxonomy(category, cleanSubcategory || undefined);
       const resolvedSchema = resolveListingFormSchema(taxMapped.categoryId, marketCountryCode);
-      payload.hubId = taxMapped.hubId;
-      payload.categoryId = taxMapped.categoryId;
-      if (taxMapped.subcategoryId) payload.subcategoryId = taxMapped.subcategoryId;
-      payload.schemaVersion = resolvedSchema.version;
+      if (ALLOWED_HUB_IDS.has(taxMapped.hubId)) {
+        payload.hubId = taxMapped.hubId;
+      }
+      if (
+        typeof taxMapped.categoryId === 'string' &&
+        taxMapped.categoryId.length <= 64 &&
+        /^[a-z0-9_]+$/.test(taxMapped.categoryId)
+      ) {
+        payload.categoryId = taxMapped.categoryId;
+      }
+      if (
+        taxMapped.subcategoryId &&
+        taxMapped.subcategoryId.length <= 80 &&
+        /^[a-z0-9_]+$/.test(taxMapped.subcategoryId)
+      ) {
+        payload.subcategoryId = taxMapped.subcategoryId;
+      }
+      if (resolvedSchema.version && resolvedSchema.version.length <= 24) {
+        payload.schemaVersion = resolvedSchema.version.slice(0, 24);
+      }
       const sanitizedAttrs: Record<string, string | number | boolean> = {};
       for (const [k, v] of Object.entries(dynamicAttributes).slice(0, 24)) {
         if (!/^[a-zA-Z0-9_]{1,40}$/.test(k)) continue;
@@ -1402,13 +1844,209 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
       const parsedTaxArea = Number(taxAreaValue);
       if (Number.isFinite(parsedTaxArea) && parsedTaxArea > 0 && parsedTaxArea <= 10000000) {
         payload.areaValue = parsedTaxArea;
-        payload.areaUnit = taxAreaUnit;
+        if (ALLOWED_AREA_UNITS.has(taxAreaUnit)) {
+          payload.areaUnit = taxAreaUnit;
+        }
         if (!payload.areaSqFt) {
-          payload.areaSqFt = Math.max(1, Math.round(convertMeasurement(parsedTaxArea, taxAreaUnit, 'sqft')));
+          payload.areaSqFt = Math.min(
+            10000000,
+            Math.max(1, Math.round(convertMeasurement(parsedTaxArea, taxAreaUnit, 'sqft')))
+          );
         }
       }
 
-      await setDoc(doc(db, 'listings', listingId), payload);
+      lastPayloadForDiag = payload;
+      const preflightFails = collectListingRuleFailures(payload, listingId);
+      if (preflightFails.length > 0) {
+        console.error('Listing preflight validation failed:', preflightFails);
+        setFormError(`Please check listing details (${preflightFails.slice(0, 3).join(', ')}).`);
+        setSubmitting(false);
+        return;
+      }
+
+      const currentAuthBeforeWrite = auth.currentUser;
+      if (!currentAuthBeforeWrite) {
+        setFormError('Your login session expired. Please sign in again to publish.');
+        showToast('Please sign in again to publish.');
+        setSubmitting(false);
+        return;
+      }
+
+      const listingDocRef = doc(db, 'listings', listingId);
+      let publishStage: 'full' | 'legacy_no_v4' | 'core_2026_12_11' = 'full';
+
+      const appendMetaLinesToDesc = (base: string, lines: string[]): string => {
+        const cleanLines = lines.map((l) => l.trim()).filter(Boolean);
+        if (cleanLines.length === 0) return base;
+        const combined = `${base}\n\n${cleanLines.join('\n')}`;
+        return combined.slice(0, BLUEPRINT_LIMITS.DESCRIPTION_MAX);
+      };
+
+      const buildLegacyNoV4Payload = (): Record<string, unknown> => {
+        const next: Record<string, unknown> = { ...payload };
+        const extraLines: string[] = [];
+        if (finalHashtags.length > 0) {
+          extraLines.push(`Tags: ${finalHashtags.map((h) => (h.startsWith('#') ? h : `#${h}`)).join(' ')}`);
+        }
+        const attrPairs = Object.entries(sanitizedAttrs)
+          .slice(0, 6)
+          .map(([k, v]) => `${k.replace(/_/g, ' ')}: ${String(v)}`);
+        if (attrPairs.length > 0) {
+          extraLines.push(`Specs: ${attrPairs.join(' · ')}`);
+        }
+        if (Number.isFinite(parsedTaxArea) && parsedTaxArea > 0) {
+          extraLines.push(`Size: ${parsedTaxArea} ${taxAreaUnit}`);
+        }
+        delete next.hashtags;
+        delete next.hubId;
+        delete next.categoryId;
+        delete next.subcategoryId;
+        delete next.schemaVersion;
+        delete next.dynamicAttributes;
+        delete next.areaValue;
+        delete next.areaUnit;
+        next.description = appendMetaLinesToDesc(cleanDesc, extraLines);
+        return next;
+      };
+
+      const buildCore20261211Payload = (): Record<string, unknown> => {
+        const extraLines: string[] = [];
+        if (listingMode === 'store_product') {
+          const resolvedShopLabel =
+            typeof payload.storeName === 'string' && payload.storeName
+              ? payload.storeName
+              : cleanStoreName;
+          const shopBits = [
+            resolvedShopLabel ? `Store: ${resolvedShopLabel}` : '',
+            typeof payload.shopUsername === 'string' && payload.shopUsername
+              ? `@${payload.shopUsername}`
+              : '',
+            codAvailable ? 'COD Available' : '',
+            `Stock: ${parsedStock}`,
+          ].filter(Boolean);
+          if (shopBits.length > 0) extraLines.push(shopBits.join(' · '));
+        }
+        if (parsedVariants.length > 0) extraLines.push(`Options: ${parsedVariants.join(', ')}`);
+        if (makeModel.trim()) extraLines.push(`Model: ${makeModel.trim()}`);
+        if (vertical === 'real_estate') {
+          extraLines.push(`Intent: ${listingIntent}`);
+          if (typeof payload.bedrooms === 'number') extraLines.push(`Bedrooms: ${payload.bedrooms}`);
+          if (typeof payload.areaSqFt === 'number') extraLines.push(`Area: ${payload.areaSqFt} sq ft`);
+        } else if (vertical === 'auto') {
+          if (typeof payload.modelYear === 'number') extraLines.push(`Year: ${payload.modelYear}`);
+          if (typeof payload.mileageKm === 'number') extraLines.push(`Mileage: ${payload.mileageKm} km`);
+          extraLines.push(`Fuel: ${fuelType}`);
+        }
+        if (safeZoneLabel.trim()) extraLines.push(`Meetup Zone: ${safeZoneLabel.trim()}`);
+        if (cleanBuyLink) extraLines.push(`Link: ${cleanBuyLink}`);
+        if (safeVideoUrl) extraLines.push(`Video: ${safeVideoUrl}`);
+        if (finalHashtags.length > 0) {
+          extraLines.push(`Tags: ${finalHashtags.map((h) => (h.startsWith('#') ? h : `#${h}`)).join(' ')}`);
+        }
+        const attrPairs = Object.entries(sanitizedAttrs)
+          .slice(0, 6)
+          .map(([k, v]) => `${k.replace(/_/g, ' ')}: ${String(v)}`);
+        if (attrPairs.length > 0) extraLines.push(`Specs: ${attrPairs.join(' · ')}`);
+
+        const core: Record<string, unknown> = {
+          id: listingId,
+          sellerId: user.uid,
+          sellerName: payload.sellerName,
+          sellerVerified: payload.sellerVerified,
+          vertical,
+          listingMode,
+          title: cleanTitle,
+          description: appendMetaLinesToDesc(cleanDesc, extraLines),
+          category,
+          condition,
+          price: numPrice,
+          currency,
+          countryCode: marketCountryCode,
+          state: safeState,
+          city: safeCity,
+          village: cleanVillage,
+          lat: safeLat,
+          lng: safeLng,
+          imageUrls: finalImages,
+          autoRelist,
+          status: 'pending_verification',
+          moderationNote: payload.moderationNote,
+          aiQualitySummary: payload.aiQualitySummary,
+          seoKeywords: finalKeywords,
+          viewsCount: 0,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        if (typeof payload.sellerUsername === 'string') {
+          core.sellerUsername = payload.sellerUsername;
+        }
+        if (typeof payload.subcategory === 'string' && payload.subcategory) {
+          core.subcategory = payload.subcategory;
+        }
+        return core;
+      };
+
+      try {
+        await setDoc(listingDocRef, payload);
+      } catch (writeErr) {
+        const writeCode = (writeErr as { code?: string })?.code || '';
+        if (writeCode === 'permission-denied') {
+          let activeErr: unknown = writeErr;
+          try {
+            // Force-refresh ID token once in case email_verified claim was stale in cached session token
+            await currentAuthBeforeWrite.getIdToken(true);
+            await setDoc(listingDocRef, payload);
+            activeErr = null;
+          } catch (retryErr) {
+            retryCode = (retryErr as { code?: string })?.code || 'unknown';
+            activeErr = retryErr;
+          }
+
+          // Stage 2: retry without post-2026-12-11 taxonomy/hashtag optional metadata keys if live rules reject them
+          if (activeErr && (retryCode === 'permission-denied' || writeCode === 'permission-denied')) {
+            const legacyPayload = buildLegacyNoV4Payload();
+            if (collectListingRuleFailures(legacyPayload, listingId).length === 0) {
+              try {
+                lastPayloadForDiag = legacyPayload;
+                await setDoc(listingDocRef, legacyPayload);
+                publishStage = 'legacy_no_v4';
+                activeErr = null;
+                console.warn('Listing published via compatibility stage: legacy_no_v4');
+              } catch (s2Err) {
+                stage2Code = (s2Err as { code?: string })?.code || 'unknown';
+                activeErr = s2Err;
+              }
+            } else {
+              stage2Code = 'preflight_fail';
+            }
+          }
+
+          // Stage 3: retry with exact proven 2026-12-11 core keyset (all extra store/meta details preserved in description)
+          if (activeErr && (stage2Code === 'permission-denied' || stage2Code === 'preflight_fail')) {
+            const corePayload = buildCore20261211Payload();
+            if (collectListingRuleFailures(corePayload, listingId).length === 0) {
+              try {
+                lastPayloadForDiag = corePayload;
+                await setDoc(listingDocRef, corePayload);
+                publishStage = 'core_2026_12_11';
+                activeErr = null;
+                console.warn('Listing published via compatibility stage: core_2026_12_11');
+              } catch (s3Err) {
+                stage3Code = (s3Err as { code?: string })?.code || 'unknown';
+                activeErr = s3Err;
+              }
+            } else {
+              stage3Code = 'preflight_fail';
+            }
+          }
+
+          if (activeErr) {
+            throw activeErr;
+          }
+        } else {
+          throw writeErr;
+        }
+      }
 
       // Notify subscribed followers of this user or shop
       void notifySubscribersOnPublish({
@@ -1459,12 +2097,13 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
       }
       setPendingDraft(null);
       const shouldKeepOpen = keepOpenAfterSubmit || addAnotherOverride;
+      const compatNote = publishStage === 'full' ? '' : ' (compat mode)';
       showToast(
         shouldKeepOpen
-          ? 'Published! Ready for your next item.'
+          ? `Published${compatNote}! Ready for your next item.`
           : listingMode === 'store_product'
-          ? 'Shop product submitted! Subscribers notified & ready once verified.'
-          : 'Ad submitted! It will go live in your local market once verified.'
+          ? `Shop product submitted${compatNote}! Subscribers notified & ready once verified.`
+          : `Ad submitted${compatNote}! It will go live in your local market once verified.`
       );
       if (shouldKeepOpen) {
         setTitle('');
@@ -1488,10 +2127,106 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Could not publish listing. Please retry.';
+      const errCode = (err as { code?: string })?.code || 'unknown';
+      const localFails = lastPayloadForDiag
+        ? collectListingRuleFailures(lastPayloadForDiag, listingId)
+        : [];
+      const currentAuth = auth.currentUser;
+      let tokVer: string = 'na';
+      let hasEmail: string = 'na';
+      let isAdminEmail: string = 'na';
+      if (currentAuth && errCode === 'permission-denied') {
+        try {
+          const tok = await currentAuth.getIdTokenResult(false);
+          tokVer = String(Boolean(tok.claims.email_verified));
+          hasEmail = String(Boolean(tok.claims.email));
+          isAdminEmail = String(tok.claims.email === 'bikayapp@gmail.com');
+        } catch {
+          tokVer = 'err';
+        }
+      }
+      const img0 = finalImages[0] || '';
+      const img0Kind = !img0
+        ? 'none'
+        : img0.startsWith('/')
+        ? 'rel'
+        : img0.startsWith('https://')
+        ? 'https'
+        : img0.startsWith('data:')
+        ? 'data'
+        : 'other';
+      const payloadMeta = lastPayloadForDiag
+        ? {
+            keys: Object.keys(lastPayloadForDiag),
+            titleLen: typeof lastPayloadForDiag.title === 'string' ? lastPayloadForDiag.title.length : -1,
+            descLen: typeof lastPayloadForDiag.description === 'string' ? lastPayloadForDiag.description.length : -1,
+            currency: String(lastPayloadForDiag.currency || ''),
+            condition: String(lastPayloadForDiag.condition || ''),
+            stateLen: typeof lastPayloadForDiag.state === 'string' ? lastPayloadForDiag.state.length : -1,
+            cityLen: typeof lastPayloadForDiag.city === 'string' ? lastPayloadForDiag.city.length : -1,
+            villageLen: typeof lastPayloadForDiag.village === 'string' ? lastPayloadForDiag.village.length : -1,
+            imgLen0: Array.isArray(lastPayloadForDiag.imageUrls) && typeof lastPayloadForDiag.imageUrls[0] === 'string'
+              ? lastPayloadForDiag.imageUrls[0].length
+              : 0,
+            hubId: String(lastPayloadForDiag.hubId || ''),
+            categoryId: String(lastPayloadForDiag.categoryId || ''),
+            subcategoryId: String(lastPayloadForDiag.subcategoryId || ''),
+            schemaVersion: String(lastPayloadForDiag.schemaVersion || ''),
+            hashtagsCount: Array.isArray(lastPayloadForDiag.hashtags) ? lastPayloadForDiag.hashtags.length : 0,
+            seoCount: Array.isArray(lastPayloadForDiag.seoKeywords) ? lastPayloadForDiag.seoKeywords.length : 0,
+            dynAttrCount:
+              lastPayloadForDiag.dynamicAttributes && typeof lastPayloadForDiag.dynamicAttributes === 'object'
+                ? Object.keys(lastPayloadForDiag.dynamicAttributes as Record<string, unknown>).length
+                : 0,
+          }
+        : null;
       recordSupportBreadcrumb('listing_submit', msg);
-      console.error('Listing submit error:', msg);
-      setFormError(msg);
-      showToast('Listing submission failed — check the notice at the top.');
+      const diagSummary = [
+        `code=${errCode}`,
+        ...(retryCode ? [`retry=${retryCode}`] : []),
+        ...(stage2Code ? [`s2=${stage2Code}`] : []),
+        ...(stage3Code ? [`s3=${stage3Code}`] : []),
+        `authMatch=${currentAuth?.uid === user?.uid}`,
+        `verified=${currentAuth?.emailVerified ?? false}`,
+        `tokVer=${tokVer}`,
+        `hasEmail=${hasEmail}`,
+        `adm=${isAdminEmail}`,
+        `country=${marketCountryCode}`,
+        `mode=${listingMode}`,
+        `cat=${category}`,
+        `tLen=${cleanTitle.length}`,
+        `dLen=${cleanDesc.length}`,
+        `p=${numPrice}:${currency}`,
+        `imgs=${finalImages.length}:${img0Kind}`,
+        `ruleFails=${localFails.length > 0 ? localFails.slice(0, 3).join('|') : 'none'}`,
+      ].join(', ');
+      console.error('Listing submit error:', msg, {
+        code: errCode,
+        retryCode,
+        stage2Code,
+        stage3Code,
+        uid: user?.uid || null,
+        authUid: currentAuth?.uid || null,
+        authMatchesSeller: currentAuth?.uid === user?.uid,
+        emailVerified: user?.emailVerified ?? false,
+        authEmailVerified: currentAuth?.emailVerified ?? false,
+        tokVer,
+        hasEmail,
+        isAdminEmail,
+        listingMode,
+        vertical,
+        category,
+        countryCode: marketCountryCode,
+        imageCount: finalImages.length,
+        img0Kind,
+        hasVideo: Boolean(safeVideoUrl),
+        localRuleFails: localFails,
+        payloadMeta,
+      });
+      setFormError(
+        errCode === 'permission-denied' ? `${msg} [${diagSummary}]` : msg
+      );
+      showToast('Could not publish ad — check the red error message.');
     } finally {
       setSubmitting(false);
     }
@@ -1561,65 +2296,66 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                   {showCategoryPicker
                     ? 'Choose Category'
                     : listingMode === 'store_product'
-                    ? `Upload Shop Product · ${homeCountry.name}`
-                    : `Post Ad in ${homeCountry.name}`}
+                    ? 'Add Shop Product'
+                    : 'Post Ad'}
                 </h2>
                 <p className="truncate text-xs text-slate-500 dark:text-slate-400">
-                  {showCategoryPicker ? (
-                    'Search or tap a category — returns automatically'
-                  ) : (
-                    <>
-                      <span className="sm:hidden">Photos · Details · Publish</span>
-                      <span className="hidden sm:inline">
-                        3 fast steps: Photos/Video → Details → Price &amp; Publish
-                      </span>
-                    </>
-                  )}
+                  {showCategoryPicker
+                    ? 'Tap a category to select it'
+                    : `Step ${activeStep} of 3 · ${
+                        activeStep === 1
+                          ? 'Add photos'
+                          : activeStep === 2
+                          ? 'Title & category'
+                          : 'Price & publish'
+                      }`}
                 </p>
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close"
-              className="bk-control hidden sm:flex h-10 w-10 items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
-            >
-              <X className="h-4 w-4" />
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              {!showCategoryPicker && onSwitchToPromote && selfServeAdsAllowed && (
+                <button
+                  type="button"
+                  onClick={onSwitchToPromote}
+                  className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-[#C93B1C] dark:text-[#FF8A6B] hover:bg-orange-50 dark:hover:bg-orange-950/30 cursor-pointer whitespace-nowrap"
+                >
+                  <Flame className="h-3.5 w-3.5 shrink-0" />
+                  <span>Promote</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close"
+                className="bk-control hidden sm:flex h-10 w-10 items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
           </div>
 
           {!showCategoryPicker && (
-            <div className="space-y-2">
-              <div
-                className={`grid gap-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100/80 dark:bg-[#0B1211] p-1 ${
-                  onSwitchToPromote && selfServeAdsAllowed
-                    ? 'grid-cols-3'
-                    : adsPostingAllowed && storeCodAllowed
-                    ? 'grid-cols-2'
-                    : 'grid-cols-1'
-                }`}
-              >
-                {adsPostingAllowed && (
+            <div className="space-y-2.5">
+              {adsPostingAllowed && storeCodAllowed && (
+                <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100/80 dark:bg-[#0B1211] p-1">
                   <button
                     type="button"
                     onClick={() => setListingMode('classified_ad')}
-                    className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors min-h-[44px] sm:min-h-[38px] ${
+                    className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors min-h-[40px] sm:min-h-[36px] ${
                       listingMode === 'classified_ad'
                         ? 'bg-white dark:bg-[#121C1B] text-[#0D4A47] dark:text-emerald-300 shadow-xs'
                         : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
                     <Megaphone className="h-3.5 w-3.5 shrink-0" />
-                    <span>Post Ad</span>
+                    <span>Personal Ad</span>
                   </button>
-                )}
 
-                {storeCodAllowed && (
                   <button
                     type="button"
                     onClick={switchToStoreMode}
-                    className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors min-h-[44px] sm:min-h-[38px] ${
+                    className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors min-h-[40px] sm:min-h-[36px] ${
                       listingMode === 'store_product'
                         ? 'bg-white dark:bg-[#121C1B] text-[#0D4A47] dark:text-emerald-300 shadow-xs'
                         : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
@@ -1628,64 +2364,39 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                     <Store className="h-3.5 w-3.5 shrink-0" />
                     <span>Shop Product</span>
                   </button>
-                )}
+                </div>
+              )}
 
-                {onSwitchToPromote && selfServeAdsAllowed && (
-                  <button
-                    type="button"
-                    onClick={onSwitchToPromote}
-                    className="flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors min-h-[44px] sm:min-h-[38px] text-[#C93B1C] dark:text-[#FF8A6B] hover:bg-white/80 dark:hover:bg-[#121C1B]/80"
-                  >
-                    <Flame className="h-3.5 w-3.5 shrink-0" />
-                    <span>Boost / Ad</span>
-                  </button>
-                )}
-              </div>
-
-              {/* Guided 3-Step Readiness Strip */}
-              <div className="grid grid-cols-3 gap-1.5 sm:gap-2 text-[11px]">
-                <div
-                  className={`flex items-center justify-center sm:justify-start gap-1 rounded-lg border px-2 py-1.5 font-medium whitespace-nowrap ${
-                    mediaReady
-                      ? 'border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/70 dark:bg-emerald-950/25 text-emerald-800 dark:text-emerald-300'
-                      : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  <CheckCircle2
-                    className={`h-3.5 w-3.5 shrink-0 ${
-                      mediaReady ? 'text-emerald-600 dark:text-emerald-400' : 'opacity-40'
-                    }`}
-                  />
-                  <span>1. Media</span>
-                </div>
-                <div
-                  className={`flex items-center justify-center sm:justify-start gap-1 rounded-lg border px-2 py-1.5 font-medium whitespace-nowrap ${
-                    stepTwoReady
-                      ? 'border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/70 dark:bg-emerald-950/25 text-emerald-800 dark:text-emerald-300'
-                      : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  <CheckCircle2
-                    className={`h-3.5 w-3.5 shrink-0 ${
-                      stepTwoReady ? 'text-emerald-600 dark:text-emerald-400' : 'opacity-40'
-                    }`}
-                  />
-                  <span>2. {listingMode === 'store_product' ? 'Shop' : 'Details'}</span>
-                </div>
-                <div
-                  className={`flex items-center justify-center sm:justify-start gap-1 rounded-lg border px-2 py-1.5 font-medium whitespace-nowrap ${
-                    priceReady
-                      ? 'border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/70 dark:bg-emerald-950/25 text-emerald-800 dark:text-emerald-300'
-                      : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  <CheckCircle2
-                    className={`h-3.5 w-3.5 shrink-0 ${
-                      priceReady ? 'text-emerald-600 dark:text-emerald-400' : 'opacity-40'
-                    }`}
-                  />
-                  <span>3. Price</span>
-                </div>
+              {/* Real Clickable 3-Step Navigation Bar */}
+              <div className="grid grid-cols-3 gap-1.5 sm:gap-2 text-[11px] sm:text-xs">
+                {(
+                  [
+                    { step: 1 as const, label: '1. Photos', ready: mediaReady },
+                    { step: 2 as const, label: '2. Details', ready: stepTwoReady },
+                    { step: 3 as const, label: '3. Price', ready: priceReady },
+                  ]
+                ).map((item) => {
+                  const isCurrent = activeStep === item.step;
+                  return (
+                    <button
+                      key={item.step}
+                      type="button"
+                      onClick={() => setActiveStep(item.step)}
+                      className={`flex items-center justify-center gap-1 rounded-lg border px-2 py-2 font-semibold whitespace-nowrap cursor-pointer transition-colors min-h-[36px] ${
+                        isCurrent
+                          ? 'bk-border-primary bg-[var(--bk-primary)]/10 bk-primary-text'
+                          : item.ready
+                          ? 'border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/70 dark:bg-emerald-950/25 text-emerald-800 dark:text-emerald-300'
+                          : 'border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      {item.ready && !isCurrent && (
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      )}
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -1941,114 +2652,16 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                 )}
               </div>
             ) : (
-              /* ==================== GUIDED 1-2-3 SNAP, SHOP & SELL WORKSPACE ==================== */
+              /* ==================== SIMPLE 3-STEP POSTING STUDIO ==================== */
               <div className="lg:grid lg:grid-cols-12 lg:gap-6 items-start space-y-5 lg:space-y-0">
                 <div className="lg:col-span-8 space-y-5">
-                  {/* Clear Identity Mode Explanation */}
-                  {listingMode === 'classified_ad' ? (
-                    <div className="bk-control flex flex-wrap items-center justify-between gap-2 border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B1211] px-3.5 py-2.5 text-xs">
-                      <span className="text-slate-700 dark:text-slate-200">
-                        <strong className="font-semibold">Personal Ad Post</strong>
-                        {userPublic?.username ? ` · @${userPublic.username}` : ''} — Shows in Marketplace Ads Feed.
-                      </span>
-                      {storeCodAllowed && (
-                        <button
-                          type="button"
-                          onClick={switchToStoreMode}
-                          className="font-semibold bk-primary-text hover:underline cursor-pointer whitespace-nowrap"
-                        >
-                          Upload to Shop instead →
-                        </button>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="bk-control flex flex-wrap items-center justify-between gap-2 border border-[#0D4A47]/25 dark:border-emerald-800/50 bg-[#0D4A47]/5 dark:bg-emerald-950/25 px-3.5 py-2.5 text-xs">
-                      <span className="text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 min-w-0">
-                        <Store className="h-4 w-4 bk-accent-text shrink-0" />
-                        <span className="truncate">
-                          <strong className="font-semibold">
-                            {activeSelectedShop
-                              ? `${activeSelectedShop.shopName} (@${activeSelectedShop.shopUsername})`
-                              : 'Shop Product Upload'}
-                          </strong>{' '}
-                          · Supports COD, Buy Link, Video &amp; 5 #Hashtags
-                        </span>
-                      </span>
-                      <span className="font-mono-tabular text-[11px] font-semibold bk-primary-text shrink-0">
-                        {myShops.length}/{usageQuota.maxShops < 0 ? '∞' : usageQuota.maxShops} Shops
-                      </span>
-                    </div>
-                  )}
-
-                  {/* 0. ONE-TAP COUNTRY SHORTCUTS */}
-                  {countryShortcuts.length > 0 && (
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                          1-Tap Quick Start · {homeCountry.name}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setShowCategoryPicker(true)}
-                          className="text-[11px] font-semibold bk-primary-text hover:underline cursor-pointer"
-                        >
-                          All Categories ›
-                        </button>
-                      </div>
-                      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
-                        {countryShortcuts.map((sc) => {
-                          const active = vertical === sc.vertical && category === sc.category;
-                          return (
-                            <button
-                              key={sc.id}
-                              type="button"
-                              onClick={() => {
-                                if (listingMode === 'store_product' && sc.vertical === 'real_estate') {
-                                  setListingMode('classified_ad');
-                                }
-                                setVertical(sc.vertical);
-                                setCategory(sc.category);
-                                const subs = getSubcategoriesForCategory(sc.category, homeCountry.code);
-                                setSubcategory(subs[0] || '');
-                                if (sc.defaultFuelType && sc.vertical === 'auto') {
-                                  setFuelType(sc.defaultFuelType);
-                                }
-                                setCategoryManuallyLocked(true);
-                                setAutoMatched(false);
-                              }}
-                              className={`bk-control inline-flex items-center gap-2 border px-2.5 py-2 text-left whitespace-nowrap shrink-0 cursor-pointer transition-colors min-h-[44px] ${
-                                active
-                                  ? 'bk-border-primary bg-[#0D4A47]/8 dark:bg-emerald-950/35 ring-1 ring-[var(--bk-primary)]/20'
-                                  : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121C1B] bk-hover-primary'
-                              }`}
-                            >
-                              <BrandBadgeIcon
-                                iconKey={sc.iconKey}
-                                brandName={sc.label}
-                                brandColor={sc.color}
-                                size="sm"
-                              />
-                              <div className="min-w-0">
-                                <p className="text-xs font-bold text-slate-900 dark:text-white leading-tight">
-                                  {sc.label}
-                                </p>
-                                <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-tight">
-                                  {sc.easySub}
-                                </p>
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* STEP 1 · PHOTOS & SHORT VIDEO */}
+                  {/* STEP 1 · PHOTOS & OPTIONAL VIDEO */}
+                  {activeStep === 1 && (
                   <section className="space-y-3">
                     <div className="flex items-center justify-between gap-2">
-                      <h3 className="inline-flex items-center gap-1.5 font-display text-sm font-bold text-slate-900 dark:text-white">
+                      <h3 className="inline-flex items-center gap-1.5 font-display text-sm sm:text-base font-bold text-slate-900 dark:text-white">
                         <Camera className="h-4 w-4 bk-primary-text shrink-0" />
-                        <span>Step 1 · Photos {videoAllowed ? '& Short Video' : ''}</span>
+                        <span>Add Photos</span>
                         {imageUrls.length > 0 && (
                           <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                         )}
@@ -2150,32 +2763,15 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                           </div>
 
                           <div className="flex flex-wrap items-center justify-between gap-2 px-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                            <span className="inline-flex items-center gap-1.5 font-medium">
-                              <span>
-                                0 / {BLUEPRINT_LIMITS.MAX_IMAGES} photos
-                              </span>
-                              <span className="hidden sm:inline-flex items-center gap-1 text-slate-400 dark:text-slate-500">
-                                · <ClipboardPaste className="h-3 w-3" /> Drag &amp; drop or Ctrl+V
-                              </span>
-                            </span>
-                            <div className="flex items-center gap-3">
-                              <button
-                                type="button"
-                                onClick={() => setShowQuickPhotoUrl((v) => !v)}
-                                className="inline-flex items-center gap-1 font-semibold bk-primary-text hover:underline cursor-pointer"
-                              >
-                                <Link2 className="h-3.5 w-3.5" />
-                                Paste URL
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setShowPresetPhotos((v) => !v)}
-                                className="inline-flex items-center gap-1 font-semibold bk-primary-text hover:underline cursor-pointer"
-                              >
-                                <Sparkles className="h-3.5 w-3.5" />
-                                {showPresetPhotos ? 'Hide' : 'Samples'}
-                              </button>
-                            </div>
+                            <span>Clear photos help items sell faster.</span>
+                            <button
+                              type="button"
+                              onClick={() => setShowQuickPhotoUrl((v) => !v)}
+                              className="inline-flex items-center gap-1 font-semibold bk-primary-text hover:underline cursor-pointer"
+                            >
+                              <Link2 className="h-3.5 w-3.5" />
+                              {showQuickPhotoUrl ? 'Hide link' : 'Paste URL'}
+                            </button>
                           </div>
                         </div>
                       ) : (
@@ -2213,14 +2809,6 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                               >
                                 <Link2 className="h-3.5 w-3.5" />
                                 URL
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setShowPresetPhotos((v) => !v)}
-                                className="inline-flex items-center gap-1 font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
-                              >
-                                <Sparkles className="h-3.5 w-3.5" />
-                                {showPresetPhotos ? 'Hide' : 'Samples'}
                               </button>
                             </div>
                           </div>
@@ -2388,8 +2976,21 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                       )}
                     </div>
 
-                    {/* Inline Short Video Reel: Direct Live Recorder + Video Gallery */}
+                    {/* Collapsed Optional Short Video Toggle */}
                     {videoAllowed && (
+                      !showVideoSection && !videoUrl.trim() ? (
+                        <button
+                          type="button"
+                          onClick={() => setShowVideoSection(true)}
+                          className="bk-control flex w-full items-center justify-between gap-2 border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B1211] px-4 py-3 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer min-h-[46px]"
+                        >
+                          <span className="inline-flex items-center gap-2">
+                            <Film className="h-4 w-4 bk-accent-text shrink-0" />
+                            <span>+ Add Short Video <span className="font-normal text-slate-500">(Optional)</span></span>
+                          </span>
+                          <ChevronDown className="h-4 w-4 text-slate-400 shrink-0" />
+                        </button>
+                      ) : (
                       <div
                         onDragOver={(e) => {
                           e.preventDefault();
@@ -2518,14 +3119,18 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                           </div>
                         )}
                       </div>
+                      )
                     )}
                   </section>
+                  )}
 
-                  {/* STEP 2 · TITLE, AUTO-CATEGORY & SHOP DETAILS */}
-                  <div className="space-y-2 pt-1">
-                    <h3 className="inline-flex items-center gap-1.5 font-display text-sm font-bold text-slate-900 dark:text-white">
+                  {/* STEP 2 · TITLE, CATEGORY & OPTIONAL SPECS */}
+                  {activeStep === 2 && (
+                  <>
+                  <div className="space-y-3 pt-1">
+                    <h3 className="inline-flex items-center gap-1.5 font-display text-sm sm:text-base font-bold text-slate-900 dark:text-white">
                       <Tags className="h-4 w-4 bk-primary-text shrink-0" />
-                      <span>Step 2 · Title, Category {listingMode === 'store_product' ? '& Shop Info' : '& Details'}</span>
+                      <span>What are you selling?</span>
                       {title.trim().length >= BLUEPRINT_LIMITS.TITLE_MIN && (
                         <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                       )}
@@ -2616,9 +3221,72 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                     </button>
                   </div>
 
-                  {/* Country-Relevant Top Companies, Brand Icons, Model Specs & Product Quick Highlights */}
+                  {/* Compact Quick Category Picker Shortcuts */}
+                  {countryShortcuts.length > 0 && (
+                    <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                      {countryShortcuts.slice(0, 6).map((sc) => {
+                        const active = vertical === sc.vertical && category === sc.category;
+                        return (
+                          <button
+                            key={sc.id}
+                            type="button"
+                            onClick={() => {
+                              if (listingMode === 'store_product' && sc.vertical === 'real_estate') {
+                                setListingMode('classified_ad');
+                              }
+                              setVertical(sc.vertical);
+                              setCategory(sc.category);
+                              const subs = getSubcategoriesForCategory(sc.category, homeCountry.code);
+                              setSubcategory(subs[0] || '');
+                              if (sc.defaultFuelType && sc.vertical === 'auto') {
+                                setFuelType(sc.defaultFuelType);
+                              }
+                              setCategoryManuallyLocked(true);
+                              setAutoMatched(false);
+                            }}
+                            className={`bk-control inline-flex items-center gap-1.5 border px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[36px] ${
+                              active
+                                ? 'bk-border-primary bg-[var(--bk-primary)]/10 bk-primary-text'
+                                : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121C1B] text-slate-700 dark:text-slate-200'
+                            }`}
+                          >
+                            <BrandBadgeIcon
+                              iconKey={sc.iconKey}
+                              brandName={sc.label}
+                              brandColor={sc.color}
+                              size="sm"
+                            />
+                            <span>{sc.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Collapsed Optional Brand / Model / Quick Highlights Accordion */}
                   {(countryCategoryPreset.brands.length > 0 || countryCategoryPreset.quickDetails.length > 0) && (
-                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B1211] p-3.5 space-y-3">
+                    <div className="bk-control border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B1211]">
+                      <button
+                        type="button"
+                        onClick={() => setShowBrandSpecs((v) => !v)}
+                        className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer min-h-[42px]"
+                      >
+                        <span className="truncate">
+                          + Brand, model &amp; quick highlights{' '}
+                          <span className="font-normal text-slate-500">
+                            {selectedBrandName || selectedDetailChips.length > 0
+                              ? `(${[selectedBrandName, selectedModelName].filter(Boolean).join(' ') || `${selectedDetailChips.length} selected`})`
+                              : '(Optional)'}
+                          </span>
+                        </span>
+                        {showBrandSpecs ? (
+                          <ChevronUp className="h-4 w-4 text-slate-400 shrink-0" />
+                        ) : (
+                          <ChevronDown className="h-4 w-4 text-slate-400 shrink-0" />
+                        )}
+                      </button>
+                      {showBrandSpecs && (
+                    <div className="border-t border-slate-200 dark:border-slate-800 p-3.5 space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="min-w-0">
                           <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
@@ -2808,7 +3476,7 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                                         }
                                       }
                                     }}
-                                    className={`bk-control border px-2.5 py-1 text-[11px] font-semibold cursor-pointer min-h-[30px] transition-colors ${
+                                    className={`bk-control inline-flex items-center gap-1 border px-2.5 py-1 text-[11px] font-semibold cursor-pointer min-h-[30px] transition-colors ${
                                       selected
                                         ? 'bk-active-primary'
                                         : isModelSpecific
@@ -2816,7 +3484,12 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                                         : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#121C1B] text-slate-600 dark:text-slate-300'
                                     }`}
                                   >
-                                    {selected ? `✓ ${chip}` : `+ ${chip}`}
+                                    {selected ? (
+                                      <Check className="h-3 w-3 shrink-0" />
+                                    ) : (
+                                      <Plus className="h-3 w-3 shrink-0 opacity-70" />
+                                    )}
+                                    <span>{chip}</span>
                                   </button>
                                 );
                               })}
@@ -2824,6 +3497,8 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                           </div>
                         );
                       })()}
+                    </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -2947,7 +3622,7 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                   </div>
                 )}
 
-                {vertical === 'products' && category === 'Mobile Phones & Tablets' && (() => {
+                {showBrandSpecs && vertical === 'products' && category === 'Mobile Phones & Tablets' && (() => {
                   const mQuick = getCountryMobileQuickFilters(homeCountry.code);
                   const quickChips = [...mQuick.storageOptions, ...mQuick.localChecks];
                   return (
@@ -2978,13 +3653,18 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                                   }
                                 }
                               }}
-                              className={`bk-control border px-2.5 py-1 text-[11px] font-semibold cursor-pointer min-h-[32px] ${
+                              className={`bk-control inline-flex items-center gap-1 border px-2.5 py-1 text-[11px] font-semibold cursor-pointer min-h-[32px] ${
                                 selected
                                   ? 'bk-active-primary'
                                   : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#121C1B] text-slate-700 dark:text-slate-200'
                               }`}
                             >
-                              {selected ? `✓ ${chip}` : `+ ${chip}`}
+                              {selected ? (
+                                <Check className="h-3 w-3 shrink-0" />
+                              ) : (
+                                <Plus className="h-3 w-3 shrink-0 opacity-70" />
+                              )}
+                              <span>{chip}</span>
                             </button>
                           );
                         })}
@@ -2993,7 +3673,7 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                   );
                 })()}
 
-                {vertical === 'products' && category === 'Jobs & Freelance' && (() => {
+                {showBrandSpecs && vertical === 'products' && category === 'Jobs & Freelance' && (() => {
                   const jQuick = getCountryJobsQuickFilters(homeCountry.code);
                   const quickChips = [...jQuick.workModes, ...jQuick.payPeriods];
                   return (
@@ -3024,13 +3704,18 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                                   }
                                 }
                               }}
-                              className={`bk-control border px-2.5 py-1 text-[11px] font-semibold cursor-pointer min-h-[32px] ${
+                              className={`bk-control inline-flex items-center gap-1 border px-2.5 py-1 text-[11px] font-semibold cursor-pointer min-h-[32px] ${
                                 selected
                                   ? 'bk-active-primary'
                                   : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#121C1B] text-slate-700 dark:text-slate-200'
                               }`}
                             >
-                              {selected ? `✓ ${chip}` : `+ ${chip}`}
+                              {selected ? (
+                                <Check className="h-3 w-3 shrink-0" />
+                              ) : (
+                                <Plus className="h-3 w-3 shrink-0 opacity-70" />
+                              )}
+                              <span>{chip}</span>
                             </button>
                           );
                         })}
@@ -3039,8 +3724,8 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                   );
                 })()}
 
-                {/* Schema-Driven Dynamic Fields (Country-Aware: PTA, Units, COE, Ownership, etc.) */}
-                {(() => {
+                {/* Schema-Driven Dynamic Fields (Shown inside optional specs accordion) */}
+                {showBrandSpecs && (() => {
                   const taxMap = mapLegacyCategoryToTaxonomy(category, subcategory || undefined);
                   const schema = resolveListingFormSchema(taxMap.categoryId, homeCountry.code);
                   return (
@@ -3211,13 +3896,14 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                         <button
                           type="button"
                           onClick={() => setCodAvailable((v) => !v)}
-                          className={`bk-control w-full border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer min-h-[42px] ${
+                          className={`bk-control inline-flex w-full items-center justify-center gap-1.5 border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer min-h-[42px] ${
                             codAvailable
                               ? 'bk-active-primary'
                               : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300'
                           }`}
                         >
-                          {codAvailable ? 'Cash on Delivery ✓' : 'Prepaid / Pickup Only'}
+                          {codAvailable && <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />}
+                          <span>{codAvailable ? 'Cash on Delivery' : 'Prepaid / Pickup Only'}</span>
                         </button>
                       </div>
                     </div>
@@ -3343,12 +4029,16 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                     </div>
                   </div>
                 )}
+                  </>
+                  )}
 
                 {/* STEP 3 · PRICE, CONDITION & AREA */}
+                {activeStep === 3 && (
+                <>
                 <div className="space-y-3 pt-1">
-                  <h3 className="inline-flex items-center gap-1.5 font-display text-sm font-bold text-slate-900 dark:text-white">
+                  <h3 className="inline-flex items-center gap-1.5 font-display text-sm sm:text-base font-bold text-slate-900 dark:text-white">
                     <MapPin className="h-4 w-4 bk-primary-text shrink-0" />
-                    <span>Step 3 · Price, Condition &amp; Location</span>
+                    <span>Price, Condition &amp; Location</span>
                     {priceReady && (
                       <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                     )}
@@ -3721,24 +4411,6 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                         </div>
                       </div>
 
-                      <div className="flex gap-2">
-                        <input
-                          type="url"
-                          maxLength={500}
-                          value={customImageUrl}
-                          onChange={(e) => setCustomImageUrl(e.target.value)}
-                          placeholder="Paste external https:// photo URL"
-                          className="bk-control flex-1 border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121C1B] px-3 py-2 text-xs min-h-[40px]"
-                        />
-                        <button
-                          type="button"
-                          onClick={handleAddCustomImageUrl}
-                          className="bk-control bk-hover-primary border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold cursor-pointer min-h-[40px]"
-                        >
-                          Add URL
-                        </button>
-                      </div>
-
                       {aiAllowed && (
                         <div className="bk-control flex flex-wrap items-center justify-between gap-2 border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121C1B] p-3">
                           <div className="text-xs">
@@ -3770,6 +4442,8 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
                     </div>
                   )}
                 </div>
+                </>
+                )}
                 </div>
 
                 {/* Desktop Live Feed Card Preview Sidebar */}
@@ -3875,6 +4549,12 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
 
           {/* Clean Sticky Footer Action Bar */}
           <div className="flex flex-wrap shrink-0 items-center justify-between gap-2.5 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121C1B] px-4 sm:px-6 py-3 pb-safe">
+            {formError && !showCategoryPicker && (
+              <div className="flex w-full items-center gap-2 rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 px-3 py-2 text-[11px] font-medium text-red-700 dark:text-red-300">
+                <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+                <span className="break-words min-w-0">{formError}</span>
+              </div>
+            )}
             {showCategoryPicker ? (
               <button
                 type="button"
@@ -3886,52 +4566,78 @@ export const SellListingModal: React.FC<SellListingModalProps> = ({
             ) : (
               <>
                 <div className="hidden md:flex flex-col gap-1">
-                  <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={keepOpenAfterSubmit}
-                      onChange={(e) => setKeepOpenAfterSubmit(e.target.checked)}
-                      className="h-4 w-4 rounded border-slate-300 text-[#0D4A47]"
-                    />
-                    Keep open for batch upload
-                  </label>
-                  <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 dark:text-emerald-300">
-                    <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-                    <span className="truncate max-w-[300px]" title={LEGAL_ONLY_NOTICE}>
-                      Legal items, jobs &amp; services only.
+                  {activeStep === 3 ? (
+                    <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={keepOpenAfterSubmit}
+                        onChange={(e) => setKeepOpenAfterSubmit(e.target.checked)}
+                        className="h-4 w-4 rounded border-slate-300 text-[#0D4A47]"
+                      />
+                      Post another item right after
+                    </label>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
+                      <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <span title={LEGAL_ONLY_NOTICE}>
+                        {activeStep === 1 ? 'Step 1 of 3 · Add photos or skip ahead' : 'Step 2 of 3 · Category auto-fills from title'}
+                      </span>
                     </span>
-                  </span>
+                  )}
                 </div>
 
-                <div className="flex flex-1 sm:flex-initial items-center justify-end gap-2 w-full sm:w-auto">
-                  <button
-                    type="button"
-                    disabled={submitting || uploadingPhotos || uploadingVideo || !modeFeatureEnabled || quotaExhausted}
-                    onClick={(e) => void handleSubmit(e, true)}
-                    className="bk-control inline-flex items-center justify-center gap-1.5 border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0B1211] px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 bk-hover-primary disabled:opacity-60 cursor-pointer min-h-[44px] whitespace-nowrap"
-                  >
-                    <Plus className="h-4 w-4 shrink-0" />
-                    <span>Publish &amp; Next</span>
-                  </button>
+                <div className="flex flex-1 sm:flex-initial items-center justify-between sm:justify-end gap-2 w-full sm:w-auto">
+                  {activeStep > 1 ? (
+                    <button
+                      type="button"
+                      onClick={() => setActiveStep((prev) => (prev === 3 ? 2 : 1))}
+                      className="bk-control inline-flex items-center justify-center gap-1.5 border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0B1211] px-4 py-2.5 text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 bk-hover-primary cursor-pointer min-h-[44px] whitespace-nowrap"
+                    >
+                      <ArrowLeft className="h-4 w-4 shrink-0" />
+                      <span>Back</span>
+                    </button>
+                  ) : (
+                    <span className="text-[11px] font-medium text-slate-500 sm:hidden">
+                      Step 1 / 3
+                    </span>
+                  )}
 
-                  <button
-                    type="submit"
-                    disabled={submitting || uploadingPhotos || uploadingVideo || !modeFeatureEnabled || quotaExhausted}
-                    className="bk-control bk-btn-accent flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-5 sm:px-6 py-2.5 text-xs sm:text-sm font-semibold disabled:opacity-60 cursor-pointer min-h-[44px] whitespace-nowrap"
-                  >
-                    {(submitting || uploadingPhotos || uploadingVideo) ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <ArrowRight className="h-4 w-4 shrink-0 hidden sm:inline" />
-                    )}
-                    {uploadingPhotos || uploadingVideo
-                      ? 'Uploading Media...'
-                      : submitting
-                      ? 'Publishing...'
-                      : listingMode === 'store_product'
-                      ? 'Publish Product'
-                      : 'Publish Ad'}
-                  </button>
+                  {activeStep < 3 ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (activeStep === 2 && title.trim().length < BLUEPRINT_LIMITS.TITLE_MIN) {
+                          setFormError('Enter an item title (at least 3 characters) to continue.');
+                          return;
+                        }
+                        setFormError(null);
+                        setActiveStep((prev) => (prev === 1 ? 2 : 3));
+                      }}
+                      className="bk-control bk-btn-primary flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-6 py-2.5 text-xs sm:text-sm font-semibold cursor-pointer min-h-[44px] whitespace-nowrap"
+                    >
+                      <span>{activeStep === 1 ? 'Next: Details' : 'Next: Price & Post'}</span>
+                      <ArrowRight className="h-4 w-4 shrink-0" />
+                    </button>
+                  ) : (
+                    <button
+                      type="submit"
+                      disabled={submitting || uploadingPhotos || uploadingVideo || !modeFeatureEnabled || quotaExhausted}
+                      className="bk-control bk-btn-accent flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-6 py-2.5 text-xs sm:text-sm font-semibold disabled:opacity-60 cursor-pointer min-h-[44px] whitespace-nowrap"
+                    >
+                      {submitting || uploadingPhotos || uploadingVideo ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Check className="h-4 w-4 shrink-0" />
+                      )}
+                      {uploadingPhotos || uploadingVideo
+                        ? 'Uploading...'
+                        : submitting
+                        ? 'Publishing...'
+                        : listingMode === 'store_product'
+                        ? 'Publish Product'
+                        : 'Publish Ad'}
+                    </button>
+                  )}
                 </div>
               </>
             )}

@@ -36,7 +36,7 @@ service cloud.firestore {
 
     function isSuperAdmin() {
       return isVerifiedAuth() && (
-        request.auth.token.email == 'bikayapp@gmail.com' ||
+        ('email' in request.auth.token && request.auth.token.email == 'bikayapp@gmail.com') ||
         (
           exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
           get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'admin' &&
@@ -48,7 +48,7 @@ service cloud.firestore {
 
     function isAdmin() {
       return isVerifiedAuth() && (
-        request.auth.token.email == 'bikayapp@gmail.com' ||
+        ('email' in request.auth.token && request.auth.token.email == 'bikayapp@gmail.com') ||
         (
           exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
           (!('active' in get(/databases/$(database)/documents/admins/$(request.auth.uid)).data) ||
@@ -1478,14 +1478,14 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         (
-          isAdmin() ||
           (
             incoming().sellerId == request.auth.uid &&
             incoming().viewsCount == 0 &&
             incoming().status == 'pending_verification' &&
             exists(/databases/$(database)/documents/usersPublic/$(request.auth.uid)) &&
             get(/databases/$(database)/documents/usersPublic/$(request.auth.uid)).data.countryCode == incoming().countryCode
-          )
+          ) ||
+          isAdmin()
         );
       allow update: if isVerifiedAuth() &&
         isValidId(listingId) &&
@@ -1512,7 +1512,10 @@ service cloud.firestore {
               'vertical', 'listingMode', 'codAvailable', 'storeName', 'shopId', 'shopUsername', 'buyLink', 'hashtags',
               'sellerUsername', 'stockQty',
               'variants', 'boostTier', 'boostExpiresAt', 'autoRelist', 'previousPrice', 'safeZoneLabel',
-              'title', 'description', 'category', 'subcategory', 'condition', 'price', 'currency',
+              'title', 'description', 'category', 'subcategory',
+              'hubId', 'categoryId', 'subcategoryId', 'productTypeId',
+              'dynamicAttributes', 'areaValue', 'areaUnit', 'schemaVersion',
+              'condition', 'price', 'currency',
               'state', 'city', 'village', 'lat', 'lng', 'imageUrls', 'videoUrl', 'status',
               'aiQualitySummary', 'seoKeywords', 'listingIntent', 'bedrooms', 'areaSqFt',
               'makeModel', 'modelYear', 'mileageKm', 'fuelType', 'updatedAt'
@@ -1857,7 +1860,8 @@ service cloud.firestore {
               incoming().status == existing().status ||
               (existing().status == 'active' && incoming().status == 'paused') ||
               (existing().status == 'paused' && incoming().status == 'pending_review') ||
-              (existing().status == 'rejected' && incoming().status == 'pending_review')
+              (existing().status == 'rejected' && incoming().status == 'pending_review') ||
+              (existing().status == 'ended' && incoming().status == 'pending_review')
             )
           )
         );

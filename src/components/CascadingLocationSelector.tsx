@@ -90,8 +90,14 @@ export const CascadingLocationSelector: React.FC<CascadingLocationSelectorProps>
 
   const cities = useMemo(() => {
     const base = activeState ? activeState.cities : states.flatMap((s) => s.cities);
-    const seen = new Set(base.map((c) => c.name));
-    const merged = [...base];
+    const seen = new Set<string>();
+    const merged: typeof base = [];
+    for (const c of base) {
+      if (c.name && !seen.has(c.name)) {
+        seen.add(c.name);
+        merged.push(c);
+      }
+    }
     for (const extra of extraDynamicCities) {
       if (extra.name && !seen.has(extra.name)) {
         seen.add(extra.name);
@@ -108,8 +114,14 @@ export const CascadingLocationSelector: React.FC<CascadingLocationSelectorProps>
 
   const villages = useMemo(() => {
     const base = activeCity ? activeCity.villages : cities.flatMap((c) => c.villages);
-    const seen = new Set(base.map((v) => v.name));
-    const merged = [...base];
+    const seen = new Set<string>();
+    const merged: typeof base = [];
+    for (const v of base) {
+      if (v.name && !seen.has(v.name)) {
+        seen.add(v.name);
+        merged.push(v);
+      }
+    }
     for (const extra of extraDynamicVillages) {
       if (extra.name && !seen.has(extra.name)) {
         seen.add(extra.name);

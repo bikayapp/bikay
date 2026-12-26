@@ -357,7 +357,7 @@ export const SocialMediaLinksBar: React.FC<{
           rel="noopener noreferrer"
           title={`${plat.label}: ${url}`}
           aria-label={`Open ${plat.label}`}
-          className={`inline-flex items-center justify-center gap-1.5 rounded-xl border transition-transform hover:-translate-y-0.5 active:scale-95 ${
+          className={`inline-flex items-center justify-center gap-1.5 rounded-xl border transition-all duration-150 hover:-translate-y-0.5 hover:scale-[1.04] hover:shadow-sm active:scale-95 ${
             plat.bgClass
           } ${plat.ringClass} ${
             showLabels
@@ -367,7 +367,7 @@ export const SocialMediaLinksBar: React.FC<{
               : 'h-10 w-10'
           }`}
         >
-          <SocialPlatformBrandIcon platform={plat.id} className={compact ? 'h-4 w-4' : 'h-4.5 w-4.5'} />
+          <SocialPlatformBrandIcon platform={plat.id} className={compact ? 'h-4 w-4 shrink-0' : 'h-[18px] w-[18px] shrink-0'} />
           {showLabels && <span>{plat.label}</span>}
         </a>
       ))}

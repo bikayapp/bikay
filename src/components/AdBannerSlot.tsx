@@ -390,7 +390,7 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
             ? `0 0 0 1px ${accentColor}44, 0 8px 24px -14px ${accentColor}55`
             : undefined,
       }}
-      className={`relative rounded-2xl border border-slate-200 dark:border-slate-800 bk-surface transition-colors ${
+      className={`group/ad relative rounded-2xl border border-slate-200 dark:border-slate-800 bk-surface transition-all duration-200 hover:shadow-md ${
         isCompactMobileStrip ? 'px-3 py-2' : 'p-4 sm:p-5'
       } ${SIZE_CONTAINER_MAP[effectiveSize] || 'w-full'}`}
     >
@@ -404,7 +404,11 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
         />
       )}
 
-      <div
+      <motion.div
+        key={matchedAd.id}
+        initial={{ opacity: 0, y: 6 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
         className={`relative flex ${
           isVerticalRail
             ? 'flex-col gap-3.5 h-full justify-between'
@@ -423,7 +427,10 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
           <div className="min-w-0 flex-1 space-y-1">
             {!isCompactMobileStrip && (
               <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-                <span className="font-semibold bk-accent-text">Sponsored</span>
+                <span className="inline-flex items-center gap-1 font-bold bk-text-shimmer">
+                  <Megaphone className="h-3 w-3 shrink-0 bk-accent-text bk-icon-sway" />
+                  <span>Sponsored</span>
+                </span>
                 <span aria-hidden="true">·</span>
                 <span className="truncate max-w-[180px]">{matchedAd.sponsorName}</span>
                 {geoDisplay && (
@@ -489,11 +496,11 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
                     className="inline-flex items-center gap-1 font-mono-tabular font-semibold bk-accent-text hover:underline cursor-pointer"
                   >
                     {copiedPromo ? (
-                      <Check className="h-3 w-3" />
+                      <Check className="h-3 w-3 bk-heart-pop shrink-0" />
                     ) : (
-                      <Copy className="h-3 w-3" />
+                      <Copy className="h-3 w-3 shrink-0" />
                     )}
-                    Offer: {matchedAd.promoBadge}
+                    <span>{copiedPromo ? `Copied: ${matchedAd.promoBadge}` : `Offer: ${matchedAd.promoBadge}`}</span>
                   </button>
                 )}
               </div>
@@ -515,24 +522,24 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
               rel="noopener noreferrer"
               onClick={() => void trackAdEvent(matchedAd.id, 'click')}
               style={{ backgroundColor: accentColor }}
-              className={`inline-flex items-center justify-center gap-1.5 rounded-xl font-semibold text-white hover:opacity-90 transition-opacity whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`group/cta inline-flex items-center justify-center gap-1.5 rounded-xl font-semibold text-white hover:opacity-95 hover:shadow-sm active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                 isCompactMobileStrip ? 'px-2.5 py-1.5 text-[11px]' : 'px-4 py-2.5 text-xs'
               } ${isVerticalRail ? 'flex-1' : ''}`}
             >
               <span>{matchedAd.ctaLabel}</span>
-              <ArrowUpRight className="h-3.5 w-3.5" />
+              <ArrowUpRight className="h-3.5 w-3.5 shrink-0 transition-transform duration-150 group-hover/cta:translate-x-0.5 group-hover/cta:-translate-y-0.5" />
             </a>
           ) : (
             <button
               type="button"
               onClick={handleActionClick}
               style={{ backgroundColor: accentColor }}
-              className={`inline-flex items-center justify-center gap-1.5 rounded-xl font-semibold text-white hover:opacity-90 transition-opacity whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`group/cta inline-flex items-center justify-center gap-1.5 rounded-xl font-semibold text-white hover:opacity-95 hover:shadow-sm active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                 isCompactMobileStrip ? 'px-2.5 py-1.5 text-[11px]' : 'px-4 py-2.5 text-xs'
               } ${isVerticalRail ? 'flex-1' : ''}`}
             >
               <span>{matchedAd.ctaLabel}</span>
-              <ArrowUpRight className="h-3.5 w-3.5" />
+              <ArrowUpRight className="h-3.5 w-3.5 shrink-0 transition-transform duration-150 group-hover/cta:translate-x-0.5 group-hover/cta:-translate-y-0.5" />
             </button>
           )}
 
@@ -646,7 +653,22 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
             )}
           </div>
         </div>
-      </div>
+      </motion.div>
+
+      {candidates.length > 1 && !isCompactMobileStrip && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] overflow-hidden rounded-b-2xl bg-slate-200/60 dark:bg-slate-800/70"
+        >
+          <div
+            key={`${matchedAd.id}-${rotationIdx}`}
+            style={{ backgroundColor: accentColor }}
+            className={`h-full w-full bk-ad-progress ${
+              isPaused || menuOpen ? 'bk-ad-progress-paused' : ''
+            }`}
+          />
+        </div>
+      )}
     </motion.aside>
   );
 };

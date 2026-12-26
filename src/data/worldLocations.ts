@@ -610,7 +610,6 @@ export const FEATURED_WORLD_COUNTRIES: WorldCountry[] = [
             villages: [
               { name: 'Dadu City', lat: 26.732, lng: 67.775 },
               { name: 'Mehar', lat: 27.1811, lng: 67.8206 },
-              { name: 'Sehwan Sharif', lat: 26.4256, lng: 67.8614 },
             ],
           },
           {

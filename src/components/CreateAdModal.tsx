@@ -5,6 +5,7 @@ import {
   ArrowUpRight,
   Calendar,
   Camera,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -31,8 +32,13 @@ import {
   Zap,
 } from 'lucide-react';
 import { doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
-import { db, OperationType } from '../lib/firebase';
-import { compressAndUploadImage, uploadMediaFile } from '../lib/imageUploader';
+import { auth, db, OperationType } from '../lib/firebase';
+import {
+  compressAndUploadImage,
+  isSupportedImageFile,
+  isSupportedVideoFile,
+  uploadMediaFile,
+} from '../lib/imageUploader';
 import { recordSupportBreadcrumb } from '../lib/supportDiagnostics';
 import { toSafeExternalUrl, toSafeMediaUrl } from '../lib/urlSafety';
 import { PRESET_LISTING_IMAGES } from '../data/catalogSeed';
@@ -225,6 +231,71 @@ function dateInputToMs(val: string, endOfDay = false): number | undefined {
   const iso = endOfDay ? `${trimmed}T23:59:59` : `${trimmed}T00:00:00`;
   const parsed = new Date(iso).getTime();
   return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+const ALLOWED_AD_PLACEMENTS = new Set([
+  'top_banner', 'feed_spotlight', 'in_feed_native', 'detail_banner',
+  'detail_sidebar', 'footer_banner', 'popup_modal', 'full_page_interstitial', 'custom_slot',
+]);
+const ALLOWED_AD_SIZES = new Set([
+  'responsive', '728x90', '970x250', '300x250', '336x280',
+  '320x50', '320x100', '300x600', '160x600', 'popup_card', 'full_page_interstitial',
+]);
+const ALLOWED_AD_FORMATS = new Set([
+  'picture', 'video', 'animation', 'text_post', 'product_ad', 'classified_ad', 'future_interactive',
+]);
+const ALLOWED_AD_ANIMATIONS = new Set([
+  'pulse_glow', 'slide_marquee', 'gradient_wave', 'spotlight_zoom', 'neon_border',
+]);
+const ALLOWED_AD_KEYS = new Set([
+  'id', 'ownerId', 'sponsorName', 'title', 'tagline', 'ctaLabel',
+  'targetUrl', 'linkedListingId', 'imageUrl', 'videoUrl',
+  'adFormat', 'adSize', 'animationStyle', 'textHighlights',
+  'accentColor', 'skipAfterSec', 'spaceId', 'locationLabel',
+  'promoBadge', 'targetCity', 'startsAtMs', 'endsAtMs', 'dailyBudgetUsd', 'moderationNote',
+  'placement', 'targetVertical', 'countryCode', 'priority',
+  'budgetTier', 'status', 'createdAt', 'updatedAt',
+]);
+
+function collectAdRuleFailures(payload: Record<string, unknown>, adId: string, isCreate: boolean): string[] {
+  const fails: string[] = [];
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(adId)) fails.push('invalid:adId');
+  for (const k of Object.keys(payload)) {
+    if (!ALLOWED_AD_KEYS.has(k)) fails.push(`extraKey:${k}`);
+  }
+  if (isCreate) {
+    for (const req of ['id', 'ownerId', 'sponsorName', 'title', 'tagline', 'ctaLabel', 'placement', 'targetVertical', 'countryCode', 'priority', 'budgetTier', 'status', 'createdAt', 'updatedAt']) {
+      if (!(req in payload)) fails.push(`missing:${req}`);
+    }
+  }
+  if (typeof payload.sponsorName !== 'string' || payload.sponsorName.length < 1 || payload.sponsorName.length > 80) fails.push('invalid:sponsorName');
+  if (typeof payload.title !== 'string' || payload.title.length < 3 || payload.title.length > 100) fails.push('invalid:title');
+  if (typeof payload.tagline !== 'string' || payload.tagline.length < 5 || payload.tagline.length > 220) fails.push('invalid:tagline');
+  if (typeof payload.ctaLabel !== 'string' || payload.ctaLabel.length < 2 || payload.ctaLabel.length > 32) fails.push('invalid:ctaLabel');
+  if (!ALLOWED_AD_PLACEMENTS.has(String(payload.placement))) fails.push('invalid:placement');
+  if (!['all', 'products', 'real_estate', 'auto'].includes(String(payload.targetVertical))) fails.push('invalid:targetVertical');
+  if ('adFormat' in payload && !ALLOWED_AD_FORMATS.has(String(payload.adFormat))) fails.push('invalid:adFormat');
+  if ('adSize' in payload && !ALLOWED_AD_SIZES.has(String(payload.adSize))) fails.push('invalid:adSize');
+  if ('animationStyle' in payload && !ALLOWED_AD_ANIMATIONS.has(String(payload.animationStyle))) fails.push('invalid:animationStyle');
+  if ('textHighlights' in payload && (!Array.isArray(payload.textHighlights) || payload.textHighlights.length > 5 || payload.textHighlights.some((h) => typeof h !== 'string' || h.length > 80))) fails.push('invalid:textHighlights');
+  if ('targetUrl' in payload && (typeof payload.targetUrl !== 'string' || payload.targetUrl.length > 300)) fails.push('invalid:targetUrl');
+  if ('linkedListingId' in payload && (typeof payload.linkedListingId !== 'string' || payload.linkedListingId.length > 128)) fails.push('invalid:linkedListingId');
+  if ('imageUrl' in payload && (typeof payload.imageUrl !== 'string' || payload.imageUrl.length > 500)) fails.push('invalid:imageUrl');
+  if ('videoUrl' in payload && (typeof payload.videoUrl !== 'string' || payload.videoUrl.length > 500)) fails.push('invalid:videoUrl');
+  if ('accentColor' in payload && (typeof payload.accentColor !== 'string' || payload.accentColor.length > 24)) fails.push('invalid:accentColor');
+  if ('skipAfterSec' in payload && (typeof payload.skipAfterSec !== 'number' || !Number.isFinite(payload.skipAfterSec) || payload.skipAfterSec < 0 || payload.skipAfterSec > 30)) fails.push('invalid:skipAfterSec');
+  if ('spaceId' in payload && (typeof payload.spaceId !== 'string' || payload.spaceId.length > 128)) fails.push('invalid:spaceId');
+  if ('locationLabel' in payload && (typeof payload.locationLabel !== 'string' || payload.locationLabel.length > 80)) fails.push('invalid:locationLabel');
+  if ('promoBadge' in payload && (typeof payload.promoBadge !== 'string' || payload.promoBadge.length > 36)) fails.push('invalid:promoBadge');
+  if ('targetCity' in payload && (typeof payload.targetCity !== 'string' || payload.targetCity.length > 80)) fails.push('invalid:targetCity');
+  if ('dailyBudgetUsd' in payload && (typeof payload.dailyBudgetUsd !== 'number' || !Number.isFinite(payload.dailyBudgetUsd) || payload.dailyBudgetUsd < 0 || payload.dailyBudgetUsd > 100000)) fails.push('invalid:dailyBudgetUsd');
+  if ('moderationNote' in payload && (typeof payload.moderationNote !== 'string' || payload.moderationNote.length > 240)) fails.push('invalid:moderationNote');
+  if ('countryCode' in payload && !(payload.countryCode === 'GLOBAL' || (typeof payload.countryCode === 'string' && /^[A-Z]{2}$/.test(payload.countryCode)))) fails.push('invalid:countryCode');
+  if ('priority' in payload && (typeof payload.priority !== 'number' || !Number.isFinite(payload.priority) || payload.priority < 1 || payload.priority > 100)) fails.push('invalid:priority');
+  if ('budgetTier' in payload && !['starter_boost', 'city_spotlight', 'national_banner'].includes(String(payload.budgetTier))) fails.push('invalid:budgetTier');
+  if ('status' in payload && !['pending_review', 'active', 'paused', 'rejected', 'ended'].includes(String(payload.status))) fails.push('invalid:status');
+  if ('startsAtMs' in payload && 'endsAtMs' in payload && Number(payload.endsAtMs) < Number(payload.startsAtMs)) fails.push('invalid:dateRange');
+  return fails;
 }
 
 /**
@@ -757,7 +828,15 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
     const resolvedCountry = isAdmin ? countryCode : homeCountry.code;
 
     setSubmitting(true);
+    let lastAdPayloadForDiag: Record<string, unknown> | null = null;
     try {
+      const currentAuth = auth.currentUser;
+      if (!currentAuth) {
+        setFormError('Your login session expired. Please sign in again to launch your ad.');
+        showToast('Please sign in again.');
+        return;
+      }
+
       const payload: Record<string, unknown> = {
         sponsorName: cleanSponsor,
         title: cleanTitle,
@@ -795,14 +874,29 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
           payload.priority = selectedPackage.priority;
           payload.budgetTier = budgetTier;
         }
-        await updateDoc(doc(db, 'advertisements', adId), payload);
+        lastAdPayloadForDiag = payload;
+        const preflightFails = collectAdRuleFailures(payload, adId, false);
+        if (preflightFails.length > 0) {
+          setFormError(`Please check ad details (${preflightFails.slice(0, 3).join(', ')}).`);
+          return;
+        }
+        try {
+          await updateDoc(doc(db, 'advertisements', adId), payload);
+        } catch (writeErr) {
+          if ((writeErr as { code?: string })?.code === 'permission-denied') {
+            await currentAuth.getIdToken(true);
+            await updateDoc(doc(db, 'advertisements', adId), payload);
+          } else {
+            throw writeErr;
+          }
+        }
         showToast(
-          !isAdmin && editingAd.status === 'rejected'
+          !isAdmin && (editingAd.status === 'rejected' || editingAd.status === 'ended')
             ? 'Campaign updated and resubmitted for review!'
             : 'Advertisement campaign updated'
         );
       } else {
-        await setDoc(doc(db, 'advertisements', adId), {
+        const createPayload: Record<string, unknown> = {
           ...payload,
           id: adId,
           ownerId: user.uid,
@@ -810,7 +904,23 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
           priority: selectedPackage.priority,
           budgetTier,
           createdAt: serverTimestamp(),
-        });
+        };
+        lastAdPayloadForDiag = createPayload;
+        const preflightFails = collectAdRuleFailures(createPayload, adId, true);
+        if (preflightFails.length > 0) {
+          setFormError(`Please check ad details (${preflightFails.slice(0, 3).join(', ')}).`);
+          return;
+        }
+        try {
+          await setDoc(doc(db, 'advertisements', adId), createPayload);
+        } catch (writeErr) {
+          if ((writeErr as { code?: string })?.code === 'permission-denied') {
+            await currentAuth.getIdToken(true);
+            await setDoc(doc(db, 'advertisements', adId), createPayload);
+          } else {
+            throw writeErr;
+          }
+        }
         showToast(
           isAdmin
             ? 'Sponsored campaign published live!'
@@ -822,14 +932,48 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
       onClose();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to save advertisement campaign';
+      const errCode = (err as { code?: string })?.code || 'unknown';
+      const localFails = lastAdPayloadForDiag
+        ? collectAdRuleFailures(lastAdPayloadForDiag, adId, !editingAd)
+        : [];
+      const currentAuth = auth.currentUser;
+      let tokVer = 'na';
+      let hasEmail = 'na';
+      if (currentAuth && errCode === 'permission-denied') {
+        try {
+          const tok = await currentAuth.getIdTokenResult(false);
+          tokVer = String(Boolean(tok.claims.email_verified));
+          hasEmail = String(Boolean(tok.claims.email));
+        } catch {
+          tokVer = 'err';
+        }
+      }
+      const diagSummary = [
+        `code=${errCode}`,
+        `authMatch=${currentAuth?.uid === user?.uid}`,
+        `verified=${currentAuth?.emailVerified ?? false}`,
+        `tokVer=${tokVer}`,
+        `hasEmail=${hasEmail}`,
+        `country=${resolvedCountry}`,
+        `ruleFails=${localFails.length > 0 ? localFails.slice(0, 3).join('|') : 'none'}`,
+      ].join(', ');
       recordSupportBreadcrumb('ad_campaign_submit', msg);
       console.error('Ad campaign error:', {
         operation: editingAd ? OperationType.UPDATE : OperationType.CREATE,
         path: `advertisements/${adId}`,
+        code: errCode,
+        authMatch: currentAuth?.uid === user?.uid,
+        verified: currentAuth?.emailVerified ?? false,
+        tokVer,
+        hasEmail,
+        countryCode: resolvedCountry,
+        prevStatus: editingAd?.status || null,
+        nextStatus: resolvedStatus,
+        localRuleFails: localFails,
         error: msg,
       });
-      setFormError(msg);
-      showToast('Could not submit ad campaign — check the notice above.');
+      setFormError(errCode === 'permission-denied' ? `${msg} [${diagSummary}]` : msg);
+      showToast('Could not submit ad campaign — check the red error message.');
     } finally {
       setSubmitting(false);
     }
@@ -864,15 +1008,15 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
               <div className="min-w-0">
                 <h2 className="truncate font-display text-base sm:text-lg font-bold text-slate-900 dark:text-white">
                   {editingAd
-                    ? 'Edit Ad Campaign'
+                    ? 'Edit Banner Ad'
                     : duplicateFromAd
-                    ? 'Duplicate Ad Campaign'
-                    : 'Boost & Promote Studio'}
+                    ? 'Duplicate Banner Ad'
+                    : 'Promote & Boost'}
                 </h2>
                 <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
                   {isAdmin
-                    ? 'Admin Ad Studio · Instant live publishing & slot targeting'
-                    : `Reach local buyers across ${homeCountry.name} in seconds`}
+                    ? 'Instant publishing & slot targeting'
+                    : `Get more buyers across ${homeCountry.name}`}
                 </p>
               </div>
             </div>
@@ -890,7 +1034,7 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
                     }`}
                   >
                     <Zap className="h-3 w-3" />
-                    Easy Boost
+                    Simple
                   </button>
                   <button
                     type="button"
@@ -902,7 +1046,7 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
                     }`}
                   >
                     <SlidersHorizontal className="h-3 w-3" />
-                    Pro Studio
+                    Advanced
                   </button>
                 </div>
               )}
@@ -918,7 +1062,7 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
             </div>
           </div>
 
-          {/* Goal Mode Bar: 1-Click Post Boost vs Sponsored Ad Campaign */}
+          {/* Goal Mode Bar: Boost a Listing vs Banner Ad */}
           {!seedSource && (
             <div className="grid grid-cols-2 gap-2">
               <button
@@ -933,10 +1077,10 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
                 <Flame className="h-4 w-4 text-[#FF5A36] shrink-0" />
                 <div className="min-w-0">
                   <p className="truncate text-xs font-bold text-slate-900 dark:text-white">
-                    1-Click Post Boost
+                    Boost a Listing
                   </p>
                   <p className="hidden sm:block truncate text-[10px] text-slate-500 dark:text-slate-400">
-                    Pin an active item to top ($0–$12)
+                    Push your existing post to the top
                   </p>
                 </div>
               </button>
@@ -952,10 +1096,10 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
                 <Megaphone className="h-4 w-4 text-[#0D4A47] dark:text-emerald-300 shrink-0" />
                 <div className="min-w-0">
                   <p className="truncate text-xs font-bold text-slate-900 dark:text-white">
-                    Sponsored Ad / Shop
+                    Banner Ad
                   </p>
                   <p className="hidden sm:block truncate text-[10px] text-slate-500 dark:text-slate-400">
-                    Promote a product, @shop, or custom ad
+                    Show a featured ad for a shop or link
                   </p>
                 </div>
               </button>
@@ -974,11 +1118,13 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
                         : 'text-slate-500 dark:text-slate-400'
                     }`}
                   >
-                    1. Item {selectedBoostListingId ? '✓' : ''}
+                    <span>1. Item</span>
+                    {selectedBoostListingId && <Check className="h-3 w-3 shrink-0" />}
                   </span>
                   <span className="text-slate-300 dark:text-slate-600">·</span>
-                  <span className="text-emerald-700 dark:text-emerald-300 font-semibold">
-                    2. Boost Tier ✓
+                  <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300 font-semibold">
+                    <span>2. Boost Tier</span>
+                    <Check className="h-3 w-3 shrink-0" />
                   </span>
                 </>
               ) : (
@@ -990,7 +1136,8 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
                         : 'text-slate-500 dark:text-slate-400'
                     }`}
                   >
-                    1. Target {campaignStepReady.target ? '✓' : ''}
+                    <span>1. Target</span>
+                    {campaignStepReady.target && <Check className="h-3 w-3 shrink-0" />}
                   </span>
                   <span className="text-slate-300 dark:text-slate-600">·</span>
                   <span
@@ -1000,7 +1147,8 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
                         : 'text-slate-500 dark:text-slate-400'
                     }`}
                   >
-                    2. Package {campaignStepReady.reach ? '✓' : ''}
+                    <span>2. Package</span>
+                    {campaignStepReady.reach && <Check className="h-3 w-3 shrink-0" />}
                   </span>
                   <span className="text-slate-300 dark:text-slate-600">·</span>
                   <span
@@ -1010,7 +1158,8 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
                         : 'text-slate-500 dark:text-slate-400'
                     }`}
                   >
-                    3. Copy &amp; Preview {campaignStepReady.creative ? '✓' : ''}
+                    <span>3. Copy &amp; Preview</span>
+                    {campaignStepReady.creative && <Check className="h-3 w-3 shrink-0" />}
                   </span>
                 </>
               )}
@@ -1791,7 +1940,7 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
               onDrop={async (e) => {
                 e.preventDefault();
                 const file = e.dataTransfer.files?.[0];
-                if (!file || !file.type.startsWith('image/')) return;
+                if (!file || !isSupportedImageFile(file)) return;
                 setUploadingImage(true);
                 try {
                   const uploadedUrl = await compressAndUploadImage(file);
@@ -1964,7 +2113,7 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
                     onDrop={async (e) => {
                       e.preventDefault();
                       const file = e.dataTransfer.files?.[0];
-                      if (!file || !file.type.startsWith('video/')) return;
+                      if (!file || !isSupportedVideoFile(file)) return;
                       setUploadingVideo(true);
                       try {
                         const result = await uploadMediaFile(file, 'video');
@@ -1985,7 +2134,7 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
                         <Film className="h-3.5 w-3.5 text-[#FF5A36]" />
-                        Promo Video (Drag &amp; drop, record, or upload ≤ 6 MB)
+                        Promo Video (Drag &amp; drop, record, or upload ≤ 15 MB)
                       </label>
                       <div className="flex flex-wrap items-center gap-1.5">
                         <label
@@ -2034,7 +2183,7 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
                           {uploadingVideo ? 'Uploading Video...' : 'Upload Video'}
                           <input
                             type="file"
-                            accept="video/mp4,video/webm,video/quicktime"
+                            accept="video/*"
                             onChange={async (e) => {
                               const file = e.target.files?.[0];
                               e.target.value = '';
@@ -2381,6 +2530,12 @@ export const CreateAdModal: React.FC<CreateAdModalProps> = ({
 
           {/* Sticky Bottom Reach Summary + Launch Actions */}
           <div className="shrink-0 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#121C1B]/95 backdrop-blur-md px-4 sm:px-5 py-3 pb-safe">
+            {formError && (
+              <div className="flex w-full items-center gap-2 rounded-lg border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 px-3 py-2 text-[11px] font-medium text-rose-700 dark:text-rose-300">
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                <span className="break-words min-w-0">{formError}</span>
+              </div>
+            )}
             <div className="space-y-0.5 min-w-0">
               <p className="truncate font-mono-tabular text-xs font-bold text-slate-900 dark:text-white">
                 {selectedPackage.label} · ${campaignScheduleSummary.daily}/day

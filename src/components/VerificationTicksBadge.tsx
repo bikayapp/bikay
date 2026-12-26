@@ -27,25 +27,30 @@ export function renderTickIcon(
   className: string,
   colorHex: string
 ): React.ReactNode {
-  const style = { color: colorHex };
+  const props = {
+    className,
+    style: { color: colorHex },
+    fill: colorHex,
+    fillOpacity: 0.16,
+  };
   switch (iconName) {
     case 'store':
-      return <Store className={className} style={style} />;
+      return <Store {...props} />;
     case 'megaphone':
-      return <Megaphone className={className} style={style} />;
+      return <Megaphone {...props} />;
     case 'shopping_bag':
-      return <ShoppingBag className={className} style={style} />;
+      return <ShoppingBag {...props} />;
     case 'crown':
-      return <Crown className={className} style={style} />;
+      return <Crown {...props} />;
     case 'shield':
-      return <ShieldCheck className={className} style={style} />;
+      return <ShieldCheck {...props} />;
     case 'award':
-      return <Award className={className} style={style} />;
+      return <Award {...props} />;
     case 'star':
-      return <Star className={className} style={style} />;
+      return <Star {...props} fillOpacity={0.3} />;
     case 'check':
     default:
-      return <CheckCircle2 className={className} style={style} />;
+      return <CheckCircle2 {...props} />;
   }
 }
 
@@ -89,7 +94,8 @@ export const VerificationTicksBadge: React.FC<VerificationTicksBadgeProps> = ({
             <span
               key={tick.id}
               title={tick.description}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B1211] px-2 py-0.5 text-[11px] font-semibold text-slate-800 dark:text-slate-100"
+              className="inline-flex items-center gap-1 rounded-md border bg-white dark:bg-[#0B1211] px-2 py-0.5 text-[11px] font-semibold text-slate-800 dark:text-slate-100"
+              style={{ borderColor: `${tick.colorHex}40` }}
             >
               {renderTickIcon(tick.iconName, 'h-3.5 w-3.5 shrink-0', tick.colorHex)}
               <span>{tick.shortLabel}</span>
@@ -102,11 +108,17 @@ export const VerificationTicksBadge: React.FC<VerificationTicksBadgeProps> = ({
             key={tick.id}
             title={`${tick.label}: ${tick.description}`}
             aria-label={tick.label}
-            className="inline-flex items-center justify-center shrink-0"
+            className={`inline-flex items-center justify-center rounded-full shrink-0 ${
+              compact ? 'h-4.5 w-4.5' : 'h-5 w-5'
+            }`}
+            style={{
+              backgroundColor: `${tick.colorHex}1A`,
+              boxShadow: `inset 0 0 0 1px ${tick.colorHex}33`,
+            }}
           >
             {renderTickIcon(
               tick.iconName,
-              compact ? 'h-3.5 w-3.5' : 'h-4 w-4',
+              compact ? 'h-3 w-3' : 'h-3.5 w-3.5',
               tick.colorHex
             )}
           </span>

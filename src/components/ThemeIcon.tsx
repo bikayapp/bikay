@@ -84,7 +84,12 @@ import type {
 
 const ICON_COMPONENTS: Record<
   ThemeIconChoice,
-  React.ComponentType<{ className?: string; strokeWidth?: number }>
+  React.ComponentType<{
+    className?: string;
+    strokeWidth?: number;
+    fill?: string;
+    fillOpacity?: number;
+  }>
 > = {
   compass: Compass,
   globe: Globe,
@@ -166,13 +171,14 @@ interface ThemeIconProps {
   packOverride?: ThemeIconPack;
   tileStyleOverride?: ThemeIconTileStyle;
   withTile?: boolean;
+  filled?: boolean;
   className?: string;
 }
 
 /**
  * Renders an icon mapped by the active SiteTheme configuration, scaling stroke
  * weights cleanly for editorial, standard, or bold Smart TV legibility, with
- * optional framed icon-menu container support.
+ * optional framed icon-menu container and subtle duotone fill support.
  */
 export const ThemeIcon: React.FC<ThemeIconProps> = ({
   slot,
@@ -180,6 +186,7 @@ export const ThemeIcon: React.FC<ThemeIconProps> = ({
   packOverride,
   tileStyleOverride,
   withTile = false,
+  filled = false,
   className = 'h-4 w-4',
 }) => {
   const { siteTheme } = useBikay();
@@ -189,20 +196,29 @@ export const ThemeIcon: React.FC<ThemeIconProps> = ({
   const strokeWidth = ICON_STROKE_MAP[pack] || 1.9;
   const IconComp = ICON_COMPONENTS[resolvedChoice] || Compass;
   const tileStyle = tileStyleOverride || siteTheme.iconTileStyle || 'soft_tint';
+  const useDuotoneFill = filled || pack === 'duotone_tile';
+  const iconNode = (
+    <IconComp
+      className={className}
+      strokeWidth={strokeWidth}
+      fill={useDuotoneFill ? 'currentColor' : 'none'}
+      fillOpacity={filled ? 0.16 : pack === 'duotone_tile' ? 0.12 : undefined}
+    />
+  );
 
   if (withTile && tileStyle !== 'bare') {
     return (
       <span
         className={`bk-icon-tile inline-flex items-center justify-center shrink-0 ${
           tileStyle === 'bordered_tile'
-            ? 'border border-current/25 p-1.5'
+            ? 'border border-current/20 p-1.5'
             : 'p-1.5'
         }`}
       >
-        <IconComp className={className} strokeWidth={strokeWidth} />
+        {iconNode}
       </span>
     );
   }
 
-  return <IconComp className={className} strokeWidth={strokeWidth} />;
+  return iconNode;
 };

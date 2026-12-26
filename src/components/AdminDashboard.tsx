@@ -2559,19 +2559,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       <div className="bk-surface border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="min-w-0">
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider bk-primary-text">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold uppercase tracking-wider bk-primary-text">
               <ShieldCheck className="h-4 w-4 shrink-0 bk-accent-text" />
-              <span>Super Admin Panel · Global Governance</span>
+              <span>Admin Console</span>
+              <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">·</span>
+              <span className="text-slate-600 dark:text-slate-300 font-mono-tabular">
+                {homeCountry.code}
+              </span>
+              {urgentFocusTotal > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 dark:bg-amber-900/40 px-2 py-0.5 font-mono-tabular text-[11px] font-bold text-amber-800 dark:text-amber-200 normal-case">
+                  {urgentFocusTotal} waiting
+                </span>
+              )}
             </div>
             <h1 className="mt-1 font-display text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white tracking-tight">
-              Super Admin Control Console
+              Control Console
             </h1>
-            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-              Active Market: <span className="font-semibold text-slate-800 dark:text-slate-200">{homeCountry.name} ({homeCountry.code})</span> · Easy command console for listings, ads, KYC, payouts, switches &amp; design.
+            <p className="mt-0.5 text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+              {homeCountry.name} · Listings, shops, ads, KYC, escrow, switches &amp; cloud health in one place.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             {(() => {
               const siteOnlineNow = isFeatureEnabled('platform_online_status');
               const pausedNow = FEATURE_CATALOG.filter((f) => !isFeatureEnabled(f.key)).length;
@@ -2579,14 +2588,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <button
                   type="button"
                   onClick={() => setActiveTab('country_controls')}
-                  className={`bk-control inline-flex items-center gap-1.5 border px-3.5 py-2.5 text-xs font-semibold whitespace-nowrap shrink-0 min-h-[44px] cursor-pointer transition-colors ${
+                  title="Manage site status & feature switches"
+                  className={`bk-control inline-flex items-center gap-1.5 border px-3 py-2 text-xs font-semibold whitespace-nowrap shrink-0 min-h-[40px] cursor-pointer transition-colors ${
                     siteOnlineNow
                       ? 'border-emerald-300 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100/80'
                       : 'border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-200 hover:bg-rose-100'
                   }`}
                 >
                   <Power className="h-3.5 w-3.5 shrink-0" />
-                  <span>{siteOnlineNow ? 'Site Online' : 'Site Offline'}</span>
+                  <span>{siteOnlineNow ? 'Online' : 'Offline'}</span>
                   {pausedNow > 0 && (
                     <span className="font-mono-tabular opacity-85">· {pausedNow} OFF</span>
                   )}
@@ -2597,29 +2607,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <button
                 type="button"
                 onClick={onSwitchToTeamDashboard}
-                className="bk-control bk-active-primary inline-flex items-center gap-1.5 border px-3.5 py-2.5 text-xs font-semibold whitespace-nowrap shrink-0 min-h-[44px] cursor-pointer transition-colors"
+                title="Open Team Dashboard"
+                className="bk-control bk-active-primary inline-flex items-center gap-1.5 border px-3 py-2 text-xs font-semibold whitespace-nowrap shrink-0 min-h-[40px] cursor-pointer transition-colors"
               >
                 <Users className="h-3.5 w-3.5 shrink-0" />
-                Open Team Dashboard
+                <span className="hidden sm:inline">Team</span>
               </button>
             )}
             {onOpenCreateAd && (
               <button
                 type="button"
                 onClick={() => onOpenCreateAd()}
-                className="bk-btn-accent inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold whitespace-nowrap shrink-0 min-h-[44px] cursor-pointer transition-colors"
+                className="bk-btn-accent inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 min-h-[40px] cursor-pointer transition-colors"
               >
                 <Plus className="h-3.5 w-3.5 shrink-0" />
-                Create Ad Campaign
+                <span>New Ad</span>
               </button>
             )}
             <button
               type="button"
               onClick={() => handleExportCsv('listings')}
-              className="bk-control inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 min-h-[44px] cursor-pointer transition-colors"
+              aria-label="Export listings CSV"
+              title="Export listings CSV"
+              className="bk-control inline-flex h-[40px] w-[40px] items-center justify-center border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0 cursor-pointer transition-colors"
             >
-              <Download className="h-3.5 w-3.5 shrink-0" />
-              Export CSV
+              <Download className="h-4 w-4 shrink-0" />
             </button>
             <button
               type="button"
@@ -2632,14 +2644,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   setSeeding(false);
                 }
               }}
-              className="bk-btn-primary inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold whitespace-nowrap shrink-0 min-h-[44px] cursor-pointer transition-colors"
+              aria-label={`Sync ${homeCountry.code} sample catalog`}
+              title={`Sync ${homeCountry.code} sample catalog`}
+              className="bk-btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 min-h-[40px] cursor-pointer transition-colors disabled:opacity-60"
             >
               {seeding ? (
-                <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+                <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
               ) : (
-                <Database className="h-4 w-4 shrink-0" />
+                <Database className="h-3.5 w-3.5 shrink-0" />
               )}
-              Sync {homeCountry.code} Sample Catalog
+              <span>Sync {homeCountry.code}</span>
             </button>
           </div>
         </div>
@@ -2793,14 +2807,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           onClick={() => setActiveTab('moderation')}
           className="bk-surface bk-hover-accent text-left border border-slate-200 dark:border-slate-800 p-4 sm:p-5 transition-colors cursor-pointer"
         >
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-            Pending Listing Queue
-          </p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              Pending Queue
+            </p>
+            <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-orange-50 dark:bg-orange-950/30 text-[#E8502A] shrink-0">
+              <ShieldCheck className="h-4 w-4" />
+            </span>
+          </div>
           <p className="mt-1.5 font-mono-tabular text-2xl font-bold bk-accent-text">
             {pendingModerationListings.length}
           </p>
           <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-            Pre-publication safety checks
+            Listings awaiting review
           </p>
         </button>
 
@@ -2812,9 +2831,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           }}
           className="bk-surface bk-hover-primary text-left border border-slate-200 dark:border-slate-800 p-4 sm:p-5 transition-colors cursor-pointer"
         >
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-            Ads &amp; Boosts
-          </p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              Ads &amp; Boosts
+            </p>
+            <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-teal-50 dark:bg-teal-950/30 bk-primary-text shrink-0">
+              <Megaphone className="h-4 w-4" />
+            </span>
+          </div>
           <p className="mt-1.5 font-mono-tabular text-2xl font-bold bk-primary-text">
             {adTotals.activeCount} live
             {pendingAds.length > 0 && (
@@ -2833,9 +2857,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           onClick={() => setActiveTab('users')}
           className="bk-surface bk-hover-primary text-left border border-slate-200 dark:border-slate-800 p-4 sm:p-5 transition-colors cursor-pointer"
         >
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-            Members & Pending KYC
-          </p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              Members &amp; KYC
+            </p>
+            <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 shrink-0">
+              <Users className="h-4 w-4" />
+            </span>
+          </div>
           <p className="mt-1.5 font-mono-tabular text-2xl font-bold text-slate-900 dark:text-white">
             {adminAllUsers.length}
             {pendingUsers.length > 0 && (
@@ -2845,7 +2874,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             )}
           </p>
           <p className="mt-1 font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
-            {adminAllUsers.filter((u) => u.verificationStatus === 'verified').length} verified members
+            {adminAllUsers.filter((u) => u.verificationStatus === 'verified').length} verified
           </p>
         </button>
 
@@ -2854,19 +2883,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           onClick={() => setActiveTab('orders')}
           className="bk-surface bk-hover-primary text-left border border-slate-200 dark:border-slate-800 p-4 sm:p-5 transition-colors cursor-pointer"
         >
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-            Platform Escrow Volume
-          </p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              Escrow Volume
+            </p>
+            <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 shrink-0">
+              <Wallet className="h-4 w-4" />
+            </span>
+          </div>
           <p className="mt-1.5 font-mono-tabular text-xl sm:text-2xl font-bold text-slate-900 dark:text-white truncate">
             {formatCurrency(totalEscrowVolume, currency, currency)}
           </p>
           <p className="mt-1 font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
-            {adminAllOrders.length} orders · {openDisputesCount} open disputes
+            {adminAllOrders.length} orders · {openDisputesCount} disputes
           </p>
         </button>
       </div>
 
-      {/* 4-Pillar Master Navigation (Cuts 14 tabs into 4 plain-English workspaces) */}
+      {/* 4-Pillar Master Navigation */}
       {(() => {
         const activeGroupId =
           tabs.find((t) => t.id === activeTab)?.group || 'daily';
@@ -2874,29 +2908,34 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           id: 'daily' | 'growth' | 'rules' | 'system';
           label: string;
           hint: string;
+          icon: React.FC<{ className?: string }>;
           badge?: number;
         }[] = [
           {
             id: 'daily',
-            label: '1. Needs Action',
-            hint: 'Overview, Approvals, Support & Escrow',
+            label: 'Needs Action',
+            hint: 'Overview, Approvals & Escrow',
+            icon: Flame,
             badge: pendingModerationListings.length + openSupportAndReportsCount + openDisputesCount,
           },
           {
             id: 'growth',
-            label: '2. Marketplace & Users',
-            hint: 'Listings, Ads & Member KYC',
+            label: 'Market & Users',
+            hint: 'Catalog, Ads & Member KYC',
+            icon: Users,
             badge: pendingAds.length + pendingUsers.length,
           },
           {
             id: 'rules',
-            label: '3. Rules & Access',
-            hint: 'Feature Switches, Staff & Plans',
+            label: 'Rules & Staff',
+            hint: 'Switches, Plans & Team',
+            icon: Sliders,
           },
           {
             id: 'system',
-            label: '4. Design & Cloud',
-            hint: 'Themes, Providers, Storage & Tools',
+            label: 'Design & Cloud',
+            hint: 'Themes, Storage & Health',
+            icon: Cloud,
           },
         ];
         const activePillarTabs = tabs.filter((t) => t.group === activeGroupId);
@@ -2909,6 +2948,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               className="grid grid-cols-2 gap-2 sm:grid-cols-4"
             >
               {pillars.map((pillar) => {
+                const PIcon = pillar.icon;
                 const isActive = activeGroupId === pillar.id;
                 const firstInPillar = tabs.find((t) => t.group === pillar.id)?.id || 'overview';
                 return (
@@ -2920,7 +2960,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     onClick={() => {
                       if (!isActive) setActiveTab(firstInPillar);
                     }}
-                    className={`bk-surface bk-control border px-3.5 py-2.5 text-start transition-all cursor-pointer min-h-[54px] ${
+                    className={`bk-surface bk-control border px-3.5 py-2.5 text-start transition-all cursor-pointer min-h-[56px] ${
                       isActive
                         ? 'bk-border-primary ring-2 ring-[var(--bk-primary)]/15'
                         : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
@@ -2928,11 +2968,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span
-                        className={`text-xs sm:text-sm font-bold truncate ${
+                        className={`inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold truncate ${
                           isActive ? 'bk-primary-text' : 'text-slate-800 dark:text-slate-100'
                         }`}
                       >
-                        {pillar.label}
+                        <PIcon className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">{pillar.label}</span>
                       </span>
                       {typeof pillar.badge === 'number' && pillar.badge > 0 && (
                         <span className="font-mono-tabular text-xs font-bold bk-accent-text shrink-0">

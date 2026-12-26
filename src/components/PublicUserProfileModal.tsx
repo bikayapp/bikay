@@ -828,12 +828,8 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
               <ArrowLeft className="h-4 w-4 rtl:rotate-180" />
             </button>
             <div className="min-w-0">
-              <p className="truncate font-display text-sm sm:text-base font-bold text-slate-900 dark:text-white">
-                {isOwnProfile
-                  ? `${displayName} (My Profile)`
-                  : profile?.hasStore && profile.storeName
-                  ? `${displayName} · ${profile.storeName}`
-                  : displayName}
+              <p className="truncate font-display text-sm sm:text-base font-bold text-slate-900 dark:text-white leading-tight">
+                {displayName}
               </p>
               <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-slate-500 dark:text-slate-400">
                 {profile?.username && (
@@ -841,6 +837,7 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
                     @{profile.username}
                   </span>
                 )}
+                {isOwnProfile && <span className="font-medium">My Profile</span>}
                 <PresenceStatusBadge profile={profile} language={language} size="sm" />
               </div>
             </div>
@@ -955,34 +952,37 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
                     </div>
 
                     <div className="min-w-0 space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h1 className="truncate font-display text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white">
+                      <div className="space-y-1">
+                        <h1 className="font-display text-2xl sm:text-3xl font-bold leading-tight text-slate-900 dark:text-white break-words">
                           {displayName}
                         </h1>
-                        {profile?.username && (
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              const ok = await copyTextWithFallback(storefrontShareUrl);
-                              showToast(
-                                ok
-                                  ? `Copied profile link (@${profile.username})`
-                                  : `Handle: @${profile.username}`
-                              );
-                            }}
-                            className="font-mono-tabular text-xs sm:text-sm font-semibold bk-primary-text hover:underline cursor-pointer"
-                            title="Copy direct profile link"
-                          >
-                            @{profile.username}
-                          </button>
-                        )}
-                        <VerificationTicksBadge
-                          grantedTicks={profile?.grantedTicks}
-                          legacyVerified={isVerified}
-                          teamRoleTitle={profile?.teamRoleTitle}
-                          subscriptionTier={profile?.subscriptionTier}
-                          showLabels
-                        />
+                        <div className="flex flex-wrap items-center gap-2">
+                          {profile?.username && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const ok = await copyTextWithFallback(storefrontShareUrl);
+                                showToast(
+                                  ok
+                                    ? `Copied profile link (@${profile.username})`
+                                    : `Handle: @${profile.username}`
+                                );
+                              }}
+                              className="inline-flex items-center gap-1 font-mono-tabular text-xs sm:text-sm font-semibold bk-primary-text hover:underline cursor-pointer break-all"
+                              title="Copy direct profile link"
+                            >
+                              <span>@{profile.username}</span>
+                              <Copy className="h-3 w-3 opacity-70 shrink-0" />
+                            </button>
+                          )}
+                          <VerificationTicksBadge
+                            grantedTicks={profile?.grantedTicks}
+                            legacyVerified={isVerified}
+                            teamRoleTitle={profile?.teamRoleTitle}
+                            subscriptionTier={profile?.subscriptionTier}
+                            showLabels
+                          />
+                        </div>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm">
@@ -1002,19 +1002,23 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
                           Joined {registeredDateLabel}
                         </span>
                         <span aria-hidden="true">·</span>
-                        <span className="font-sans">
-                          Username changes: <strong className="font-mono-tabular text-slate-700 dark:text-slate-200">{usernameChangesCount}</strong>
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span>
+                        <span className="font-sans font-medium text-slate-700 dark:text-slate-300">
                           {subscriptionPlans.find((p) => p.id === (profile?.subscriptionTier || 'free'))
                             ?.name || 'Free Starter'}
                         </span>
+                        {isOwnProfile && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-sans">
+                              Handle edits: <strong className="font-mono-tabular text-slate-700 dark:text-slate-200">{usernameChangesCount}</strong>
+                            </span>
+                          </>
+                        )}
                         {profile?.phoneVerified && (
                           <>
                             <span aria-hidden="true">·</span>
                             <span className="inline-flex items-center gap-1 font-sans font-semibold bk-primary-text">
-                              <Phone className="h-3 w-3" /> Phone Verified
+                              <Phone className="h-3 w-3" /> Verified
                             </span>
                           </>
                         )}
@@ -1033,16 +1037,51 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
                             const ok = await copyTextWithFallback(userId);
                             showToast(ok ? 'Member ID copied' : `ID: ${userId.slice(0, 12)}`);
                           }}
-                          className="inline-flex items-center gap-1 underline hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                          title={`Copy Member ID: ${userId}`}
+                          className="inline-flex items-center gap-1 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
                         >
-                          ID {userId.slice(0, 10)}
+                          <span>ID {userId.slice(0, 8)}</span>
                           <Copy className="h-3 w-3" />
                         </button>
                       </p>
                     </div>
                   </div>
 
-                  {!isOwnProfile && (() => {
+                  {isOwnProfile ? (
+                    <div className="flex flex-wrap items-center gap-2 pt-2">
+                      {onEditOwnProfile && (
+                        <button
+                          type="button"
+                          onClick={onEditOwnProfile}
+                          className="bk-btn-primary inline-flex items-center gap-1.5 px-4 py-2.5 text-xs sm:text-sm font-semibold cursor-pointer min-h-[44px]"
+                        >
+                          <Edit3 className="h-4 w-4" />
+                          <span>Edit Profile</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const ok = await copyTextWithFallback(storefrontShareUrl);
+                          showToast(ok ? 'Profile link copied!' : storefrontShareUrl);
+                        }}
+                        aria-label="Copy profile link"
+                        title="Copy profile link"
+                        className="bk-control inline-flex h-[44px] w-[44px] items-center justify-center border border-slate-300 dark:border-slate-700 bk-surface text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        <Copy className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowQrModal(true)}
+                        aria-label="Show QR poster"
+                        title="Show QR poster"
+                        className="bk-control inline-flex h-[44px] w-[44px] items-center justify-center border border-slate-300 dark:border-slate-700 bk-surface text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        <QrCode className="h-4 w-4 bk-accent-text" />
+                      </button>
+                    </div>
+                  ) : (() => {
                     const userStats = getTargetSocialStats('user', userId);
                     const following = isFollowed || userStats.isFollowing;
                     return (
@@ -1067,15 +1106,16 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
                             >
                               {following ? (
                                 <>
-                                  <UserCheck className="h-4 w-4" />
-                                  <span>Following ({userStats.followersCount})</span>
+                                  <UserCheck className="h-4 w-4 shrink-0" />
+                                  <span>Following</span>
                                 </>
                               ) : (
                                 <>
-                                  <UserPlus className="h-4 w-4" />
-                                  <span>Follow ({userStats.followersCount})</span>
+                                  <UserPlus className="h-4 w-4 shrink-0" />
+                                  <span>Follow</span>
                                 </>
                               )}
+                              <span className="font-mono-tabular opacity-80">{userStats.followersCount}</span>
                             </button>
 
                             <button
@@ -1087,21 +1127,21 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
                                   targetOwnerId: userId,
                                 })
                               }
-                              className={`bk-control inline-flex items-center gap-1.5 border px-3.5 py-2.5 text-xs sm:text-sm font-semibold cursor-pointer transition-colors min-h-[44px] ${
+                              aria-label={userStats.isSubscribed ? 'Unsubscribe from updates' : 'Subscribe to updates'}
+                              title={userStats.isSubscribed ? 'Subscribed to updates' : 'Get notified of new listings'}
+                              className={`bk-control inline-flex h-[44px] min-w-[44px] items-center justify-center gap-1.5 border px-3 text-xs sm:text-sm font-semibold cursor-pointer transition-colors ${
                                 userStats.isSubscribed
                                   ? 'bk-active-primary'
                                   : 'border-slate-300 dark:border-slate-700 bk-surface text-slate-800 dark:text-slate-100 bk-hover-primary'
                               }`}
                             >
                               {userStats.isSubscribed ? (
-                                <BellRing className="h-4 w-4" />
+                                <BellRing className="h-4 w-4 shrink-0" />
                               ) : (
-                                <Bell className="h-4 w-4" />
+                                <Bell className="h-4 w-4 shrink-0" />
                               )}
-                              <span>
-                                {userStats.isSubscribed
-                                  ? `Subscribed (${userStats.subscribersCount})`
-                                  : 'Subscribe Updates'}
+                              <span className="hidden sm:inline">
+                                {userStats.isSubscribed ? 'Subscribed' : 'Alerts'}
                               </span>
                             </button>
                           </>
@@ -1118,7 +1158,7 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
                           }}
                           className="bk-btn-accent inline-flex items-center gap-1.5 px-4 py-2.5 text-xs sm:text-sm font-semibold cursor-pointer min-h-[44px]"
                         >
-                          <MessageCircle className="h-4 w-4" />
+                          <MessageCircle className="h-4 w-4 shrink-0" />
                           <span>Message</span>
                         </button>
 
@@ -1134,10 +1174,11 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
                                 subtitle: countryInfo.name,
                               })
                             }
-                            className="bk-control inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 bk-surface px-3.5 py-2.5 text-xs sm:text-sm font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer whitespace-nowrap shrink-0 min-h-[44px]"
+                            aria-label="Report member"
+                            title="Report member"
+                            className="bk-control inline-flex h-[44px] w-[44px] items-center justify-center border border-slate-300 dark:border-slate-700 bk-surface text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer shrink-0"
                           >
-                            <Flag className="h-3.5 w-3.5" />
-                            <span>Report</span>
+                            <Flag className="h-4 w-4" />
                           </button>
                         )}
                       </div>
@@ -1153,7 +1194,7 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
                     <div className="bk-inset rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-2.5">
                       <p className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
                         <Store className="h-3.5 w-3.5 bk-accent-text" />
-                        <span>Shops Owned by {displayName} ({memberShops.length})</span>
+                        <span>Shops ({memberShops.length})</span>
                       </p>
                       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
                         {memberShops.map((shop) => {
@@ -1162,32 +1203,38 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
                             (l) => l.status === 'active' && l.shopId === shop.id
                           ).length;
                           return (
-                            <div
+                            <button
                               key={shop.id}
-                              className="bk-surface flex items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-700 p-3"
+                              type="button"
+                              onClick={() =>
+                                onOpenShop?.({
+                                  shopId: shop.id,
+                                  shopUsername: shop.shopUsername,
+                                  ownerId: shop.ownerId,
+                                })
+                              }
+                              className="bk-surface bk-hover-primary flex items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-700 p-3 text-left transition-colors cursor-pointer"
                             >
-                              <div className="min-w-0">
-                                <p className="truncate text-xs font-bold text-slate-900 dark:text-white">
-                                  {shop.shopName}
-                                </p>
-                                <p className="truncate text-[11px] font-semibold bk-primary-text">
-                                  @{shop.shopUsername} · {pCount} products · {sStats.followersCount} followers
-                                </p>
+                              <div className="flex items-start gap-2.5 min-w-0">
+                                <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-teal-50 dark:bg-teal-950/40 bk-primary-text shrink-0">
+                                  <Store className="h-4.5 w-4.5" />
+                                </span>
+                                <div className="min-w-0 space-y-0.5">
+                                  <p className="text-sm font-bold leading-snug text-slate-900 dark:text-white break-words">
+                                    {shop.shopName}
+                                  </p>
+                                  <p className="font-mono-tabular text-xs font-semibold bk-primary-text break-all">
+                                    @{shop.shopUsername}
+                                  </p>
+                                  <p className="font-mono-tabular text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                                    {pCount} items · {sStats.followersCount} followers
+                                  </p>
+                                </div>
                               </div>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onOpenShop?.({
-                                    shopId: shop.id,
-                                    shopUsername: shop.shopUsername,
-                                    ownerId: shop.ownerId,
-                                  })
-                                }
-                                className="bk-btn-primary px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer shrink-0 whitespace-nowrap"
-                              >
-                                Explore Shop →
-                              </button>
-                            </div>
+                              <span className="text-xs font-bold bk-primary-text shrink-0 whitespace-nowrap">
+                                Open →
+                              </span>
+                            </button>
                           );
                         })}
                       </div>
@@ -2053,8 +2100,9 @@ export const PublicUserProfilePage: React.FC<PublicUserProfileModalProps> = ({
                               <div className="sm:col-span-8 space-y-1.5">
                                 {ratingBreakdown.map((row) => (
                                   <div key={row.stars} className="flex items-center gap-2 text-[11px]">
-                                    <span className="w-8 font-mono-tabular font-semibold text-slate-700 dark:text-slate-300">
-                                      {row.stars} ★
+                                    <span className="inline-flex w-9 items-center gap-1 font-mono-tabular font-semibold text-slate-700 dark:text-slate-300">
+                                      <span>{row.stars}</span>
+                                      <Star className="h-3 w-3 fill-amber-400 text-amber-500 shrink-0" />
                                     </span>
                                     <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
                                       <div

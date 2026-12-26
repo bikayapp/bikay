@@ -1,4 +1,5 @@
 export * from './apiClient';
+export * from './feedRanker';
 export * from './firebase';
 export * from './imageUploader';
 export * from './legalCompliance';

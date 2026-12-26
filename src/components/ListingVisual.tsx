@@ -138,7 +138,7 @@ export const ListingVisual: React.FC<ListingVisualProps> = ({
         {!imgLoaded && (
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 animate-pulse bg-gradient-to-br from-slate-200/80 via-slate-100 to-slate-200/80 dark:from-slate-800/80 dark:via-slate-900 dark:to-slate-800/80"
+            className="bk-shimmer-sweep pointer-events-none absolute inset-0 bg-slate-200/70 dark:bg-slate-800/70"
           />
         )}
         <img
@@ -171,7 +171,7 @@ export const ListingVisual: React.FC<ListingVisualProps> = ({
         <circle cx="195" cy="36" r="56" stroke="#0D4A47" strokeWidth="1" fill="none" />
         <circle cx="42" cy="148" r="72" stroke="#FF5A36" strokeWidth="1" fill="none" />
       </svg>
-      <div className="relative z-10 flex h-14 w-14 items-center justify-center rounded-2xl border border-[#0D4A47]/15 bg-white/90 text-[#0D4A47] dark:border-emerald-400/20 dark:bg-[#1B2C2A] dark:text-emerald-300">
+      <div className="relative z-10 flex h-14 w-14 items-center justify-center rounded-2xl border border-[#0D4A47]/15 bg-white/90 text-[#0D4A47] shadow-2xs transition-transform duration-200 group-hover:scale-105 dark:border-emerald-400/20 dark:bg-[#1B2C2A] dark:text-emerald-300">
         <Icon className="h-7 w-7" />
       </div>
       <p className="relative z-10 mt-3 max-w-[20ch] truncate text-xs font-medium text-slate-600 dark:text-slate-300">

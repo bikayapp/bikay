@@ -122,6 +122,8 @@ export const UPLOAD_MIME_BY_EXT: Record<string, string> = {
   png: 'image/png',
   gif: 'image/gif',
   mp4: 'video/mp4',
+  mov: 'video/quicktime',
+  '3gp': 'video/3gpp',
   webm: 'video/webm',
   ogg: 'audio/ogg',
   mp3: 'audio/mpeg',

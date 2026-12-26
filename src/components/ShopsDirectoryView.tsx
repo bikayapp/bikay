@@ -1014,55 +1014,60 @@ export const ShopsDirectoryView: React.FC<ShopsDirectoryViewProps> = ({
 
     return (
       <div className="bk-container px-3 sm:px-6 lg:px-8 pt-4 pb-24 lg:pb-16 space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => setShopTarget(null)}
-            className="bk-control bk-surface inline-flex items-center gap-1.5 border border-slate-200 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-h-[40px]"
+            aria-label="Back to all shops"
+            title="All Shops"
+            className="bk-control bk-surface inline-flex h-[40px] items-center gap-1.5 border border-slate-200 dark:border-slate-700 px-3 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
           >
-            <ArrowLeft className="h-4 w-4" />
-            <span>All Shops</span>
+            <ArrowLeft className="h-4 w-4 rtl:rotate-180" />
+            <span className="hidden sm:inline">All Shops</span>
           </button>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
             {isOwnActiveShop && (
               <>
                 {activeShop.shopRecord && (
                   <button
                     type="button"
                     onClick={() => openEditShopModal(activeShop.shopRecord!)}
-                    className="bk-control bk-surface inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer min-h-[40px]"
+                    aria-label="Edit Shop"
+                    title="Edit Shop"
+                    className="bk-control bk-surface inline-flex h-[40px] w-[40px] items-center justify-center border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                   >
-                    <Pencil className="h-3.5 w-3.5" />
-                    <span>Edit Shop</span>
+                    <Pencil className="h-4 w-4" />
                   </button>
                 )}
                 {activeShop.shopRecord && onSponsorShop && (selfServeAdsEnabled || isAdmin) && (
                   <button
                     type="button"
                     onClick={() => onSponsorShop(activeShop.shopRecord!)}
-                    className="bk-btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold cursor-pointer min-h-[40px] whitespace-nowrap"
+                    title="Sponsor Shop"
+                    className="bk-btn-primary inline-flex h-[40px] items-center gap-1.5 px-3 text-xs font-semibold cursor-pointer whitespace-nowrap"
                   >
-                    <Megaphone className="h-3.5 w-3.5" />
-                    <span>Sponsor Shop</span>
+                    <Megaphone className="h-3.5 w-3.5 shrink-0" />
+                    <span className="hidden sm:inline">Sponsor</span>
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={() => onOpenSellStoreProduct(activeShop.shopId)}
-                  className="bk-btn-accent inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold cursor-pointer min-h-[40px]"
+                  className="bk-btn-accent inline-flex h-[40px] items-center gap-1.5 px-3.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
                 >
-                  <Plus className="h-4 w-4" />
-                  <span>Upload Product / Short Video</span>
+                  <Plus className="h-4 w-4 shrink-0" />
+                  <span>Add Product</span>
                 </button>
               </>
             )}
             <button
               type="button"
               onClick={() => void handleShareStore(activeShop)}
-              className="bk-control bk-surface inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer min-h-[40px]"
+              aria-label="Share Shop"
+              title="Share Shop"
+              className="bk-control bk-surface inline-flex h-[40px] w-[40px] items-center justify-center border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
             >
-              <Share2 className="h-3.5 w-3.5" />
-              <span>Share Shop</span>
+              <Share2 className="h-4 w-4" />
             </button>
           </div>
         </div>
@@ -1101,7 +1106,7 @@ export const ShopsDirectoryView: React.FC<ShopsDirectoryViewProps> = ({
                 </div>
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <h1 className="font-display text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white truncate">
+                    <h1 className="font-display text-xl sm:text-2xl font-extrabold leading-tight text-slate-900 dark:text-white break-words">
                       {activeShop.storeName}
                     </h1>
                     <VerificationTicksBadge
@@ -1109,12 +1114,12 @@ export const ShopsDirectoryView: React.FC<ShopsDirectoryViewProps> = ({
                       legacyVerified={activeShop.verified}
                     />
                   </div>
+                  {activeShop.shopUsername && (
+                    <p className="font-mono-tabular text-xs sm:text-sm font-semibold bk-primary-text break-all">
+                      @{activeShop.shopUsername}
+                    </p>
+                  )}
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-                    {activeShop.shopUsername && (
-                      <span className="font-semibold bk-primary-text">
-                        Shop @{activeShop.shopUsername}
-                      </span>
-                    )}
                     <button
                       type="button"
                       onClick={() =>
@@ -1126,9 +1131,9 @@ export const ShopsDirectoryView: React.FC<ShopsDirectoryViewProps> = ({
                           countryCode: activeShop.countryCode,
                         })
                       }
-                      className="hover:underline cursor-pointer"
+                      className="font-medium text-slate-700 dark:text-slate-300 hover:underline cursor-pointer"
                     >
-                      Owner {activeShop.ownerUsername ? `@${activeShop.ownerUsername}` : 'Profile'}
+                      Owner: {activeShop.profile?.displayName || (activeShop.ownerUsername ? `@${activeShop.ownerUsername}` : 'View Profile')}
                     </button>
                     <span aria-hidden="true">·</span>
                     <span className="font-mono-tabular">
@@ -1139,7 +1144,7 @@ export const ShopsDirectoryView: React.FC<ShopsDirectoryViewProps> = ({
               </div>
 
               {/* Follow, Subscribe for Updates, Message Shop, Buy Link */}
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <div className="flex w-full md:w-auto min-w-0 flex-wrap items-center gap-2">
                 {!isOwnActiveShop && (
                   <>
                     {socialFollowEnabled && (
@@ -1208,10 +1213,12 @@ export const ShopsDirectoryView: React.FC<ShopsDirectoryViewProps> = ({
                     href={activeBuyLink}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="bk-control bk-inset inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 min-h-[40px]"
+                    aria-label="Open Direct Buy Link"
+                    title="Direct Shop Buy Link"
+                    className="bk-control bk-inset inline-flex h-[40px] items-center gap-1.5 border border-slate-300 dark:border-slate-700 px-3 text-xs font-semibold text-slate-800 dark:text-slate-100"
                   >
-                    <ExternalLink className="h-3.5 w-3.5 bk-accent-text" />
-                    <span>Direct Shop Buy Link</span>
+                    <ExternalLink className="h-3.5 w-3.5 bk-accent-text shrink-0" />
+                    <span className="hidden sm:inline">Buy Link</span>
                   </a>
                 )}
               </div>
@@ -1220,61 +1227,79 @@ export const ShopsDirectoryView: React.FC<ShopsDirectoryViewProps> = ({
             <p className="text-sm text-slate-700 dark:text-slate-300">{activeShop.tagline}</p>
 
             {/* Sub-navigation Tabs inside Storefront */}
-            <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 dark:border-slate-800 pt-3">
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar border-t border-slate-100 dark:border-slate-800 pt-3">
               {(
                 [
-                  { id: 'products', label: `All Products (${activeShop.products.length})` },
-                  { id: 'videos', label: `Short Videos (${activeShop.videoProducts.length})` },
-                  { id: 'about', label: 'About & Delivery Policy' },
+                  { id: 'products', label: 'Products', count: activeShop.products.length, Icon: ShoppingBag },
+                  { id: 'videos', label: 'Videos', count: activeShop.videoProducts.length, Icon: Film },
+                  { id: 'about', label: 'Policy & About', Icon: ShieldCheck },
                 ] as const
-              ).map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setStorefrontSubTab(t.id)}
-                  className={`bk-control border px-3.5 py-2 text-xs font-semibold cursor-pointer min-h-[38px] ${
-                    storefrontSubTab === t.id
-                      ? 'bk-btn-primary border-transparent'
-                      : 'bk-inset border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
-                  }`}
-                >
-                  {t.label}
-                </button>
-              ))}
+              ).map((t) => {
+                const TIcon = t.Icon;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setStorefrontSubTab(t.id)}
+                    className={`bk-control inline-flex items-center gap-1.5 border px-3.5 py-2 text-xs font-semibold cursor-pointer min-h-[38px] whitespace-nowrap shrink-0 ${
+                      storefrontSubTab === t.id
+                        ? 'bk-btn-primary border-transparent'
+                        : 'bk-inset border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <TIcon className="h-3.5 w-3.5 shrink-0" />
+                    <span>{t.label}</span>
+                    {'count' in t && (
+                      <span className={`font-mono-tabular ${storefrontSubTab === t.id ? 'text-white/90' : 'text-slate-500 dark:text-slate-400'}`}>
+                        {t.count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
           </div>
         </section>
 
         {storefrontSubTab === 'about' ? (
-          <section className="bk-surface rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-3 text-sm text-slate-700 dark:text-slate-300">
+          <section className="bk-surface rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4 text-sm text-slate-700 dark:text-slate-300">
             <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
               About {activeShop.storeName}
             </h2>
             <p className="leading-relaxed">
               {activeShop.description || activeShop.tagline}
             </p>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 text-xs">
-              <div className="bk-inset rounded-xl border border-slate-200 dark:border-slate-700 p-3">
-                <p className="font-semibold text-slate-900 dark:text-white">Payment &amp; Protection</p>
-                <p className="mt-1 text-slate-500 dark:text-slate-400">
-                  {activeShop.codEnabled ? 'Cash on Delivery + Escrow Checkout' : 'Online Escrow Checkout'}
-                </p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1 text-xs">
+              <div className="bk-inset rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 flex items-start gap-2.5">
+                <ShieldCheck className="h-4 w-4 bk-primary-text shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-semibold text-slate-900 dark:text-white">Payment &amp; Protection</p>
+                  <p className="mt-1 text-slate-500 dark:text-slate-400">
+                    {activeShop.codEnabled ? 'Cash on Delivery + Escrow' : 'Escrow Checkout'}
+                  </p>
+                </div>
               </div>
-              <div className="bk-inset rounded-xl border border-slate-200 dark:border-slate-700 p-3">
-                <p className="font-semibold text-slate-900 dark:text-white">Local City Delivery</p>
-                <p className="mt-1 font-mono-tabular text-slate-500 dark:text-slate-400">
-                  {activeShop.localDeliveryFee > 0
-                    ? formatCurrency(activeShop.localDeliveryFee, browseCountry.currency, currency)
-                    : 'Free local delivery'}
-                </p>
+              <div className="bk-inset rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 flex items-start gap-2.5">
+                <Truck className="h-4 w-4 bk-accent-text shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-semibold text-slate-900 dark:text-white">Local City Delivery</p>
+                  <p className="mt-1 font-mono-tabular text-slate-500 dark:text-slate-400">
+                    {activeShop.localDeliveryFee > 0
+                      ? formatCurrency(activeShop.localDeliveryFee, browseCountry.currency, currency)
+                      : 'Free local delivery'}
+                  </p>
+                </div>
               </div>
-              <div className="bk-inset rounded-xl border border-slate-200 dark:border-slate-700 p-3">
-                <p className="font-semibold text-slate-900 dark:text-white">Nationwide Shipping</p>
-                <p className="mt-1 font-mono-tabular text-slate-500 dark:text-slate-400">
-                  {activeShop.nationalDeliveryFee > 0
-                    ? formatCurrency(activeShop.nationalDeliveryFee, browseCountry.currency, currency)
-                    : 'Free nationwide delivery'}
-                </p>
+              <div className="bk-inset rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 flex items-start gap-2.5">
+                <Globe className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-semibold text-slate-900 dark:text-white">Nationwide Shipping</p>
+                  <p className="mt-1 font-mono-tabular text-slate-500 dark:text-slate-400">
+                    {activeShop.nationalDeliveryFee > 0
+                      ? formatCurrency(activeShop.nationalDeliveryFee, browseCountry.currency, currency)
+                      : 'Free nationwide delivery'}
+                  </p>
+                </div>
               </div>
             </div>
           </section>
@@ -1353,14 +1378,14 @@ export const ShopsDirectoryView: React.FC<ShopsDirectoryViewProps> = ({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setShowLocationPicker(true)}
-              className="bk-control bk-inset inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 bk-hover-primary whitespace-nowrap cursor-pointer min-h-[42px]"
+              className="bk-control bk-inset inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 bk-hover-primary whitespace-nowrap cursor-pointer min-h-[42px]"
             >
               <Globe className="h-4 w-4 bk-accent-text shrink-0" />
-              <span>{browseCountry.name} ({browseCountry.code})</span>
+              <span>{browseCountry.code}</span>
             </button>
 
             {userPublic && browseCountry.code !== homeCountry.code && (
@@ -1370,39 +1395,40 @@ export const ShopsDirectoryView: React.FC<ShopsDirectoryViewProps> = ({
                   resetToHomeCountry();
                   showToast(`Switched back to ${homeCountry.name}`);
                 }}
-                className="bk-control bk-primary-soft border px-3 py-2.5 text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[42px]"
+                className="bk-control bk-primary-soft border px-3 py-2 text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[42px]"
               >
-                Back to {homeCountry.name}
+                Home ({homeCountry.code})
               </button>
             )}
 
             <button
               type="button"
               onClick={openCreateShopModal}
-              className="bk-control bk-surface inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 bk-hover-primary whitespace-nowrap cursor-pointer min-h-[42px]"
+              className="bk-control bk-surface inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 bk-hover-primary whitespace-nowrap cursor-pointer min-h-[42px]"
             >
               <Plus className="h-4 w-4 bk-primary-text shrink-0" />
-              <span>Register Shop</span>
+              <span>Open Shop</span>
             </button>
 
             <button
               type="button"
               onClick={() => onOpenSellStoreProduct(myShops[0]?.id)}
-              className="bk-btn-accent inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer min-h-[42px]"
+              className="bk-btn-accent inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer min-h-[42px]"
             >
               <Store className="h-4 w-4 shrink-0" />
-              <span>Upload Shop Product</span>
+              <span>Add Product</span>
             </button>
 
             <button
               type="button"
               onClick={() => setShowCartDrawer(true)}
-              className="bk-control bk-surface inline-flex items-center gap-2 border border-slate-300 dark:border-slate-700 px-4 py-2.5 text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 bk-hover-primary whitespace-nowrap cursor-pointer min-h-[42px]"
+              aria-label={`Shopping bag (${cartCount})`}
+              title="Shopping bag"
+              className="bk-control bk-surface inline-flex h-[42px] items-center gap-1.5 border border-slate-300 dark:border-slate-700 px-3 text-xs font-semibold text-slate-800 dark:text-slate-100 bk-hover-primary whitespace-nowrap cursor-pointer"
             >
               <ShoppingBag className="h-4 w-4 bk-primary-text shrink-0" />
-              <span>Bag</span>
               {cartCount > 0 && (
-                <span className="font-mono-tabular font-bold bk-accent-text">({cartCount})</span>
+                <span className="font-mono-tabular font-bold bk-accent-text">{cartCount}</span>
               )}
             </button>
           </div>
@@ -1470,7 +1496,7 @@ export const ShopsDirectoryView: React.FC<ShopsDirectoryViewProps> = ({
                         </p>
                       </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="flex items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() =>
@@ -1480,32 +1506,35 @@ export const ShopsDirectoryView: React.FC<ShopsDirectoryViewProps> = ({
                             ownerId: shop.ownerId,
                           })
                         }
-                        className="bk-control bk-surface border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                        className="bk-control bk-surface border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-h-[34px] whitespace-nowrap"
                       >
-                        Open Shop
+                        Open
                       </button>
                       <button
                         type="button"
                         onClick={() => onOpenSellStoreProduct(shop.id)}
-                        className="bk-btn-accent px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer"
+                        className="bk-btn-accent inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer min-h-[34px] whitespace-nowrap"
                       >
-                        + Add Product
+                        <Plus className="h-3 w-3 shrink-0" />
+                        <span>Product</span>
                       </button>
                       {onSponsorShop && (selfServeAdsEnabled || isAdmin) && (
                         <button
                           type="button"
                           onClick={() => onSponsorShop(shop)}
-                          className="bk-btn-primary inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+                          aria-label={`Sponsor ${shop.shopName}`}
+                          title="Sponsor Shop"
+                          className="bk-btn-primary inline-flex h-[34px] w-[34px] items-center justify-center cursor-pointer shrink-0"
                         >
-                          <Megaphone className="h-3 w-3" />
-                          Sponsor
+                          <Megaphone className="h-3.5 w-3.5" />
                         </button>
                       )}
                       <button
                         type="button"
                         onClick={() => openEditShopModal(shop)}
                         aria-label={`Edit ${shop.shopName}`}
-                        className="bk-control bk-surface border border-slate-200 dark:border-slate-700 p-1.5 text-slate-600 dark:text-slate-300 cursor-pointer"
+                        title="Edit Shop"
+                        className="bk-control bk-surface inline-flex h-[34px] w-[34px] items-center justify-center border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
                       >
                         <Pencil className="h-3.5 w-3.5" />
                       </button>
@@ -1516,16 +1545,17 @@ export const ShopsDirectoryView: React.FC<ShopsDirectoryViewProps> = ({
                             await deleteShop(shop.id);
                             setConfirmDeleteShopId(null);
                           }}
-                          className="rounded-lg bg-rose-600 px-2 py-1 text-[11px] font-semibold text-white cursor-pointer"
+                          className="rounded-lg bg-rose-600 px-2 py-1 text-[11px] font-semibold text-white cursor-pointer min-h-[34px] whitespace-nowrap"
                         >
-                          Confirm Delete
+                          Delete?
                         </button>
                       ) : (
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteShopId(shop.id)}
                           aria-label={`Delete ${shop.shopName}`}
-                          className="bk-control bk-surface border border-slate-200 dark:border-slate-700 p-1.5 text-rose-500 cursor-pointer"
+                          title="Delete Shop"
+                          className="bk-control bk-surface inline-flex h-[34px] w-[34px] items-center justify-center border border-slate-200 dark:border-slate-700 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer shrink-0"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -1768,108 +1798,120 @@ export const ShopsDirectoryView: React.FC<ShopsDirectoryViewProps> = ({
 
                     {/* Identity & Clean Unboxed Store Metadata */}
                     <div className="px-4 pt-3 pb-3 space-y-2.5">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className="-mt-9 relative z-10 shrink-0">
-                            <ProfileAvatar
-                              src={store.avatarUrl}
-                              name={store.storeName}
-                              sizeClass="h-14 w-14 ring-4 ring-white dark:ring-[#121C1B]"
-                              roundedClass="rounded-xl"
-                              presenceTier={presence.statusTier}
-                              showPresenceDot={!presence.hiddenByPrivacy}
+                      <div className="flex items-start gap-3">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setShopTarget({
+                              shopId: store.shopId,
+                              shopUsername: store.shopUsername,
+                              ownerId: store.sellerId,
+                            })
+                          }
+                          className="-mt-9 relative z-10 shrink-0 cursor-pointer"
+                          aria-label={`Open ${store.storeName}`}
+                        >
+                          <ProfileAvatar
+                            src={store.avatarUrl}
+                            name={store.storeName}
+                            sizeClass="h-14 w-14 ring-4 ring-white dark:ring-[#121C1B]"
+                            roundedClass="rounded-xl"
+                            presenceTier={presence.statusTier}
+                            showPresenceDot={!presence.hiddenByPrivacy}
+                          />
+                        </button>
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setShopTarget({
+                                shopId: store.shopId,
+                                shopUsername: store.shopUsername,
+                                ownerId: store.sellerId,
+                              })
+                            }
+                            className="flex flex-wrap items-center gap-1.5 text-left text-base font-bold leading-snug text-slate-900 dark:text-white hover:underline cursor-pointer w-full break-words"
+                          >
+                            <span className="break-words">{store.storeName}</span>
+                            <VerificationTicksBadge
+                              grantedTicks={store.profile?.grantedTicks}
+                              legacyVerified={store.verified}
+                              compact
                             />
-                          </div>
-                          <div className="min-w-0">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setShopTarget({
-                                  shopId: store.shopId,
-                                  shopUsername: store.shopUsername,
-                                  ownerId: store.sellerId,
-                                })
-                              }
-                              className="inline-flex items-center gap-1.5 text-left text-base font-bold text-slate-900 dark:text-white hover:underline cursor-pointer max-w-full"
-                            >
-                              <span className="truncate">{store.storeName}</span>
-                              <VerificationTicksBadge
-                                grantedTicks={store.profile?.grantedTicks}
-                                legacyVerified={store.verified}
-                                compact
-                              />
-                            </button>
-                            <p className="truncate text-xs text-slate-500 dark:text-slate-400">
-                              {store.shopUsername
-                                ? `@${store.shopUsername}`
-                                : store.ownerUsername
-                                ? `@${store.ownerUsername}`
-                                : 'Storefront'}{' '}
-                              · {store.categories.slice(0, 2).join(' · ')}
-                            </p>
-                          </div>
+                          </button>
+                          <p className="font-mono-tabular text-xs font-semibold bk-primary-text break-all">
+                            {store.shopUsername
+                              ? `@${store.shopUsername}`
+                              : store.ownerUsername
+                              ? `@${store.ownerUsername}`
+                              : 'Storefront'}
+                          </p>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {store.categories.slice(0, 2).join(' · ')}
+                          </p>
                         </div>
-
-                        {!isOwnStore && socialFollowEnabled && (
-                          <div className="flex items-center gap-1 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (store.isRegisteredShop && store.shopId) {
-                                  void toggleFollowTarget('shop', store.shopId, {
-                                    targetName: store.storeName,
-                                    targetUsername: store.shopUsername,
-                                    targetOwnerId: store.sellerId,
-                                  });
-                                } else {
-                                  toggleFollowSeller(store.sellerId, store.storeName);
-                                }
-                              }}
-                              aria-label={isFollowed ? `Unfollow ${store.storeName}` : `Follow ${store.storeName}`}
-                              className={`bk-control inline-flex items-center gap-1 border px-2 py-1.5 text-[11px] font-semibold shrink-0 cursor-pointer min-h-[32px] ${
-                                isFollowed
-                                  ? 'bk-active-primary'
-                                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                              }`}
-                            >
-                              {isFollowed ? (
-                                <>
-                                  <UserCheck className="h-3 w-3" />
-                                  <span>Following</span>
-                                </>
-                              ) : (
-                                <>
-                                  <UserPlus className="h-3 w-3" />
-                                  <span>Follow</span>
-                                </>
-                              )}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void toggleSubscribeTarget(targetType, targetId, {
-                                  targetName: store.storeName,
-                                  targetUsername: store.shopUsername || store.ownerUsername,
-                                  targetOwnerId: store.sellerId,
-                                })
-                              }
-                              aria-label={`Subscribe to updates from ${store.storeName}`}
-                              title="Subscribe for product updates"
-                              className={`bk-control inline-flex items-center justify-center border p-1.5 min-h-[32px] min-w-[32px] cursor-pointer ${
-                                socialStats.isSubscribed
-                                  ? 'bk-btn-primary border-transparent'
-                                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                              }`}
-                            >
-                              {socialStats.isSubscribed ? (
-                                <BellRing className="h-3.5 w-3.5" />
-                              ) : (
-                                <Bell className="h-3.5 w-3.5" />
-                              )}
-                            </button>
-                          </div>
-                        )}
                       </div>
+
+                      {!isOwnStore && socialFollowEnabled && (
+                        <div className="grid grid-cols-[1fr_auto] gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (store.isRegisteredShop && store.shopId) {
+                                void toggleFollowTarget('shop', store.shopId, {
+                                  targetName: store.storeName,
+                                  targetUsername: store.shopUsername,
+                                  targetOwnerId: store.sellerId,
+                                });
+                              } else {
+                                toggleFollowSeller(store.sellerId, store.storeName);
+                              }
+                            }}
+                            aria-label={isFollowed ? `Unfollow ${store.storeName}` : `Follow ${store.storeName}`}
+                            className={`bk-control inline-flex items-center justify-center gap-1.5 border px-3 py-1.5 text-xs font-semibold cursor-pointer min-h-[38px] whitespace-nowrap ${
+                              isFollowed
+                                ? 'bk-active-primary'
+                                : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                            }`}
+                          >
+                            {isFollowed ? (
+                              <>
+                                <UserCheck className="h-3.5 w-3.5 shrink-0" />
+                                <span>Following Shop</span>
+                              </>
+                            ) : (
+                              <>
+                                <UserPlus className="h-3.5 w-3.5 shrink-0" />
+                                <span>Follow Shop</span>
+                              </>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void toggleSubscribeTarget(targetType, targetId, {
+                                targetName: store.storeName,
+                                targetUsername: store.shopUsername || store.ownerUsername,
+                                targetOwnerId: store.sellerId,
+                              })
+                            }
+                            aria-label={`Subscribe to updates from ${store.storeName}`}
+                            title={socialStats.isSubscribed ? 'Subscribed' : 'Subscribe for product updates'}
+                            className={`bk-control inline-flex items-center justify-center gap-1.5 border px-3 min-h-[38px] text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                              socialStats.isSubscribed
+                                ? 'bk-btn-primary border-transparent'
+                                : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                            }`}
+                          >
+                            {socialStats.isSubscribed ? (
+                              <BellRing className="h-3.5 w-3.5 shrink-0" />
+                            ) : (
+                              <Bell className="h-3.5 w-3.5 shrink-0" />
+                            )}
+                            <span>{socialStats.isSubscribed ? 'Subscribed' : 'Alerts'}</span>
+                          </button>
+                        </div>
+                      )}
 
                       <p className="line-clamp-2 text-xs text-slate-600 dark:text-slate-300">
                         {store.tagline}

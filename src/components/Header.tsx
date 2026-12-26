@@ -162,9 +162,9 @@ export const Header: React.FC<HeaderProps> = ({
                 onClick={onOpenSlideMenu}
                 aria-label="Open full navigation and features menu"
                 title="Menu, Settings & Help"
-                className="bk-control inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 cursor-pointer shrink-0"
+                className="group bk-control inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 cursor-pointer shrink-0"
               >
-                <ThemeIcon slot="menu" className="h-4 w-4 shrink-0" />
+                <ThemeIcon slot="menu" className="h-[18px] w-[18px] shrink-0 transition-transform duration-150 group-hover:scale-105" />
               </button>
             )}
             <button
@@ -214,13 +214,13 @@ export const Header: React.FC<HeaderProps> = ({
                 >
                   {showNavIcon &&
                     (item.slot ? (
-                      <ThemeIcon slot={item.slot} className="h-4 w-4 shrink-0" />
+                      <ThemeIcon slot={item.slot} filled={active} className="h-4 w-4 shrink-0" />
                     ) : item.id === 'shops' ? (
-                      <Store className="h-4 w-4 shrink-0" />
+                      <Store className="h-4 w-4 shrink-0" fill={active ? 'currentColor' : 'none'} fillOpacity={active ? 0.14 : undefined} />
                     ) : item.id === 'team' ? (
-                      <Users className="h-4 w-4 shrink-0" />
+                      <Users className="h-4 w-4 shrink-0" fill={active ? 'currentColor' : 'none'} fillOpacity={active ? 0.14 : undefined} />
                     ) : (
-                      <ShieldCheck className="h-4 w-4 shrink-0" />
+                      <ShieldCheck className="h-4 w-4 shrink-0" fill={active ? 'currentColor' : 'none'} fillOpacity={active ? 0.14 : undefined} />
                     ))}
                   <span>{item.label}</span>
                   {isItemOffline && (
@@ -325,9 +325,13 @@ export const Header: React.FC<HeaderProps> = ({
                 onClick={() => setShowCartDrawer(true)}
                 aria-label={`Open Store Bag (${cartCount} items)`}
                 title="Open Store Bag"
-                className="bk-control bk-surface relative inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 bk-hover-primary cursor-pointer shrink-0"
+                className="group bk-control bk-surface relative inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 bk-hover-primary cursor-pointer shrink-0"
               >
-                <ThemeIcon slot="cart" className="h-4 w-4 bk-accent-text" />
+                <ThemeIcon
+                  slot="cart"
+                  filled={cartCount > 0}
+                  className="h-[18px] w-[18px] bk-accent-text transition-transform duration-150 group-hover:scale-105"
+                />
                 {cartCount > 0 && (
                   <span
                     className="absolute -end-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 font-mono-tabular text-[9px] font-bold text-white"
@@ -385,7 +389,13 @@ export const Header: React.FC<HeaderProps> = ({
                       style={{ backgroundColor: 'var(--bk-primary)' }}
                     />
                   )}
-                  {item.slot && <ThemeIcon slot={item.slot} className="h-5 w-5" />}
+                  {item.slot && (
+                    <ThemeIcon
+                      slot={item.slot}
+                      filled={active}
+                      className={`h-5 w-5 transition-transform duration-150 ${active ? 'scale-105' : ''}`}
+                    />
+                  )}
                   <span className="max-w-full truncate text-[11px] font-medium tracking-tight">
                     {item.shortLabel}
                   </span>
@@ -403,14 +413,14 @@ export const Header: React.FC<HeaderProps> = ({
                   className="group -mt-6 flex flex-col items-center justify-center cursor-pointer active:scale-95 transition-transform"
                 >
                   <span
-                    className="flex h-12 w-12 items-center justify-center rounded-full p-[3px] shadow-lg"
+                    className="flex h-12 w-12 items-center justify-center rounded-full p-[2.5px] shadow-md transition-transform duration-150 group-hover:scale-105"
                     style={{
                       background:
-                        'conic-gradient(from 180deg, #0ea5e9, #facc15, var(--bk-accent), var(--bk-primary), #0ea5e9)',
+                        'linear-gradient(135deg, var(--bk-primary), var(--bk-accent))',
                     }}
                   >
-                    <span className="flex h-full w-full items-center justify-center rounded-full bg-white dark:bg-slate-900 text-slate-900 dark:text-white">
-                      <Plus className="h-5 w-5 stroke-[2.6]" />
+                    <span className="flex h-full w-full items-center justify-center rounded-full bg-white dark:bg-slate-900 bk-accent-text">
+                      <Plus className="h-5 w-5 stroke-[2.5]" />
                     </span>
                   </span>
                   <span className="mt-0.5 text-[11px] font-bold text-slate-800 dark:text-slate-100 tracking-tight">
@@ -444,7 +454,13 @@ export const Header: React.FC<HeaderProps> = ({
                     />
                   )}
                   <span className="relative inline-flex">
-                    {item.slot && <ThemeIcon slot={item.slot} className="h-5 w-5" />}
+                    {item.slot && (
+                      <ThemeIcon
+                        slot={item.slot}
+                        filled={active}
+                        className={`h-5 w-5 transition-transform duration-150 ${active ? 'scale-105' : ''}`}
+                      />
+                    )}
                     {item.id === 'activity' && unreadNotificationCount > 0 && (
                       <span
                         className="absolute -end-1.5 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 font-mono-tabular text-[9px] font-bold text-white"

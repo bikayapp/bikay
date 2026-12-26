@@ -3,12 +3,17 @@ import {
   ArrowUp,
   BellPlus,
   Bookmark,
+  Camera,
+  Check,
   ChevronDown,
   HelpCircle,
   Clock,
+  Compass,
+  Crown,
   ExternalLink,
   Film,
   Flag,
+  Flame,
   Globe,
   Heart,
   History,
@@ -33,8 +38,10 @@ import {
   Store,
   Sun,
   Tag,
+  TrendingDown,
   User,
   X,
+  Zap,
 } from 'lucide-react';
 import { toSafeExternalUrl } from '../lib/urlSafety';
 import {
@@ -104,6 +111,13 @@ import {
   buildInstantSearchSuggestions,
   type SearchSuggestionItem,
 } from '../lib/searchSuggestionsEngine';
+import {
+  buildSmartDiscoverySections,
+  computeLatestPopularScore,
+  computePopularityScore,
+  getBoostWeight,
+  getListingCreatedMs,
+} from '../lib/feedRanker';
 
 import {
   formatAreaInCountryPrimaryUnit,
@@ -144,7 +158,7 @@ interface MarketplaceExploreProps {
   onOpenCreateAd?: (listing?: Listing) => void;
 }
 
-type SortOption = 'nearest' | 'newest' | 'price_asc' | 'price_desc';
+type SortOption = 'smart' | 'latest' | 'popular' | 'recommended' | 'nearest' | 'price_asc' | 'price_desc';
 
 const BUDGET_CAP_USD: Record<MarketplaceVertical, { max: number; step: number }> = {
   products: { max: 5000, step: 50 },
@@ -263,6 +277,7 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
     recordSearchQuery,
     clearRecentSearches,
     recentlyViewedIds,
+    followedSellerIds,
     reportedListingIds,
     blockedSellerIds,
     openReportModal,
@@ -311,7 +326,7 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
   const [fuelFilter, setFuelFilter] = useState<'All' | 'Petrol' | 'Diesel' | 'Electric' | 'Hybrid'>('All');
   const [minPriceLocal, setMinPriceLocal] = useState('');
   const [maxPriceLocal, setMaxPriceLocal] = useState('');
-  const [sortBy, setSortBy] = useState<SortOption>('nearest');
+  const [sortBy, setSortBy] = useState<SortOption>('smart');
   const [viewMode, setViewMode] = useState<'grid' | 'map'>('grid');
   const [locatingGps, setLocatingGps] = useState(false);
 
@@ -332,7 +347,6 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
-  const [discoverTab, setDiscoverTab] = useState<'for_you' | 'recommended' | 'latest'>('for_you');
   const [motorQuickTab, setMotorQuickTab] = useState<'make' | 'model' | 'city' | 'price'>('make');
   const [reQuickTab, setReQuickTab] = useState<'type' | 'city_island' | 'size' | 'areas'>('type');
   const [mobileQuickTab, setMobileQuickTab] = useState<'brand' | 'model' | 'storage' | 'verify'>('brand');
@@ -1043,48 +1057,55 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
       return true;
     });
 
-    const getBoostWeight = (item: Listing) => {
-      if (!item.boostTier || item.boostTier === 'none') return 0;
-      if (item.boostExpiresAt && item.boostExpiresAt <= Date.now()) return 0;
-      if (item.boostTier === 'spotlight_30d') return 3;
-      if (item.boostTier === 'featured_7d') return 2;
-      return 1;
-    };
-
-    const getCreatedMs = (ts: unknown): number => {
-      if (typeof ts === 'number') return ts;
-      if (ts && typeof ts === 'object' && 'toMillis' in ts) {
-        try {
-          return (ts as { toMillis: () => number }).toMillis();
-        } catch {
-          return 0;
-        }
-      }
-      return 0;
-    };
-
+    const now = Date.now();
     filtered.sort((a, b) => {
-      const boostDiff = getBoostWeight(b.item) - getBoostWeight(a.item);
-      if (boostDiff !== 0) return boostDiff;
-      if (sortBy === 'price_asc') return a.item.price - b.item.price;
-      if (sortBy === 'price_desc') return b.item.price - a.item.price;
-      if (sortBy === 'newest') return b.item.viewsCount - a.item.viewsCount;
+      if (sortBy === 'price_asc') {
+        const boostDiff = getBoostWeight(b.item, now) - getBoostWeight(a.item, now);
+        if (boostDiff !== 0) return boostDiff;
+        return a.item.price - b.item.price;
+      }
+      if (sortBy === 'price_desc') {
+        const boostDiff = getBoostWeight(b.item, now) - getBoostWeight(a.item, now);
+        if (boostDiff !== 0) return boostDiff;
+        return b.item.price - a.item.price;
+      }
+      if (sortBy === 'latest') {
+        const boostDiff = getBoostWeight(b.item, now) - getBoostWeight(a.item, now);
+        if (boostDiff !== 0) return boostDiff;
+        const timeDiff = getListingCreatedMs(b.item.createdAt) - getListingCreatedMs(a.item.createdAt);
+        if (timeDiff !== 0) return timeDiff;
+        return a.distanceKm - b.distanceKm;
+      }
+      if (sortBy === 'popular') {
+        const popDiff = computePopularityScore(b.item, now) - computePopularityScore(a.item, now);
+        if (Math.abs(popDiff) > 0.01) return popDiff;
+        return getListingCreatedMs(b.item.createdAt) - getListingCreatedMs(a.item.createdAt);
+      }
+      if (sortBy === 'nearest') {
+        const boostDiff = getBoostWeight(b.item, now) - getBoostWeight(a.item, now);
+        if (boostDiff !== 0) return boostDiff;
+        return a.distanceKm - b.distanceKm;
+      }
 
-      if (discoverTab === 'recommended') {
+      if (sortBy === 'recommended') {
         const scoreA =
           (a.item.sellerVerified ? 3 : 0) +
           (a.item.listingMode === 'store_product' ? 2 : 0) +
-          Math.min(5, Math.floor((a.item.viewsCount || 0) / 15));
+          (a.item.previousPrice && a.item.previousPrice > a.item.price ? 2 : 0) +
+          (followedSellerIds.includes(a.item.sellerId) ? 5 : 0) +
+          computePopularityScore(a.item, now) * 0.4;
         const scoreB =
           (b.item.sellerVerified ? 3 : 0) +
           (b.item.listingMode === 'store_product' ? 2 : 0) +
-          Math.min(5, Math.floor((b.item.viewsCount || 0) / 15));
-        if (scoreB !== scoreA) return scoreB - scoreA;
-      } else if (discoverTab === 'latest') {
-        const timeDiff = getCreatedMs(b.item.createdAt) - getCreatedMs(a.item.createdAt);
-        if (timeDiff !== 0) return timeDiff;
+          (b.item.previousPrice && b.item.previousPrice > b.item.price ? 2 : 0) +
+          (followedSellerIds.includes(b.item.sellerId) ? 5 : 0) +
+          computePopularityScore(b.item, now) * 0.4;
+        if (Math.abs(scoreB - scoreA) > 0.01) return scoreB - scoreA;
+        return a.distanceKm - b.distanceKm;
       }
 
+      const lpDiff = computeLatestPopularScore(b.item, now) - computeLatestPopularScore(a.item, now);
+      if (Math.abs(lpDiff) > 0.01) return lpDiff;
       return a.distanceKm - b.distanceKm;
     });
 
@@ -1112,12 +1133,12 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
     savedOnlyFilter,
     videosOnlyFilter,
     savedListingIds,
+    followedSellerIds,
     selectedHubId,
     selectedTaxCategoryId,
     selectedTaxSubcategoryId,
     selectedProductTypeId,
     dynamicFilters,
-    discoverTab,
     currency,
     minPriceLocal,
     maxPriceLocal,
@@ -1128,6 +1149,38 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
     localSearchIntel,
     sortBy,
   ]);
+
+  const smartFeed = useMemo(
+    () =>
+      buildSmartDiscoverySections(filteredListings, {
+        recentSearches,
+        savedListingIds,
+        favoriteListingIds,
+        recentlyViewedIds,
+        followedSellerIds,
+        allListings: listings,
+      }),
+    [
+      filteredListings,
+      recentSearches,
+      savedListingIds,
+      favoriteListingIds,
+      recentlyViewedIds,
+      followedSellerIds,
+      listings,
+    ]
+  );
+
+  const showSmartSections =
+    viewMode === 'grid' &&
+    sortBy === 'smart' &&
+    !queryText.trim() &&
+    filteredListings.length > 0;
+
+  const displayOrderedListings =
+    sortBy === 'smart' && !queryText.trim()
+      ? smartFeed.orderedFlat
+      : filteredListings;
 
   const recentlyViewedList = useMemo(
     () =>
@@ -1278,6 +1331,7 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
     setSelectedIsland('ALL');
     setSavedOnlyFilter(false);
     setVideosOnlyFilter(false);
+    setSortBy('smart');
     setRadiusKm(2500);
     setMaxBudgetUsd(budgetBounds.max);
     if (verifiedOnly) onToggleVerifiedOnly();
@@ -1405,9 +1459,9 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                 role="tab"
                 aria-selected={active}
                 onClick={() => onChangeVertical(tab.id)}
-                className={`bk-surface group flex flex-col sm:flex-row items-center justify-center sm:justify-between gap-1 sm:gap-3 border px-2 py-2 sm:px-4 sm:py-2.5 transition-all cursor-pointer min-h-[58px] sm:min-h-[56px] ${
+                className={`bk-surface group flex flex-col sm:flex-row items-center justify-center sm:justify-between gap-1 sm:gap-2.5 border px-2 py-2 sm:px-3.5 sm:py-2 transition-colors cursor-pointer min-h-[54px] sm:min-h-[52px] ${
                   active
-                    ? 'bk-border-primary ring-2 ring-[var(--bk-primary)]/15 shadow-sm'
+                    ? 'bk-border-primary bg-[var(--bk-primary)]/[0.04]'
                     : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
                 }`}
               >
@@ -1421,13 +1475,13 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                     />
                   ) : (
                     <span
-                      className={`inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-xl border shrink-0 ${
+                      className={`inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-xl border shadow-2xs transition-transform duration-150 shrink-0 ${
                         tab.id === 'auto'
                           ? 'bg-sky-50 dark:bg-sky-950/60 border-sky-200 dark:border-sky-800 text-sky-600 dark:text-sky-400'
                           : 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800 text-emerald-600 dark:text-emerald-400'
                       }`}
                     >
-                      <ThemeIcon slot={tab.slot} className="h-4 w-4 sm:h-5 sm:w-5" />
+                      <ThemeIcon slot={tab.slot} filled={active} className="h-4 w-4 sm:h-5 sm:w-5" />
                     </span>
                   )}
                   <div className="min-w-0 text-center sm:text-start">
@@ -1785,7 +1839,7 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
             >
               <Heart
                 className="h-5 w-5"
-                fill={savedOnlyFilter || savedListingIds.length > 0 ? 'currentColor' : 'none'}
+                fill={savedOnlyFilter ? 'currentColor' : 'none'}
               />
               {savedListingIds.length > 0 && !savedOnlyFilter && (
                 <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 font-mono-tabular text-[9px] font-bold text-white">
@@ -1877,16 +1931,16 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                 ) : (
                   <Navigation className="h-3.5 w-3.5 bk-accent-text" />
                 )}
-                <span>{locatingGps ? 'Detecting...' : 'Auto GPS'}</span>
+                <span>{locatingGps ? 'Detecting...' : <><span className="sm:hidden">GPS</span><span className="hidden sm:inline">Auto GPS</span></>}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setShowCountryToolkit(true)}
                 title={`Open ${browseCountry.name} Tools, Converters, Checklists & Payments`}
-                className="bk-control bk-inset bk-hover-primary inline-flex items-center gap-1.5 border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer min-h-[40px] sm:min-h-[36px] whitespace-nowrap"
+                className="bk-control bk-inset bk-hover-primary inline-flex items-center gap-1.5 border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer min-h-[44px] sm:min-h-[36px] whitespace-nowrap"
               >
                 <Globe className="h-3.5 w-3.5 bk-primary-text" />
-                <span>{browseCountry.code} Tools</span>
+                <span>Tools</span>
               </button>
             </div>
           </div>
@@ -2704,11 +2758,12 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
               <button
                 type="button"
                 onClick={() => setShowGlobalHubs((v) => !v)}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                title="Browse all 9 marketplace hubs with dynamic specification filters"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer whitespace-nowrap"
               >
                 <Globe className="h-3.5 w-3.5 bk-accent-text" />
                 <span>
-                  {showGlobalHubs || selectedHubId !== 'all' ? 'Hide 9 Hubs' : 'More Hubs'}
+                  {showGlobalHubs || selectedHubId !== 'all' ? 'Hide Hubs' : '9 Hubs'}
                 </span>
               </button>
               <button
@@ -2719,10 +2774,10 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                     return !v;
                   });
                 }}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold bk-primary-text hover:underline cursor-pointer"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold bk-primary-text hover:underline cursor-pointer whitespace-nowrap"
               >
                 <LayoutGrid className="h-3.5 w-3.5" />
-                <span>{showAllCategoriesGrid ? 'Compact' : 'See All'}</span>
+                <span>{showAllCategoriesGrid ? 'Less' : 'See All'}</span>
               </button>
             </div>
           </div>
@@ -2876,15 +2931,16 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                   }`}
                 >
                   <span
-                    className={`flex h-12 w-12 items-center justify-center rounded-2xl border transition-all ${
+                    className={`flex h-12 w-12 items-center justify-center rounded-2xl border shadow-2xs transition-all duration-150 ${
                       active
                         ? 'bk-btn-primary border-transparent shadow-sm scale-105'
-                        : `${style.tileClass} group-hover:scale-105`
+                        : `${style.tileClass} group-hover:scale-105 group-hover:shadow-sm`
                     }`}
                   >
                     <ThemeIcon
                       choice={style.icon}
-                      className={`h-5 w-5 sm:h-6 sm:w-6 ${active ? 'text-white' : style.iconColorClass}`}
+                      filled={active}
+                      className={`h-5 w-5 sm:h-[22px] sm:w-[22px] ${active ? 'text-white' : style.iconColorClass}`}
                     />
                   </span>
                   <span
@@ -2982,25 +3038,6 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
               })}
             </div>
           )}
-
-          {/* AI Auto-Correct Banner */}
-          {aiSearchEnabled &&
-            aiAssist?.didYouMean &&
-            aiAssist.correctedQuery.toLowerCase() !== queryText.trim().toLowerCase() && (
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 dark:border-slate-800 pt-3 text-sm">
-                <p className="text-slate-600 dark:text-slate-300">
-                  {t.didYouMean}{' '}
-                  <button
-                    type="button"
-                    onClick={() => setQueryText(aiAssist.correctedQuery)}
-                    className="font-semibold bk-primary-text underline cursor-pointer"
-                  >
-                    {aiAssist.correctedQuery}
-                  </button>
-                  ?
-                </p>
-              </div>
-            )}
 
           {/* Collapsible Filters Drawer (Thumb-Zone Bottom Sheet on Phones, Clean Inline Panel on Tablets/Desktop/TV) */}
           {showFiltersDrawer && (
@@ -3446,7 +3483,7 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
               <div className="flex items-center justify-between gap-2">
                 <h2 className="inline-flex items-center gap-2 font-display text-sm sm:text-base font-bold text-slate-900 dark:text-white">
                   <Store className="h-4 w-4 bk-accent-text" />
-                  <span>Shops in {browseCountry.name} · Explore Storefronts</span>
+                  <span>Shops in {browseCountry.name}</span>
                 </h2>
                 {onOpenShops && (
                   <div className="flex items-center gap-3 shrink-0">
@@ -3504,47 +3541,51 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
           );
         })()}
 
-        {/* Discover Listings Header + Clear Feed Switcher (All Feed | Ads Posts | Shop Products | Short Videos) */}
-        <div className="space-y-3 pt-1">
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
+        {/* Discover Feed Header: 1 Clear Title + 1 Sort Dropdown + Grid/Map + 4 Simple Content Tabs */}
+        <div className="space-y-2.5 pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="font-display text-base sm:text-lg font-bold text-slate-900 dark:text-white">
-                Discover Marketplace Feed
+                Discover Feed
               </h2>
               <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
                 <span className="font-mono-tabular font-semibold text-slate-800 dark:text-slate-200">
                   {filteredListings.length}
                 </span>{' '}
-                {filteredListings.length === 1 ? 'post' : 'posts'} in{' '}
-                <strong className="text-slate-800 dark:text-slate-200">{currentLocationLabel}</strong>
+                {filteredListings.length === 1 ? 'listing' : 'listings'} ·{' '}
+                <span className="font-medium text-slate-700 dark:text-slate-300">{currentLocationLabel}</span>
                 {selectedCategory !== 'All' && ` · ${selectedCategory}`}
                 {selectedSubcategory !== 'All' && ` › ${selectedSubcategory}`}
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-2">
               <select
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as SortOption)}
                 aria-label="Sort listings"
-                className="bk-surface bk-control border border-slate-200 dark:border-slate-700 px-2.5 py-2 text-xs font-medium text-slate-800 dark:text-slate-100 cursor-pointer min-h-[44px] sm:min-h-[38px]"
+                className="bk-surface bk-control border border-slate-200 dark:border-slate-700 px-2.5 py-2 text-xs font-medium text-slate-800 dark:text-slate-100 cursor-pointer min-h-[40px] sm:min-h-[38px]"
               >
+                <option value="smart">Best Order</option>
+                <option value="latest">Latest First</option>
+                <option value="popular">Most Popular</option>
+                <option value="recommended">Recommended</option>
                 <option value="nearest">Nearest First</option>
                 <option value="price_asc">Price: Low to High</option>
                 <option value="price_desc">Price: High to Low</option>
-                <option value="newest">Most Popular</option>
               </select>
 
               {mapsEnabled && (
                 <div
                   role="group"
                   aria-label="Listings view mode"
-                  className="bk-surface bk-control inline-flex items-center border border-slate-200 dark:border-slate-700 p-0.5"
+                  className="bk-surface bk-control inline-flex items-center border border-slate-200 dark:border-slate-700 p-0.5 shrink-0"
                 >
                   <button
                     type="button"
                     onClick={() => setViewMode('grid')}
-                    className={`bk-control inline-flex min-h-[38px] sm:min-h-[34px] items-center gap-1 px-2.5 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                    aria-label="Grid view"
+                    className={`bk-control inline-flex min-h-[36px] sm:min-h-[34px] items-center gap-1 px-2 sm:px-2.5 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap ${
                       viewMode === 'grid'
                         ? 'bk-btn-primary'
                         : 'text-slate-600 dark:text-slate-300'
@@ -3556,7 +3597,8 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                   <button
                     type="button"
                     onClick={() => setViewMode('map')}
-                    className={`bk-control inline-flex min-h-[38px] sm:min-h-[34px] items-center gap-1 px-2.5 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                    aria-label="Map view"
+                    className={`bk-control inline-flex min-h-[36px] sm:min-h-[34px] items-center gap-1 px-2 sm:px-2.5 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap ${
                       viewMode === 'map'
                         ? 'bk-btn-primary'
                         : 'text-slate-600 dark:text-slate-300'
@@ -3570,114 +3612,52 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
             </div>
           </div>
 
-          {/* Primary Content Type Tabs + Discovery Sort Tabs */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800">
+          {/* 4 Mutually Exclusive Content-Type Tabs (Sorting lives strictly in the Sort dropdown above) */}
+          <div className="flex items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800">
             <div className="flex items-center gap-5 overflow-x-auto no-scrollbar">
-              <button
-                type="button"
-                onClick={() => {
-                  setListingModeFilter('all');
-                  setVideosOnlyFilter(false);
-                  setDiscoverTab('for_you');
-                }}
-                className={`relative py-2.5 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                  listingModeFilter === 'all' && !videosOnlyFilter && discoverTab === 'for_you'
-                    ? 'bk-primary-text'
-                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                }`}
-              >
-                All Feed
-                {listingModeFilter === 'all' && !videosOnlyFilter && discoverTab === 'for_you' && (
-                  <span
-                    className="absolute inset-x-0 bottom-0 h-0.5 rounded-full"
-                    style={{ backgroundColor: 'var(--bk-primary)' }}
-                  />
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setListingModeFilter('classified_ad');
-                  setVideosOnlyFilter(false);
-                }}
-                className={`relative py-2.5 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                  listingModeFilter === 'classified_ad' && !videosOnlyFilter
-                    ? 'bk-primary-text'
-                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                }`}
-              >
-                Ads Posts
-                {listingModeFilter === 'classified_ad' && !videosOnlyFilter && (
-                  <span
-                    className="absolute inset-x-0 bottom-0 h-0.5 rounded-full"
-                    style={{ backgroundColor: 'var(--bk-primary)' }}
-                  />
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setListingModeFilter('store_product');
-                  setVideosOnlyFilter(false);
-                }}
-                className={`relative py-2.5 inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                  listingModeFilter === 'store_product' && !videosOnlyFilter
-                    ? 'bk-primary-text'
-                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                }`}
-              >
-                <Store className="h-3.5 w-3.5 shrink-0" />
-                <span>Shop Products</span>
-                {listingModeFilter === 'store_product' && !videosOnlyFilter && (
-                  <span
-                    className="absolute inset-x-0 bottom-0 h-0.5 rounded-full"
-                    style={{ backgroundColor: 'var(--bk-primary)' }}
-                  />
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setVideosOnlyFilter((prev) => !prev);
-                }}
-                className={`relative py-2.5 inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                  videosOnlyFilter
-                    ? 'bk-primary-text'
-                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                }`}
-              >
-                <Film className="h-3.5 w-3.5 shrink-0" />
-                <span>Short Videos</span>
-                {videosOnlyFilter && (
-                  <span
-                    className="absolute inset-x-0 bottom-0 h-0.5 rounded-full"
-                    style={{ backgroundColor: 'var(--bk-primary)' }}
-                  />
-                )}
-              </button>
-
               {(
                 [
-                  { id: 'recommended', label: 'Recommended' },
-                  { id: 'latest', label: 'Latest' },
+                  { id: 'all', label: 'All', icon: null },
+                  { id: 'ads', label: 'Ads', icon: Tag },
+                  { id: 'shops', label: 'Shops', icon: Store },
+                  { id: 'videos', label: 'Videos', icon: Film },
                 ] as const
               ).map((tab) => {
-                const active = discoverTab === tab.id;
+                const TabIcon = tab.icon;
+                const active =
+                  tab.id === 'videos'
+                    ? videosOnlyFilter
+                    : !videosOnlyFilter &&
+                      ((tab.id === 'all' && listingModeFilter === 'all') ||
+                        (tab.id === 'ads' && listingModeFilter === 'classified_ad') ||
+                        (tab.id === 'shops' && listingModeFilter === 'store_product'));
                 return (
                   <button
                     key={tab.id}
                     type="button"
-                    onClick={() => setDiscoverTab(tab.id)}
-                    className={`relative py-2.5 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    onClick={() => {
+                      if (tab.id === 'videos') {
+                        setListingModeFilter('all');
+                        setVideosOnlyFilter(true);
+                      } else if (tab.id === 'ads') {
+                        setVideosOnlyFilter(false);
+                        setListingModeFilter('classified_ad');
+                      } else if (tab.id === 'shops') {
+                        setVideosOnlyFilter(false);
+                        setListingModeFilter('store_product');
+                      } else {
+                        setVideosOnlyFilter(false);
+                        setListingModeFilter('all');
+                      }
+                    }}
+                    className={`relative py-2.5 inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                       active
                         ? 'bk-primary-text'
                         : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                     }`}
                   >
-                    {tab.label}
+                    {TabIcon && <TabIcon className="h-3.5 w-3.5 shrink-0" />}
+                    <span>{tab.label}</span>
                     {active && (
                       <span
                         className="absolute inset-x-0 bottom-0 h-0.5 rounded-full"
@@ -3689,26 +3669,15 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
               })}
             </div>
 
-            <div className="flex items-center gap-3 shrink-0 pb-2">
-              {onOpenShops && (
-                <button
-                  type="button"
-                  onClick={onOpenShops}
-                  className="text-xs font-semibold bk-primary-text hover:underline cursor-pointer whitespace-nowrap"
-                >
-                  All Storefronts →
-                </button>
-              )}
-              {(activeFiltersCount > 0 || selectedCategory !== 'All' || queryText) && (
-                <button
-                  type="button"
-                  onClick={handleResetFilters}
-                  className="text-xs font-semibold bk-accent-text hover:underline cursor-pointer whitespace-nowrap"
-                >
-                  Clear All
-                </button>
-              )}
-            </div>
+            {(activeFiltersCount > 0 || selectedCategory !== 'All' || queryText || listingModeFilter !== 'all' || videosOnlyFilter) && (
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                className="pb-1.5 text-xs font-semibold bk-accent-text hover:underline cursor-pointer whitespace-nowrap shrink-0"
+              >
+                Clear All
+              </button>
+            )}
           </div>
         </div>
 
@@ -3765,13 +3734,16 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
             }
           >
             <MarketplaceClusterMap
-              listings={filteredListings.map((entry) => entry.item)}
+              listings={displayOrderedListings.map((entry) => entry.item)}
               onSelectListing={onSelectListing}
             />
           </Suspense>
         ) : (
-          <div className={`grid grid-cols-2 gap-3.5 sm:gap-5 lg:gap-6 ${gridColumnsClass}`}>
-            {filteredListings.slice(0, visibleCount).map(({ item, distanceKm }, index) => {
+          (() => {
+            const renderListingCard = (
+              { item, distanceKm }: { item: Listing; distanceKm: number },
+              index: number
+            ) => {
               const isSaved = savedListingIds.includes(item.id);
               const isFavorited = favoriteListingIds.includes(item.id);
               const isOnMyWall = myWallShares.some((s) => s.listingId === item.id);
@@ -3819,7 +3791,10 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                 }
               } else {
                 if (item.listingMode === 'store_product' && item.codAvailable) {
-                  metaParts.push('COD Store');
+                  metaParts.push('COD');
+                }
+                if (item.condition) {
+                  metaParts.push(item.condition);
                 }
                 if (
                   item.listingMode === 'store_product' &&
@@ -3829,7 +3804,6 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                 ) {
                   metaParts.push(`${item.stockQty} left`);
                 }
-                metaParts.push(item.subcategory || item.category);
                 metaParts.push(
                   distanceKm < 1
                     ? 'Nearby'
@@ -3849,6 +3823,7 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                   tabIndex={0}
                   role="button"
                   aria-label={`${item.title}, ${formatCurrency(item.price, item.currency, currency)}`}
+                  style={{ animationDelay: `${Math.min(index, 7) * 28}ms` }}
                   onClick={() => onSelectListing(item)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
@@ -3856,7 +3831,7 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                       onSelectListing(item);
                     }
                   }}
-                  className={`bk-listing-card bk-surface group relative flex flex-col border border-slate-200 dark:border-slate-800 hover:-translate-y-0.5 transition-transform cursor-pointer ${
+                  className={`bk-listing-card bk-card-enter bk-surface group relative flex flex-col border border-slate-200 dark:border-slate-800 hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 cursor-pointer ${
                     menuOpen ? 'z-20' : ''
                   }`}
                 >
@@ -3867,23 +3842,50 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                       category={item.category}
                       dataSaver={dataSaverMode}
                       priority={index < 4}
-                      className="transition-transform duration-300 group-hover:scale-[1.03]"
+                      className="transition-transform duration-300 group-hover:scale-[1.04]"
                     />
 
                     {hasActiveBoost && (
-                      <span className="absolute top-2 start-2 rounded-md bg-amber-500/95 px-1.5 py-0.5 text-[10px] font-bold text-white shadow-sm">
-                        {item.boostTier === 'spotlight_30d'
-                          ? 'Spotlight'
-                          : item.boostTier === 'featured_7d'
-                          ? 'Featured'
-                          : 'Urgent'}
+                      <span
+                        className={`absolute top-2 start-2 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-bold text-white shadow-sm backdrop-blur-xs ${
+                          item.boostTier === 'spotlight_30d'
+                            ? 'bg-gradient-to-r from-amber-500 to-orange-500'
+                            : item.boostTier === 'featured_7d'
+                            ? 'bg-teal-700/90'
+                            : 'bg-rose-600/92'
+                        }`}
+                      >
+                        {item.boostTier === 'spotlight_30d' ? (
+                          <Crown className="h-2.5 w-2.5 shrink-0 fill-white/30 bk-icon-sway" />
+                        ) : item.boostTier === 'featured_7d' ? (
+                          <Zap className="h-2.5 w-2.5 shrink-0 fill-white/35" />
+                        ) : (
+                          <Flame className="h-2.5 w-2.5 shrink-0 fill-white/30 bk-icon-sway" />
+                        )}
+                        <span>
+                          {item.boostTier === 'spotlight_30d'
+                            ? 'Spotlight'
+                            : item.boostTier === 'featured_7d'
+                            ? 'Featured'
+                            : 'Urgent'}
+                        </span>
                       </span>
                     )}
 
                     {item.videoUrl && (
-                      <span className="absolute bottom-2 start-2 inline-flex items-center gap-1 rounded-md bg-slate-950/75 px-2 py-0.5 text-[10px] font-semibold text-white">
-                        <Film className="h-3 w-3" />
+                      <span className="absolute bottom-2 start-2 inline-flex items-center gap-1 rounded-md bg-slate-950/75 px-2 py-0.5 text-[10px] font-semibold text-white backdrop-blur-xs transition-transform duration-150 group-hover:scale-105">
+                        <Film className="h-3 w-3 shrink-0" />
                         <span>Video</span>
+                      </span>
+                    )}
+
+                    {item.imageUrls.length > 1 && (
+                      <span
+                        aria-label={`${item.imageUrls.length} photos`}
+                        className="absolute bottom-2 end-2 inline-flex items-center gap-1 rounded-md bg-slate-950/70 px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-white backdrop-blur-xs"
+                      >
+                        <Camera className="h-2.5 w-2.5 shrink-0" />
+                        <span>{item.imageUrls.length}</span>
                       </span>
                     )}
 
@@ -3894,33 +3896,45 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                         void toggleSaveListing(item.id);
                       }}
                       aria-label={isSaved ? 'Remove from saved' : 'Save listing'}
-                      className={`absolute end-2 top-2 flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full shadow-sm backdrop-blur-md transition-colors cursor-pointer ${
+                      className={`absolute end-2 top-2 flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full shadow-sm backdrop-blur-md transition-all duration-150 active:scale-90 cursor-pointer ${
                         isSaved
                           ? 'bg-rose-500 text-white'
-                          : 'bg-white/90 dark:bg-slate-900/85 text-slate-700 dark:text-slate-200 hover:bg-white'
+                          : 'bg-white/90 dark:bg-slate-900/85 text-slate-700 dark:text-slate-200 hover:bg-white hover:scale-105'
                       }`}
                     >
-                      <Heart className="h-4 w-4" fill={isSaved ? 'currentColor' : 'none'} />
+                      <Heart
+                        key={isSaved ? 'saved' : 'unsaved'}
+                        className={`h-4 w-4 ${isSaved ? 'bk-heart-pop' : ''}`}
+                        fill={isSaved ? 'currentColor' : 'none'}
+                      />
                     </button>
                   </div>
 
                   <div className={`flex flex-1 flex-col justify-between gap-2 ${cardBodyPaddingClass}`}>
                     <div className="space-y-1">
-                      <p className="font-mono-tabular text-sm sm:text-lg font-bold text-slate-900 dark:text-white leading-tight">
-                        {formatCurrency(item.price, item.currency, currency)}
+                      <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+                        <p className="font-mono-tabular text-sm sm:text-lg font-bold text-slate-900 dark:text-white leading-tight">
+                          {formatCurrency(item.price, item.currency, currency)}
+                        </p>
                         {priceDropPct > 0 && item.previousPrice && (
-                          <span className="ms-1.5 text-[11px] font-semibold bk-accent-text">
-                            -{priceDropPct}%
-                          </span>
+                          <>
+                            <span className="font-mono-tabular text-[10px] sm:text-[11px] text-slate-400 line-through">
+                              {formatCurrency(item.previousPrice, item.currency, currency)}
+                            </span>
+                            <span className="inline-flex items-center gap-0.5 font-mono-tabular text-[11px] font-bold bk-accent-text">
+                              <TrendingDown className="h-3 w-3 shrink-0" />
+                              <span>-{priceDropPct}%</span>
+                            </span>
+                          </>
                         )}
-                      </p>
+                      </div>
 
-                      <h3 className="line-clamp-2 font-display text-xs sm:text-sm font-medium leading-snug text-slate-800 dark:text-slate-100">
+                      <h3 className="line-clamp-2 font-display text-xs sm:text-sm font-medium leading-snug text-slate-800 dark:text-slate-100 group-hover:text-[#0D4A47] dark:group-hover:text-teal-300 transition-colors">
                         {item.title}
                       </h3>
 
                       <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
-                        {metaParts.filter((p) => p !== 'Spotlight' && p !== 'Featured' && p !== 'Urgent').slice(0, 2).join(' · ')}
+                        {metaParts.filter((p) => p !== 'Spotlight' && p !== 'Featured' && p !== 'Urgent').slice(0, 3).join(' · ')}
                       </p>
                     </div>
 
@@ -3951,7 +3965,11 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                                 : 'bk-inset border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 bk-hover-primary'
                             }`}
                           >
-                            <ShoppingBag className="h-3.5 w-3.5 shrink-0" />
+                            {bagQty > 0 ? (
+                              <Check className="h-3.5 w-3.5 shrink-0" />
+                            ) : (
+                              <ShoppingBag className="h-3.5 w-3.5 shrink-0 transition-transform duration-150 group-hover:scale-105" />
+                            )}
                             <span>
                               {item.stockQty === 0
                                 ? 'Out of Stock'
@@ -4176,21 +4194,160 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                   </div>
                 </article>
               );
-            })}
-          </div>
+            };
+
+            if (showSmartSections) {
+              const sections: Array<{
+                id: string;
+                title: string;
+                subtitle: string;
+                icon: React.ReactNode;
+                items: typeof filteredListings;
+                action?: React.ReactNode;
+              }> = [];
+
+              if (smartFeed.latestPopular.length > 0) {
+                sections.push({
+                  id: 'latest_popular',
+                  title: 'Latest & Popular',
+                  subtitle: 'Fresh posts & trending activity right now',
+                  icon: <Flame className="h-4 w-4 text-orange-500 fill-orange-500/20 bk-icon-sway shrink-0" />,
+                  items: smartFeed.latestPopular,
+                  action: (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSortBy('popular');
+                      }}
+                      className="text-[11px] sm:text-xs font-semibold bk-primary-text hover:underline cursor-pointer whitespace-nowrap"
+                    >
+                      See all →
+                    </button>
+                  ),
+                });
+              }
+
+              if (smartFeed.searchInterested.length > 0) {
+                sections.push({
+                  id: 'search_interest',
+                  title: 'Based on Your Searches',
+                  subtitle:
+                    smartFeed.matchedSearchTerms.length > 0
+                      ? `Matched: ${smartFeed.matchedSearchTerms.join(' · ')}`
+                      : 'Picked from what you recently searched',
+                  icon: <History className="h-4 w-4 bk-primary-text shrink-0" />,
+                  items: smartFeed.searchInterested,
+                  action: (
+                    <button
+                      type="button"
+                      onClick={() => clearRecentSearches()}
+                      className="text-[11px] font-medium text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer whitespace-nowrap"
+                    >
+                      Clear history
+                    </button>
+                  ),
+                });
+              }
+
+              if (smartFeed.recommended.length > 0) {
+                sections.push({
+                  id: 'recommended',
+                  title: 'Recommended for You',
+                  subtitle: smartFeed.hasPersonalSignals
+                    ? 'Tailored to your saved items, views & followed sellers'
+                    : 'Verified stores, price drops & top-rated listings',
+                  icon: <Sparkles className="h-4 w-4 text-amber-500 fill-amber-400/25 shrink-0" />,
+                  items: smartFeed.recommended,
+                  action: (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSortBy('recommended');
+                      }}
+                      className="text-[11px] sm:text-xs font-semibold bk-primary-text hover:underline cursor-pointer whitespace-nowrap"
+                    >
+                      See all →
+                    </button>
+                  ),
+                });
+              }
+
+              const visibleOther = smartFeed.other.slice(0, visibleCount);
+              if (visibleOther.length > 0) {
+                sections.push({
+                  id: 'more_to_explore',
+                  title: 'More to Explore',
+                  subtitle: `Other listings in ${currentLocationLabel}`,
+                  icon: <Compass className="h-4 w-4 text-slate-500 dark:text-slate-400 shrink-0" />,
+                  items: visibleOther,
+                });
+              }
+
+              return (
+                <div className="space-y-6 sm:space-y-8">
+                  {sections.map((section, sIdx) => (
+                    <section key={section.id} className="space-y-3">
+                      <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-100 dark:border-slate-800/80">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="bk-icon-tile inline-flex h-8 w-8 items-center justify-center shrink-0">
+                            {section.icon}
+                          </span>
+                          <div className="min-w-0">
+                            <h3
+                              className={`font-display text-sm sm:text-base font-bold leading-tight truncate ${
+                                section.id === 'latest_popular'
+                                  ? 'bk-text-shimmer'
+                                  : 'text-slate-900 dark:text-white'
+                              }`}
+                            >
+                              {section.title}
+                            </h3>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                              {section.subtitle}
+                            </p>
+                          </div>
+                        </div>
+                        {section.action && <div className="shrink-0">{section.action}</div>}
+                      </div>
+                      <div className={`grid grid-cols-2 gap-3.5 sm:gap-5 lg:gap-6 ${gridColumnsClass}`}>
+                        {section.items.map((entry, idx) =>
+                          renderListingCard(entry, sIdx === 0 ? idx : idx + 8)
+                        )}
+                      </div>
+                    </section>
+                  ))}
+                </div>
+              );
+            }
+
+            return (
+              <div className={`grid grid-cols-2 gap-3.5 sm:gap-5 lg:gap-6 ${gridColumnsClass}`}>
+                {displayOrderedListings
+                  .slice(0, visibleCount)
+                  .map((entry, index) => renderListingCard(entry, index))}
+              </div>
+            );
+          })()
         )}
 
-        {viewMode === 'grid' && filteredListings.length > visibleCount && (
-          <div className="flex justify-center pt-2">
-            <button
-              type="button"
-              onClick={() => setVisibleCount((prev) => prev + 20)}
-              className="bk-surface bk-control bk-hover-primary border border-slate-300 dark:border-slate-700 px-6 py-3 text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 cursor-pointer"
-            >
-              Load More Listings ({filteredListings.length - visibleCount} remaining)
-            </button>
-          </div>
-        )}
+        {viewMode === 'grid' &&
+          (showSmartSections
+            ? smartFeed.other.length > visibleCount
+            : displayOrderedListings.length > visibleCount) && (
+            <div className="flex justify-center pt-2">
+              <button
+                type="button"
+                onClick={() => setVisibleCount((prev) => prev + 20)}
+                className="bk-surface bk-control bk-hover-primary border border-slate-300 dark:border-slate-700 px-6 py-3 text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 cursor-pointer"
+              >
+                Load More Listings (
+                {showSmartSections
+                  ? smartFeed.other.length - visibleCount
+                  : displayOrderedListings.length - visibleCount}{' '}
+                remaining)
+              </button>
+            </div>
+          )}
 
         {/* Help & Support Discovery Strip */}
         {supportEnabled && (
@@ -4201,10 +4358,10 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
               </div>
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  Need help, spotted a glitch, or want to report a suspicious ad or seller?
+                  Need help or spotted an issue?
                 </p>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Use quick self-help troubleshooters, track safety reports, or message {heroBrandName} Support directly.
+                  Quick guides, safety reports, or message {heroBrandName} Support directly.
                 </p>
               </div>
             </div>
@@ -4212,9 +4369,9 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
               <button
                 type="button"
                 onClick={() => openSupportCenter({ initialTab: 'solutions', pageContext: 'explore' })}
-                className="bk-control min-h-[42px] px-4 py-2 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/60 whitespace-nowrap shrink-0 cursor-pointer"
+                className="bk-control min-h-[40px] px-4 py-2 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/60 whitespace-nowrap shrink-0 cursor-pointer"
               >
-                Help &amp; Quick Fixes
+                Help Center
               </button>
               <button
                 type="button"
@@ -4225,9 +4382,9 @@ export const MarketplaceExplore: React.FC<MarketplaceExploreProps> = ({
                     pageContext: 'explore',
                   })
                 }
-                className="bk-btn-primary min-h-[42px] px-4 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                className="bk-btn-primary min-h-[40px] px-4 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
               >
-                Report Issue / Bug
+                Report Issue
               </button>
             </div>
           </div>

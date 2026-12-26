@@ -552,13 +552,13 @@ export const SlideMenuDrawer: React.FC<SlideMenuDrawerProps> = ({
                   >
                     <span className="flex items-center gap-3 min-w-0">
                       {item.slot ? (
-                        <ThemeIcon slot={item.slot} className="h-4 w-4 shrink-0" />
+                        <ThemeIcon slot={item.slot} filled={active} className="h-4 w-4 shrink-0" />
                       ) : item.id === 'shops' ? (
-                        <Store className="h-4 w-4 shrink-0" />
+                        <Store className="h-4 w-4 shrink-0" fill={active ? 'currentColor' : 'none'} fillOpacity={active ? 0.16 : undefined} />
                       ) : item.id === 'team' ? (
-                        <Users className="h-4 w-4 shrink-0" />
+                        <Users className="h-4 w-4 shrink-0" fill={active ? 'currentColor' : 'none'} fillOpacity={active ? 0.16 : undefined} />
                       ) : (
-                        <ShieldCheck className="h-4 w-4 shrink-0" />
+                        <ShieldCheck className="h-4 w-4 shrink-0" fill={active ? 'currentColor' : 'none'} fillOpacity={active ? 0.16 : undefined} />
                       )}
                       <span className="truncate text-sm font-semibold">{item.label}</span>
                       {isPageOff && (

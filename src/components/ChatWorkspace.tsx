@@ -398,7 +398,7 @@ function formatChatDayLabel(ms: number): string {
       await setDoc(doc(db, 'conversations', activeConversation.id, 'messages', msgId), payload);
       await updateDoc(doc(db, 'conversations', activeConversation.id), {
         lastMessage: (imageUrl
-          ? '📷 Photo'
+          ? 'Photo'
           : audioUrl
           ? `Voice note (${audioDurationSec || 1}s)`
           : finalText

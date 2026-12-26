@@ -620,7 +620,7 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
           </nav>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
+        <div className="flex w-full sm:w-auto min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
           {(() => {
             const eng = getListingEngagementSummary(listing.id);
             return (
@@ -628,38 +628,38 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
                 <button
                   type="button"
                   onClick={() => void toggleListingEngagement(listing, 'liked')}
-                  className={`bk-control inline-flex min-h-[40px] items-center gap-1.5 border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                  className={`bk-control inline-flex min-h-[38px] sm:min-h-[40px] items-center gap-1.5 border px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                     eng.likedByMe
                       ? 'border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400'
                       : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
                   }`}
                 >
-                  <Heart className="h-3.5 w-3.5" fill={eng.likedByMe ? 'currentColor' : 'none'} />
-                  <span>Like ({eng.likesCount})</span>
+                  <Heart className="h-3.5 w-3.5 shrink-0" fill={eng.likedByMe ? 'currentColor' : 'none'} />
+                  <span className="font-mono-tabular">Like ({eng.likesCount})</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => void toggleListingEngagement(listing, 'interested')}
-                  className={`bk-control inline-flex min-h-[40px] items-center gap-1.5 border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                  className={`bk-control inline-flex min-h-[38px] sm:min-h-[40px] items-center gap-1.5 border px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                     eng.interestedByMe
                       ? 'bk-active-primary'
                       : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
                   }`}
                 >
-                  <Sparkles className="h-3.5 w-3.5" />
+                  <Sparkles className="h-3.5 w-3.5 shrink-0" />
                   <span>Interested{eng.interestedCount > 0 ? ` (${eng.interestedCount})` : ''}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => void toggleListingEngagement(listing, 'recommended')}
-                  className={`bk-control inline-flex min-h-[40px] items-center gap-1.5 border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                  className={`bk-control inline-flex min-h-[38px] sm:min-h-[40px] items-center gap-1.5 border px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                     eng.recommendedByMe
                       ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300'
                       : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
                   }`}
                 >
-                  <ThumbsUp className="h-3.5 w-3.5" />
-                  <span>Recommend ({eng.recommendedCount})</span>
+                  <ThumbsUp className="h-3.5 w-3.5 shrink-0" />
+                  <span className="font-mono-tabular">Recommend ({eng.recommendedCount})</span>
                 </button>
               </>
             );
@@ -668,13 +668,13 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
             type="button"
             onClick={() => void toggleFavoriteListing(listing.id)}
             aria-label={isFavorited ? 'Remove from favorites' : 'Add to favorites'}
-            className={`bk-control inline-flex min-h-[40px] items-center gap-1.5 border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+            className={`bk-control inline-flex min-h-[38px] sm:min-h-[40px] items-center gap-1.5 border px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
               isFavorited
                 ? 'border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400'
                 : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
-            <Heart className="h-3.5 w-3.5" fill={isFavorited ? 'currentColor' : 'none'} />
+            <Heart className="h-3.5 w-3.5 shrink-0" fill={isFavorited ? 'currentColor' : 'none'} />
             <span className="hidden sm:inline">{isFavorited ? 'Favorited' : 'Favorite'}</span>
           </button>
           <button
@@ -688,33 +688,34 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
                 setShowWallShareComposer((prev) => !prev);
               }
             }}
-            className={`bk-control inline-flex min-h-[40px] items-center gap-1.5 border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+            className={`bk-control inline-flex min-h-[38px] sm:min-h-[40px] items-center gap-1.5 border px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
               isOnMyWall
                 ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300'
                 : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
-            <Repeat2 className="h-3.5 w-3.5" />
+            <Repeat2 className="h-3.5 w-3.5 shrink-0" />
             <span>{isOnMyWall ? 'On Your Wall' : 'Share to Wall'}</span>
           </button>
           <button
             type="button"
             onClick={() => void handleShare()}
-            className="bk-control inline-flex min-h-[40px] items-center gap-1.5 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap shrink-0"
+            aria-label="Share listing"
+            className="bk-control inline-flex min-h-[38px] sm:min-h-[40px] items-center gap-1.5 border border-slate-200 dark:border-slate-700 px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap shrink-0"
           >
-            <Share2 className="h-3.5 w-3.5" />
+            <Share2 className="h-3.5 w-3.5 shrink-0" />
             <span className="hidden sm:inline">Share</span>
           </button>
           <button
             type="button"
             onClick={() => void toggleSaveListing(listing.id)}
-            className={`bk-control inline-flex min-h-[40px] items-center gap-1.5 border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+            className={`bk-control inline-flex min-h-[38px] sm:min-h-[40px] items-center gap-1.5 border px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
               isSaved
                 ? 'bk-active-accent'
                 : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
-            <Bookmark className="h-3.5 w-3.5" fill={isSaved ? 'currentColor' : 'none'} />
+            <Bookmark className="h-3.5 w-3.5 shrink-0" fill={isSaved ? 'currentColor' : 'none'} />
             <span>{isSaved ? 'Saved' : 'Save'}</span>
           </button>
         </div>
@@ -767,27 +768,28 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
       {/* Quick Section Jump Tabs */}
       <nav
         aria-label="Listing sections"
-        className="bk-surface flex items-center gap-1.5 overflow-x-auto border border-slate-200 dark:border-slate-800 p-1.5 shadow-sm"
+        className="bk-surface grid grid-cols-4 sm:flex sm:items-center gap-1 sm:gap-1.5 border border-slate-200 dark:border-slate-800 p-1.5 shadow-sm overflow-hidden"
       >
         {(
           [
-            { id: 'details', label: 'Details', ref: detailsRef },
-            { id: 'description', label: 'Description', ref: descriptionRef },
-            { id: 'posted_by', label: 'Posted By', ref: postedByRef },
-            { id: 'related', label: 'Related Ads', ref: relatedRef },
+            { id: 'details', label: 'Details', shortLabel: 'Details', ref: detailsRef },
+            { id: 'description', label: 'Description', shortLabel: 'Info', ref: descriptionRef },
+            { id: 'posted_by', label: 'Posted By', shortLabel: 'Seller', ref: postedByRef },
+            { id: 'related', label: 'Related Ads', shortLabel: 'Related', ref: relatedRef },
           ] as const
         ).map((tab) => (
           <button
             key={tab.id}
             type="button"
             onClick={() => scrollToSection(tab.id, tab.ref)}
-            className={`bk-control min-h-[40px] px-4 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+            className={`bk-control inline-flex min-h-[40px] items-center justify-center px-2 sm:px-4 py-2 text-[11px] sm:text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
               activeSectionTab === tab.id
                 ? 'bk-btn-primary'
                 : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
-            {tab.label}
+            <span className="sm:hidden">{tab.shortLabel}</span>
+            <span className="hidden sm:inline">{tab.label}</span>
           </button>
         ))}
       </nav>
@@ -1389,30 +1391,71 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
 
               <div
                 ref={postedByRef}
-                className="scroll-mt-24 border-t border-slate-200 dark:border-slate-800 pt-4 space-y-3"
+                className="scroll-mt-24 border-t border-slate-200 dark:border-slate-800 pt-4 space-y-3.5"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  <span className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                     Posted by
                   </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onViewProfile?.({
-                        userId: listing.sellerId,
-                        displayName: listing.sellerName,
-                        verified: listing.sellerVerified,
-                        countryCode: listing.countryCode,
-                      })
-                    }
-                    className="inline-flex min-h-[36px] items-center gap-1 text-xs font-semibold bk-primary-text hover:underline cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    <span>Public Profile</span>
-                    <ChevronRight className="h-3.5 w-3.5" />
-                  </button>
+                  {!isOwnListing && (
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {user && user.uid !== listing.sellerId && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (blockedSellerIds.includes(listing.sellerId)) {
+                              unblockSellerLocally(listing.sellerId);
+                            } else {
+                              blockSellerLocally(listing.sellerId, listing.sellerName);
+                            }
+                          }}
+                          aria-label={
+                            blockedSellerIds.includes(listing.sellerId)
+                              ? 'Unblock seller'
+                              : 'Block seller'
+                          }
+                          title={
+                            blockedSellerIds.includes(listing.sellerId)
+                              ? 'Unblock seller'
+                              : 'Block seller'
+                          }
+                          className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2 text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer whitespace-nowrap transition-colors"
+                        >
+                          <Ban className="h-3.5 w-3.5 shrink-0" />
+                          <span className="hidden sm:inline">
+                            {blockedSellerIds.includes(listing.sellerId) ? 'Unblock' : 'Block'}
+                          </span>
+                        </button>
+                      )}
+                      {abuseReportingEnabled && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openReportModal({
+                              targetType:
+                                listing.shopId || listing.listingMode === 'store_product'
+                                  ? 'service'
+                                  : 'profile',
+                              targetId: listing.sellerId,
+                              targetTitle:
+                                listing.storeName || sellerProfile?.storeName || listing.sellerName,
+                              targetOwnerId: listing.sellerId,
+                              subtitle: `${listing.city}, ${listing.countryCode}`,
+                            })
+                          }
+                          aria-label="Report Seller or Store"
+                          title="Report Seller or Store"
+                          className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2 text-[11px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer whitespace-nowrap transition-colors"
+                        >
+                          <Flag className="h-3.5 w-3.5 shrink-0" />
+                          <span className="hidden sm:inline">Report</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
 
-                <div className="flex items-center justify-between gap-3">
+                <div className="flex items-start justify-between gap-3">
                   <button
                     type="button"
                     onClick={() =>
@@ -1424,35 +1467,35 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
                         username: listing.sellerUsername || sellerProfile?.username,
                       })
                     }
-                    className="flex items-center gap-3 text-left group cursor-pointer min-w-0 flex-1"
+                    className="flex items-start gap-3 text-left group cursor-pointer min-w-0 flex-1 rounded-xl p-1 -m-1 transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50"
                   >
                     {(() => {
                       const sPres = evaluateLivePresence(sellerProfile);
                       return (
-                        <ProfileAvatar
-                          src={sellerProfile?.avatarUrl}
-                          name={listing.storeName || listing.sellerName}
-                          styleMode={sellerProfile?.avatarStyle || 'static'}
-                          fitMode={sellerProfile?.avatarFit || 'cover'}
-                          sizeClass="h-10 w-10"
-                          roundedClass="rounded-xl"
-                          showPresenceDot={!sPres.hiddenByPrivacy && Boolean(sellerProfile)}
-                          presenceTier={sPres.statusTier}
-                        />
+                        <div className="shrink-0 pt-0.5">
+                          <ProfileAvatar
+                            src={sellerProfile?.avatarUrl}
+                            name={listing.storeName || listing.sellerName}
+                            styleMode={sellerProfile?.avatarStyle || 'static'}
+                            fitMode={sellerProfile?.avatarFit || 'cover'}
+                            sizeClass="h-11 w-11"
+                            roundedClass="rounded-xl"
+                            showPresenceDot={!sPres.hiddenByPrivacy && Boolean(sellerProfile)}
+                            presenceTier={sPres.statusTier}
+                          />
+                        </div>
                       );
                     })()}
-                    <div className="min-w-0 flex-1">
-                      <p className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-white group-hover:underline max-w-full">
-                        <span className="truncate">
-                          {listing.storeName || listing.sellerName}
-                        </span>
-                        {(listing.sellerUsername || sellerProfile?.username) && (
-                          <span className="font-mono-tabular text-xs font-normal text-slate-500 dark:text-slate-400 shrink-0">
-                            @{listing.sellerUsername || sellerProfile?.username}
-                          </span>
-                        )}
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <p className="text-sm sm:text-[15px] font-bold leading-snug text-slate-900 dark:text-white group-hover:underline break-words">
+                        {listing.storeName || listing.sellerName}
                       </p>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-600 dark:text-slate-300">
+                      {(listing.sellerUsername || sellerProfile?.username || listing.shopUsername) && (
+                        <p className="font-mono-tabular text-xs font-medium text-slate-500 dark:text-slate-400 group-hover:bk-primary-text break-all">
+                          @{listing.sellerUsername || sellerProfile?.username || listing.shopUsername}
+                        </p>
+                      )}
+                      <div className="pt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-600 dark:text-slate-300">
                         <VerificationTicksBadge
                           grantedTicks={sellerProfile?.grantedTicks}
                           legacyVerified={
@@ -1473,7 +1516,7 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
                           <>
                             <span aria-hidden="true">·</span>
                             <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300 font-medium">
-                              <Clock className="h-3 w-3" />
+                              <Clock className="h-3 w-3 shrink-0" />
                               ~{sellerProfile.avgResponseMinutes}m reply
                             </span>
                           </>
@@ -1482,12 +1525,14 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
                     </div>
                   </button>
                   {sellerRatingAvg > 0 && (
-                    <div className="text-right shrink-0">
-                      <span className="inline-flex items-center gap-1 font-mono-tabular text-sm font-semibold text-slate-900 dark:text-white">
-                        <Star className="h-4 w-4 fill-amber-500 text-amber-500" />
+                    <div className="text-right shrink-0 pt-0.5">
+                      <span className="inline-flex items-center gap-1 font-mono-tabular text-sm font-bold text-slate-900 dark:text-white">
+                        <Star className="h-4 w-4 fill-amber-500 text-amber-500 shrink-0" />
                         {sellerRatingAvg.toFixed(1)}
                       </span>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">Trust rating</p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                        Trust rating
+                      </p>
                     </div>
                   )}
                 </div>
@@ -1552,13 +1597,14 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
                 {!isOwnListing ? (
                   (() => {
                     const isShopListing = Boolean(listing.shopId || listing.listingMode === 'store_product');
+                    const hasShopAction = Boolean(sellerProfile?.hasStore || isShopListing);
                     const targetType: 'shop' | 'user' = listing.shopId ? 'shop' : 'user';
                     const targetId = listing.shopId || listing.sellerId;
                     const sStats = getTargetSocialStats(targetType, targetId);
                     return (
                       <div className="space-y-2">
                         {socialFollowEnabled && (
-                          <div className="flex flex-wrap items-center gap-2">
+                          <div className="grid grid-cols-2 gap-2">
                             <button
                               type="button"
                               onClick={() => {
@@ -1572,7 +1618,7 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
                                   toggleFollowSeller(listing.sellerId, listing.sellerName);
                                 }
                               }}
-                              className={`bk-control flex flex-1 items-center justify-center gap-1.5 border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors min-h-[40px] ${
+                              className={`bk-control inline-flex items-center justify-center gap-1.5 border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors min-h-[42px] whitespace-nowrap ${
                                 isFollowed || sStats.isFollowing
                                   ? 'bk-active-primary'
                                   : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -1580,13 +1626,13 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
                             >
                               {isFollowed || sStats.isFollowing ? (
                                 <>
-                                  <UserCheck className="h-3.5 w-3.5" />
-                                  <span>{listing.shopId ? 'Following Shop' : 'Following'}</span>
+                                  <UserCheck className="h-3.5 w-3.5 shrink-0" />
+                                  <span>Following</span>
                                 </>
                               ) : (
                                 <>
-                                  <UserPlus className="h-3.5 w-3.5" />
-                                  <span>{listing.shopId ? 'Follow Shop' : 'Follow'}</span>
+                                  <UserPlus className="h-3.5 w-3.5 shrink-0" />
+                                  <span>Follow</span>
                                 </>
                               )}
                             </button>
@@ -1600,23 +1646,23 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
                                   targetOwnerId: listing.sellerId,
                                 })
                               }
-                              className={`bk-control flex flex-1 items-center justify-center gap-1.5 border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors min-h-[40px] ${
+                              className={`bk-control inline-flex items-center justify-center gap-1.5 border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors min-h-[42px] whitespace-nowrap ${
                                 sStats.isSubscribed
                                   ? 'bk-btn-primary border-transparent'
                                   : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
                               }`}
                             >
                               {sStats.isSubscribed ? (
-                                <BellRing className="h-3.5 w-3.5" />
+                                <BellRing className="h-3.5 w-3.5 shrink-0" />
                               ) : (
-                                <Bell className="h-3.5 w-3.5" />
+                                <Bell className="h-3.5 w-3.5 shrink-0" />
                               )}
                               <span>{sStats.isSubscribed ? 'Subscribed' : 'Subscribe'}</span>
                             </button>
                           </div>
                         )}
 
-                        <div className="flex flex-wrap items-center gap-2">
+                        <div className={`grid gap-2 ${hasShopAction ? 'grid-cols-2' : 'grid-cols-1'}`}>
                           <button
                             type="button"
                             onClick={async () => {
@@ -1629,13 +1675,13 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
                               });
                               if (convId) onOpenChat(convId);
                             }}
-                            className="bk-control inline-flex flex-1 items-center justify-center gap-1.5 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-h-[40px]"
+                            className="bk-control inline-flex items-center justify-center gap-1.5 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-h-[42px] whitespace-nowrap"
                           >
-                            <MessageCircle className="h-3.5 w-3.5 bk-primary-text" />
+                            <MessageCircle className="h-3.5 w-3.5 bk-primary-text shrink-0" />
                             <span>{isShopListing ? 'Message Shop' : 'Message Seller'}</span>
                           </button>
 
-                          {(sellerProfile?.hasStore || isShopListing) && (
+                          {hasShopAction && (
                             <button
                               type="button"
                               onClick={() => {
@@ -1654,61 +1700,10 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
                                   });
                                 }
                               }}
-                              className="bk-control inline-flex items-center justify-center gap-1.5 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-semibold bk-primary-text hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap shrink-0 min-h-[40px]"
+                              className="bk-control inline-flex items-center justify-center gap-1.5 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-semibold bk-primary-text hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap min-h-[42px]"
                             >
-                              <Store className="h-3.5 w-3.5" />
+                              <Store className="h-3.5 w-3.5 shrink-0" />
                               <span>Explore Shop →</span>
-                            </button>
-                          )}
-
-                          {user && user.uid !== listing.sellerId && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (blockedSellerIds.includes(listing.sellerId)) {
-                                  unblockSellerLocally(listing.sellerId);
-                                } else {
-                                  blockSellerLocally(listing.sellerId, listing.sellerName);
-                                }
-                              }}
-                              aria-label={
-                                blockedSellerIds.includes(listing.sellerId)
-                                  ? 'Unblock seller'
-                                  : 'Block seller'
-                              }
-                              title={
-                                blockedSellerIds.includes(listing.sellerId)
-                                  ? 'Unblock seller'
-                                  : 'Block seller'
-                              }
-                              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 h-10 w-10 sm:w-auto sm:px-3 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap shrink-0"
-                            >
-                              <Ban className="h-3.5 w-3.5 shrink-0" />
-                              <span className="hidden sm:inline">
-                                {blockedSellerIds.includes(listing.sellerId) ? 'Unblock' : 'Block'}
-                              </span>
-                            </button>
-                          )}
-
-                          {abuseReportingEnabled && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                openReportModal({
-                                  targetType: isShopListing ? 'service' : 'profile',
-                                  targetId: listing.sellerId,
-                                  targetTitle:
-                                    listing.storeName || sellerProfile?.storeName || listing.sellerName,
-                                  targetOwnerId: listing.sellerId,
-                                  subtitle: `${listing.city}, ${listing.countryCode}`,
-                                })
-                              }
-                              aria-label="Report Seller or Store"
-                              title="Report Seller or Store"
-                              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 h-10 w-10 sm:w-auto sm:px-3 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer whitespace-nowrap shrink-0"
-                            >
-                              <Flag className="h-3.5 w-3.5 shrink-0" />
-                              <span className="hidden sm:inline">Report</span>
                             </button>
                           )}
                         </div>
@@ -1862,16 +1857,21 @@ export const ListingDetailPage: React.FC<ListingDetailModalProps> = ({
                     type="button"
                     disabled={isOwnListing || !escrowEnabled}
                     onClick={() => setShowCheckout(true)}
-                    className="bk-btn-accent flex w-full items-center justify-center gap-2 px-4 py-3 text-sm font-semibold disabled:opacity-50 cursor-pointer transition-colors"
+                    className="bk-btn-accent flex w-full min-h-[46px] items-center justify-center gap-2 px-4 py-3 text-sm font-semibold whitespace-nowrap disabled:opacity-50 cursor-pointer transition-colors"
                   >
-                    <ShieldCheck className="h-4 w-4" />
-                    {isOwnListing
-                      ? 'Your Active Listing'
-                      : !escrowEnabled
-                      ? 'Escrow Checkout Paused in This Area'
-                      : listing.codAvailable && codEnabled
-                      ? 'Order with Cash on Delivery (COD)'
-                      : 'Buy with Escrow Protection'}
+                    <ShieldCheck className="h-4 w-4 shrink-0" />
+                    {isOwnListing ? (
+                      <span>Your Active Listing</span>
+                    ) : !escrowEnabled ? (
+                      <span>Escrow Checkout Paused</span>
+                    ) : listing.codAvailable && codEnabled ? (
+                      <>
+                        <span className="sm:hidden">Order Cash on Delivery</span>
+                        <span className="hidden sm:inline">Order with Cash on Delivery (COD)</span>
+                      </>
+                    ) : (
+                      <span>Buy with Escrow Protection</span>
+                    )}
                   </button>
 
                   {!isOwnListing && escrowEnabled && (() => {

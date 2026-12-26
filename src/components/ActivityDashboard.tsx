@@ -2427,10 +2427,15 @@ export const ActivityDashboard: React.FC<ActivityDashboardProps> = ({
               </div>
               <div className="bk-surface border border-slate-200 dark:border-slate-800 p-4">
                 <p className="text-xs text-slate-500 dark:text-slate-400">Trust &amp; Speed</p>
-                <p className="mt-1 font-mono-tabular text-2xl font-bold text-slate-900 dark:text-white">
-                  {userPublic && userPublic.ratingCount > 0
-                    ? `${userPublic.ratingAvg.toFixed(1)} ★`
-                    : 'New'}
+                <p className="mt-1 inline-flex items-center gap-1.5 font-mono-tabular text-2xl font-bold text-slate-900 dark:text-white">
+                  {userPublic && userPublic.ratingCount > 0 ? (
+                    <>
+                      <span>{userPublic.ratingAvg.toFixed(1)}</span>
+                      <Star className="h-5 w-5 fill-amber-400 text-amber-500 shrink-0" />
+                    </>
+                  ) : (
+                    'New'
+                  )}
                 </p>
                 <p className="mt-1 font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
                   {typeof userPublic?.avgResponseMinutes === 'number'

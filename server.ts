@@ -22,7 +22,8 @@ async function startServer() {
   applySecurityMiddleware(app);
   app.use('/api', apiOriginGuard);
 
-  // Scoped JSON payload limits (10MB only for media upload relays, 1MB elsewhere)
+  // Scoped payload limits: raw binary fast-path (16MB), JSON relay (10MB), 1MB elsewhere
+  app.use('/api/uploads/raw', express.raw({ type: '*/*', limit: '16mb' }));
   app.use('/api/uploads', express.json({ limit: '10mb' }));
   app.use(express.json({ limit: '1mb' }));
 

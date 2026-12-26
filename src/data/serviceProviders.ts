@@ -714,8 +714,8 @@ export const DEFAULT_SERVICE_PROVIDERS: ServiceProviderConfig[] =
 export const DEFAULT_PUBLIC_SERVICE_ROUTING: PublicServiceRoutingConfig = {
   id: 'global',
   active: true,
-  mediaPrimaryId: 'media_firebase_storage',
-  mediaFallbackId: 'media_local',
+  mediaPrimaryId: 'media_local',
+  mediaFallbackId: 'media_firebase_storage',
   cloudinaryCloudName: '',
   cloudinaryUploadPreset: '',
   supabaseUrl: '',
